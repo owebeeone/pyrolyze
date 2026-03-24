@@ -1,20 +1,27 @@
-"""Qt / PySide6 unified native adapter.
+#@pyrolyze
 
-Portable control methods (:meth:`QtUnifiedNativeLibrary.push_button`, …) build
-``UIElement`` values for ``call_native``.
+"""Qt / PySide6 unified API (single module).
 
-Structural PyRolyze containers still use generated ``CQ*`` helpers. Those are
-re-attached here (same objects as :class:`~pyrolyze.backends.pyside6.generated_library.PySide6UiLibrary`)
-so authors can write ``with QtUx.CQMainWindow():`` and ``mount(QtUx.mounts.…)``
-without a separate ``PySide6UiLibrary`` import. :data:`QtUx` is an alias of
-:class:`QtUnifiedNativeLibrary` for shorter qualified names at compile time.
+- :class:`QtUnifiedNativeLibrary` — portable ``UIElement`` builders (also used as
+  ``call_native`` factories for slotted emitters).
+- :data:`QtUx` — alias of that class with generated ``CQ*`` / ``mounts`` attached
+  for structural ``with QtUx.CQMainWindow():`` / ``mount(QtUx.mounts.…)``.
+- :class:`QtUnifiedEmitters` / :data:`UniQt` — ``@pyrolyze`` slotted controls
+  (``UniQt.push_button``, …) that call ``call_native(_qt.push_button)(…)`` etc.
+
+This file is ``#@pyrolyze``-marked because :class:`QtUnifiedEmitters` uses
+``@pyrolyze`` classmethods; load it via the PyRolyze import hook (or explicit
+compile) like ``generated_library.py``.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from pyrolyze.api import UIElement
+from frozendict import frozendict
+
+from pyrolyze.api import MISSING, MissingType, UIElement, call_native, pyrolyze
+from pyrolyze.backends.model import UiInterface, UiInterfaceEntry
 from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
 
 from pyrolyze.unified.base import UnifiedNativeLibrary
@@ -148,14 +155,7 @@ class QtUnifiedNativeLibrary(UnifiedNativeLibrary):
 
 
 def _register_structural_component_refs(cls: type[QtUnifiedNativeLibrary]) -> None:
-    """Attach generated ``PySide6UiLibrary`` ``with CQ*`` helpers to the unified class.
-
-    The PyRolyze compiler treats ``with Some.CQMainWindow():`` as a native
-    container when ``Some`` is an imported class whose ``UI_INTERFACE`` lists
-    ``CQMainWindow``. Reusing the same component refs here lets authors write
-    ``with QtUx.CQMainWindow():`` alongside :meth:`QtUnifiedNativeLibrary.push_button`
-    without importing ``PySide6UiLibrary`` separately.
-    """
+    """Attach generated ``PySide6UiLibrary`` ``with CQ*`` helpers to the unified class."""
 
     native = PySide6UiLibrary
     cls.UI_INTERFACE = native.UI_INTERFACE.bind_owner(cls)
@@ -166,7 +166,77 @@ def _register_structural_component_refs(cls: type[QtUnifiedNativeLibrary]) -> No
 
 _register_structural_component_refs(QtUnifiedNativeLibrary)
 
-# Short import name so qualified calls are ``QtUx.CQMainWindow`` (registered at compile time).
 QtUx = QtUnifiedNativeLibrary
 
-__all__ = ["QtUnifiedNativeLibrary", "QtUx"]
+_qt = QtUnifiedNativeLibrary()
+
+_EMITTER_ENTRIES: frozendict[str, UiInterfaceEntry] = frozendict(
+    {
+        "push_button": UiInterfaceEntry(public_name="push_button", kind="QPushButton"),
+        "text_field": UiInterfaceEntry(public_name="text_field", kind="QLineEdit"),
+        "static_text": UiInterfaceEntry(public_name="static_text", kind="QLabel"),
+    }
+)
+
+
+class QtUnifiedEmitters:
+    """Slotted unified controls; factories are :class:`QtUnifiedNativeLibrary` methods."""
+
+    UI_INTERFACE: UiInterface = UiInterface(
+        name="QtUnifiedEmitters",
+        owner=None,
+        entries=_EMITTER_ENTRIES,
+    )
+
+    @classmethod
+    @pyrolyze
+    def push_button(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_clicked: Any = MISSING,
+    ) -> None:
+        call_native(_qt.push_button)(text=text, objectName=objectName, on_clicked=on_clicked)
+
+    @classmethod
+    @pyrolyze
+    def text_field(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_textChanged: Any = MISSING,
+    ) -> None:
+        call_native(_qt.text_field)(
+            text=text,
+            objectName=objectName,
+            on_textChanged=on_textChanged,
+        )
+
+    @classmethod
+    @pyrolyze
+    def static_text(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        styleSheet: str | MissingType = MISSING,
+    ) -> None:
+        call_native(_qt.static_text)(
+            text=text,
+            objectName=objectName,
+            styleSheet=styleSheet,
+        )
+
+
+QtUnifiedEmitters.UI_INTERFACE = QtUnifiedEmitters.UI_INTERFACE.bind_owner(QtUnifiedEmitters)
+
+UniQt = QtUnifiedEmitters
+
+__all__ = [
+    "QtUnifiedEmitters",
+    "QtUnifiedNativeLibrary",
+    "QtUx",
+    "UniQt",
+]

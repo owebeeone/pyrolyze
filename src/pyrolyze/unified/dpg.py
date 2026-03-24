@@ -1,11 +1,27 @@
-"""Dear PyGui unified native adapter."""
+#@pyrolyze
+
+"""Dear PyGui unified API (single module).
+
+- :class:`DpgUnifiedNativeLibrary` — portable ``UIElement`` builders.
+- :data:`DpgUx` — alias of that class (no generated ``UI_INTERFACE`` / ``mounts``
+  on :class:`~pyrolyze.backends.dearpygui.generated_library.DearPyGuiUiLibrary` yet;
+  structural DPG uses other entry points).
+- :class:`DpgUnifiedEmitters` / :data:`UniDpg` — ``@pyrolyze`` slotted controls
+  (``UniDpg.push_button``, …) via ``call_native(_dpg.…)``.
+
+``#@pyrolyze`` is required for :class:`DpgUnifiedEmitters`; load via the PyRolyze
+import hook.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from pyrolyze.api import UIElement
+from frozendict import frozendict
+
+from pyrolyze.api import MISSING, MissingType, UIElement, call_native, pyrolyze
 from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
+from pyrolyze.backends.model import UiInterface, UiInterfaceEntry
 
 from pyrolyze.unified.base import UnifiedNativeLibrary
 
@@ -158,3 +174,79 @@ class DpgUnifiedNativeLibrary(UnifiedNativeLibrary):
     def spacer(self, *, width: int = 0, height: int = 0, **props: Any) -> UIElement:
         merged: dict[str, Any] = {"width": width, "height": height, **props}
         return UIElement(kind="DpgSpacer", props=merged)
+
+
+DpgUx = DpgUnifiedNativeLibrary
+
+_dpg = DpgUnifiedNativeLibrary()
+
+_EMITTER_ENTRIES: frozendict[str, UiInterfaceEntry] = frozendict(
+    {
+        "push_button": UiInterfaceEntry(public_name="push_button", kind="DpgButton"),
+        "text_field": UiInterfaceEntry(public_name="text_field", kind="DpgInputText"),
+        "static_text": UiInterfaceEntry(public_name="static_text", kind="DpgText"),
+    }
+)
+
+
+class DpgUnifiedEmitters:
+    """Slotted unified controls; factories are :class:`DpgUnifiedNativeLibrary` methods."""
+
+    UI_INTERFACE: UiInterface = UiInterface(
+        name="DpgUnifiedEmitters",
+        owner=None,
+        entries=_EMITTER_ENTRIES,
+    )
+
+    @classmethod
+    @pyrolyze
+    def push_button(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_clicked: Any = MISSING,
+    ) -> None:
+        call_native(_dpg.push_button)(text=text, objectName=objectName, on_clicked=on_clicked)
+
+    @classmethod
+    @pyrolyze
+    def text_field(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_textChanged: Any = MISSING,
+    ) -> None:
+        call_native(_dpg.text_field)(
+            text=text,
+            objectName=objectName,
+            on_textChanged=on_textChanged,
+        )
+
+    @classmethod
+    @pyrolyze
+    def static_text(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        styleSheet: str | MissingType = MISSING,
+    ) -> None:
+        call_native(_dpg.static_text)(
+            text=text,
+            objectName=objectName,
+            styleSheet=styleSheet,
+        )
+
+
+DpgUnifiedEmitters.UI_INTERFACE = DpgUnifiedEmitters.UI_INTERFACE.bind_owner(DpgUnifiedEmitters)
+
+UniDpg = DpgUnifiedEmitters
+
+__all__ = [
+    "DpgUnifiedEmitters",
+    "DpgUnifiedNativeLibrary",
+    "DpgUx",
+    "UniDpg",
+]

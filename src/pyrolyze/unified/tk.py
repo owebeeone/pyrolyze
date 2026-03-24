@@ -1,10 +1,25 @@
-"""Tkinter / ttk unified native adapter."""
+#@pyrolyze
+
+"""Tkinter / ttk unified API (single module).
+
+- :class:`TkUnifiedNativeLibrary` — portable ``UIElement`` builders.
+- :data:`TkUx` — alias with generated ``C*`` / ``CTtk*`` / ``mounts`` from
+  :class:`~pyrolyze.backends.tkinter.generated_library.TkinterUiLibrary`.
+- :class:`TkUnifiedEmitters` / :data:`UniTk` — ``@pyrolyze`` slotted controls
+  (``UniTk.push_button``, …) via ``call_native(_tk.…)``.
+
+``#@pyrolyze`` is required for :class:`TkUnifiedEmitters`; load via the PyRolyze
+import hook like ``generated_library.py``.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from pyrolyze.api import UIElement
+from frozendict import frozendict
+
+from pyrolyze.api import MISSING, MissingType, UIElement, call_native, pyrolyze
+from pyrolyze.backends.model import UiInterface, UiInterfaceEntry
 from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
 
 from pyrolyze.unified.base import UnifiedNativeLibrary
@@ -148,3 +163,91 @@ class TkUnifiedNativeLibrary(UnifiedNativeLibrary):
         if height > 0:
             merged["height"] = height
         return UIElement(kind="ttk_Frame", props=merged)
+
+
+def _register_structural_component_refs(cls: type[TkUnifiedNativeLibrary]) -> None:
+    """Attach generated ``TkinterUiLibrary`` structural helpers to the unified class."""
+
+    native = TkinterUiLibrary
+    cls.UI_INTERFACE = native.UI_INTERFACE.bind_owner(cls)
+    cls.mounts = native.mounts
+    for public_name in native.UI_INTERFACE.entries:
+        setattr(cls, public_name, getattr(native, public_name))
+
+
+_register_structural_component_refs(TkUnifiedNativeLibrary)
+
+TkUx = TkUnifiedNativeLibrary
+
+_tk = TkUnifiedNativeLibrary()
+
+_EMITTER_ENTRIES: frozendict[str, UiInterfaceEntry] = frozendict(
+    {
+        "push_button": UiInterfaceEntry(public_name="push_button", kind="ttk_Button"),
+        "text_field": UiInterfaceEntry(public_name="text_field", kind="ttk_Entry"),
+        "static_text": UiInterfaceEntry(public_name="static_text", kind="ttk_Label"),
+    }
+)
+
+
+class TkUnifiedEmitters:
+    """Slotted unified controls; factories are :class:`TkUnifiedNativeLibrary` methods."""
+
+    UI_INTERFACE: UiInterface = UiInterface(
+        name="TkUnifiedEmitters",
+        owner=None,
+        entries=_EMITTER_ENTRIES,
+    )
+
+    @classmethod
+    @pyrolyze
+    def push_button(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_clicked: Any = MISSING,
+    ) -> None:
+        call_native(_tk.push_button)(text=text, objectName=objectName, on_clicked=on_clicked)
+
+    @classmethod
+    @pyrolyze
+    def text_field(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        on_textChanged: Any = MISSING,
+    ) -> None:
+        call_native(_tk.text_field)(
+            text=text,
+            objectName=objectName,
+            on_textChanged=on_textChanged,
+        )
+
+    @classmethod
+    @pyrolyze
+    def static_text(
+        cls,
+        *,
+        text: str = "",
+        objectName: str | MissingType = MISSING,
+        styleSheet: str | MissingType = MISSING,
+    ) -> None:
+        call_native(_tk.static_text)(
+            text=text,
+            objectName=objectName,
+            styleSheet=styleSheet,
+        )
+
+
+TkUnifiedEmitters.UI_INTERFACE = TkUnifiedEmitters.UI_INTERFACE.bind_owner(TkUnifiedEmitters)
+
+UniTk = TkUnifiedEmitters
+
+__all__ = [
+    "TkUnifiedEmitters",
+    "TkUnifiedNativeLibrary",
+    "TkUx",
+    "UniTk",
+]

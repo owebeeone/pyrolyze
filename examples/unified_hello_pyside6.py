@@ -1,8 +1,8 @@
-"""Minimal PySide6 example using ``pyrolyze.unified`` for a leaf widget.
+"""Minimal PySide6 example using ``QtUx`` (structural) + ``UniQt`` (slotted controls).
 
-Prefer :func:`pyrolyze.unified.get_unified_native_library` for portable control
-types; use generated ``PySide6UiLibrary`` for layout chrome (main window,
-layouts) until a unified shell API lands.
+``UniQt.push_button`` / ``UniQt.static_text`` wrap the unified native library and
+emit via ``call_native`` only inside compiled library code — no author
+``call_native(UIElement)``.
 
 **Run this through the compiler** (do not execute this file directly — the
 ``@pyrolyze`` stub will fail). From the ``pyrolyze`` repo root::
@@ -14,37 +14,27 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QBoxLayout
 
-from pyrolyze.api import UIElement, call_native, pyrolyze
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze.unified import get_unified_native_library
-
-_Lib = get_unified_native_library(backend="qt")
-
-
-@pyrolyze
-def unified_hello_content() -> None:
-    """Body under the main window: one component so parent ``CQVBoxLayout`` has a single child."""
-    Qt.CQLabel(
-        "Button below is emitted via UnifiedNativeLibrary → QPushButton",
-        objectName="unified:hint",
-    )
-    btn = _Lib.push_button(text="Hello (unified)")
-    call_native(UIElement)(kind=btn.kind, props=dict(btn.props))
+from pyrolyze.api import pyrolyze
+from pyrolyze.unified.qt import QtUx, UniQt
 
 
 @pyrolyze
 def unified_hello_pyside6() -> None:
-    with Qt.CQMainWindow(
+    with QtUx.CQMainWindow(
         windowTitle="PyRolyze — unified hello",
         minimumWidth=360,
         minimumHeight=200,
     ):
-        with Qt.CQWidget(objectName="central_widget"):
-            with Qt.CQBoxLayout(QBoxLayout.Direction.TopToBottom):
-                # BoxLayout: one structural child (``grid_app_pyside6`` uses the same pattern).
-                with Qt.CQWidget(objectName="unified:hello:body"):
-                    with Qt.CQVBoxLayout(objectName="unified:hello:column"):
-                        unified_hello_content()
+        with QtUx.CQWidget(objectName="central_widget"):
+            with QtUx.CQBoxLayout(QBoxLayout.Direction.TopToBottom):
+                UniQt.static_text(
+                    text="Button below is emitted via UniQt → UnifiedNativeLibrary → QPushButton",
+                    objectName="unified:hint",
+                )
+                UniQt.push_button(
+                    text="Hello (unified)",
+                    objectName="unified:hello:button",
+                )
 
 
 if __name__ == "__main__":

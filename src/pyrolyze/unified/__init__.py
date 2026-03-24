@@ -13,22 +13,31 @@ from pyrolyze.unified._constants import (
 from pyrolyze.unified.base import UnifiedNativeLibrary
 
 if TYPE_CHECKING:
-    from pyrolyze.unified.dpg import DpgUnifiedNativeLibrary
-    from pyrolyze.unified.qt import QtUnifiedNativeLibrary
-    from pyrolyze.unified.tk import TkUnifiedNativeLibrary
+    from pyrolyze.unified.dpg import DpgUnifiedEmitters, DpgUnifiedNativeLibrary
+    from pyrolyze.unified.qt import QtUnifiedEmitters, QtUnifiedNativeLibrary
+    from pyrolyze.unified.tk import TkUnifiedEmitters, TkUnifiedNativeLibrary
 
 __all__ = [
     "DEFAULT_UNIFIED_BACKEND",
+    "DpgUnifiedEmitters",
     "DpgUnifiedNativeLibrary",
+    "DpgUx",
     "PYROLYZE_UNIFIED_BACKEND_ENV",
+    "QtUnifiedEmitters",
     "QtUx",
     "QtUnifiedNativeLibrary",
+    "TkUnifiedEmitters",
     "TkUnifiedNativeLibrary",
+    "TkUx",
     "UNIFIED_NATIVE_API_VERSION",
+    "UniDpg",
+    "UniQt",
+    "UniTk",
     "UnifiedNativeLibrary",
     "context_keys",
     "get_unified_native_library",
     "mount_keys",
+    "qt_mount_target",
 ]
 
 
@@ -45,10 +54,34 @@ def __getattr__(name: str) -> Any:
         from pyrolyze.unified.qt import QtUx
 
         return QtUx
+    if name in ("UniQt", "QtUnifiedEmitters"):
+        from pyrolyze.unified.qt import QtUnifiedEmitters, UniQt
+
+        return UniQt if name == "UniQt" else QtUnifiedEmitters
+    if name == "qt_mount_target":
+        from pyrolyze.unified.qt_mounts import qt_mount_target
+
+        return qt_mount_target
     if name == "TkUnifiedNativeLibrary":
         from pyrolyze.unified.tk import TkUnifiedNativeLibrary
 
         return TkUnifiedNativeLibrary
+    if name == "TkUx":
+        from pyrolyze.unified.tk import TkUx
+
+        return TkUx
+    if name in ("UniTk", "TkUnifiedEmitters"):
+        from pyrolyze.unified.tk import TkUnifiedEmitters, UniTk
+
+        return UniTk if name == "UniTk" else TkUnifiedEmitters
+    if name == "DpgUx":
+        from pyrolyze.unified.dpg import DpgUx
+
+        return DpgUx
+    if name in ("UniDpg", "DpgUnifiedEmitters"):
+        from pyrolyze.unified.dpg import DpgUnifiedEmitters, UniDpg
+
+        return UniDpg if name == "UniDpg" else DpgUnifiedEmitters
     if name == "get_unified_native_library":
         from pyrolyze.unified.factory import get_unified_native_library
 

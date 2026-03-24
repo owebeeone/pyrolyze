@@ -78,11 +78,58 @@ def test_qt_ux_alias_exposes_generated_structural_component_refs() -> None:
     assert QtUnifiedNativeLibrary.UI_INTERFACE.owner is QtUnifiedNativeLibrary
 
 
+def test_lazy_unified_package_exports_uni_qt_and_qt_mount_target() -> None:
+    import pyrolyze.unified as u
+
+    from pyrolyze.unified.qt import QtUnifiedEmitters, UniQt as qt_uni
+    from pyrolyze.unified.qt_mounts import qt_mount_target as qt_mount_target_direct
+
+    assert u.UniQt is qt_uni
+    assert u.QtUnifiedEmitters is QtUnifiedEmitters
+    assert u.qt_mount_target is qt_mount_target_direct
+
+
+def test_qt_mount_target_maps_mount_keys() -> None:
+    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+    from pyrolyze.unified import mount_keys as mk
+    from pyrolyze.unified.qt_mounts import QT_MOUNT_TARGET_BY_KEY, qt_mount_target
+
+    assert QT_MOUNT_TARGET_BY_KEY[mk.SHELL_BODY] is PySide6UiLibrary.mounts.central_widget
+    assert qt_mount_target(mk.SHELL_MENU_BAR) is PySide6UiLibrary.mounts.menu_bar
+
+    with pytest.raises(KeyError, match="unknown mount key"):
+        qt_mount_target("not-a-real-mount-key")
+
+
 def test_tk_mounts_delegates_to_ui_library() -> None:
     from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
 
     lib = TkUnifiedNativeLibrary()
     assert lib.mounts is TkinterUiLibrary.mounts
+
+
+def test_tk_ux_alias_exposes_generated_structural_component_refs() -> None:
+    from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
+    from pyrolyze.unified.tk import TkUx
+
+    assert TkUx is TkUnifiedNativeLibrary
+    assert TkUnifiedNativeLibrary.CTtkButton == TkinterUiLibrary.CTtkButton
+    assert TkUnifiedNativeLibrary.mounts is TkinterUiLibrary.mounts
+    assert TkUnifiedNativeLibrary.UI_INTERFACE.owner is TkUnifiedNativeLibrary
+
+
+def test_lazy_unified_package_exports_uni_tk_and_uni_dpg() -> None:
+    import pyrolyze.unified as u
+
+    from pyrolyze.unified.dpg import DpgUnifiedEmitters, UniDpg as dpg_uni
+    from pyrolyze.unified.tk import TkUnifiedEmitters, UniTk as tk_uni
+
+    assert u.UniTk is tk_uni
+    assert u.TkUnifiedEmitters is TkUnifiedEmitters
+    assert u.TkUx is TkUnifiedNativeLibrary
+    assert u.UniDpg is dpg_uni
+    assert u.DpgUnifiedEmitters is DpgUnifiedEmitters
+    assert u.DpgUx is DpgUnifiedNativeLibrary
 
 
 def test_dpg_mounts_is_none() -> None:
