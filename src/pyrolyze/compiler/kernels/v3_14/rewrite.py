@@ -1577,7 +1577,7 @@ def _lower_component_expr_call(
         value=ast.Call(
             func=ast.Attribute(
                 value=state.context_ref(),
-                attr="component_call",
+                attr="leaf_call",
                 ctx=ast.Load(),
             ),
             args=[slot_name, copy.deepcopy(call.func), *lowered_args],
