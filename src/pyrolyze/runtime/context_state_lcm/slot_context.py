@@ -23,6 +23,7 @@ class SlotContextStateMgr(StateMgrBase):
             ContextBaseStateMgr.__init__(
                 self,
                 owner=owner,
+                transaction_manager=render_context_state_mgr._transaction_manager,
                 render_context_state_mgr=render_context_state_mgr,
                 **kwargs,
             )

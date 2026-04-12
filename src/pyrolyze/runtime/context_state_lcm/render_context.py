@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from pyrolyze.lifecycle import TransactionManager
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.slot_call_semantics import PyrolyzeMountAdvertisementBinding
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
 from ._base import USE_OWNER
 from .context_base import ContextBaseStateMgr
+from .context_base import PASS_TX_GROUP
 from ._support import (
     DuplicateMountAdvertisementError,
     MountAdvertisementContextError,
@@ -32,6 +34,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
     ) -> None:
         super().__init__(
             owner=owner,
+            transaction_manager=TransactionManager(tx_groups={PASS_TX_GROUP}),
             render_context_state_mgr=None,
             **kwargs,
         )
