@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import inspect
 from typing import Any, Callable, cast
 
+from compat_sentinel import sentinel
+
 from pyrolyze.api import resolve_intrinsic_slotted_cast_call
 
 from .slot_call_semantics import (
@@ -13,7 +15,7 @@ from .slot_call_semantics import (
 )
 
 
-_CALLABLE_CACHE_MISSING = object()
+_CALLABLE_CACHE_MISSING = sentinel("_CALLABLE_CACHE_MISSING")
 
 
 def _normalize_annotation_name(annotation: Any) -> Any:

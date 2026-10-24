@@ -6,6 +6,8 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Generic, Iterator, TypeVar, cast
 
+from compat_sentinel import sentinel
+
 from pyrolyze.api import (
     MountDirective,
     PyrolyzeMountAdvertisement,
@@ -322,7 +324,7 @@ def _container_runtime_context_param_name(func: Callable[..., Any]) -> str | Non
     )
 
 
-_BOUND_METHOD_SELF_MISSING = object()
+_BOUND_METHOD_SELF_MISSING = sentinel("_BOUND_METHOD_SELF_MISSING")
 
 
 def _component_call_key(component: object) -> tuple[object, object]:

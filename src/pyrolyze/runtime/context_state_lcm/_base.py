@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Self
 
+from compat_sentinel import sentinel
+
 from pyrolyze.runtime.slot_kinds import ContextKind
 from .lifecycle_adapter import (
     TransactionManager,
@@ -14,8 +16,8 @@ from .lifecycle_adapter import (
     managed_context,
 )
 
-USE_OWNER = object()
-USE_FACTORY = object()
+USE_OWNER = sentinel("USE_OWNER")
+USE_FACTORY = sentinel("USE_FACTORY")
 
 
 def unavailable() -> None:

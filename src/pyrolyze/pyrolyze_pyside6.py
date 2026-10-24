@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 import weakref
 from typing import Any, Callable, Mapping, Protocol, Sequence, cast
 
+from compat_sentinel import sentinel
+
 from pyrolyze.api import UIElement
 from pyrolyze.runtime.context import ModuleRegistry, SlotId
 from pyrolyze.runtime.mount_reconciler import mount_subtree, reconcile_owner
@@ -35,7 +37,7 @@ from PySide6.QtWidgets import (
 
 
 WidgetEventFn = Callable[[Any], None]
-_NO_EVENT_PAYLOAD = object()
+_NO_EVENT_PAYLOAD = sentinel("_NO_EVENT_PAYLOAD")
 
 
 _module_registry = ModuleRegistry()

@@ -65,6 +65,19 @@ Focused example test:
 uv run --with pytest --with pytest-cov pytest tests/test_examples_grid_app.py -q
 ```
 
+## Sentinel Values
+
+PyRolyze uses published `compat-sentinel==0.1.2` for its own fixed sentinel
+values. Import the public omission value as `from pyrolyze.api import MISSING`
+and compare with `is MISSING`. `MissingType` remains available as an alias to
+the compatibility package's sentinel type for existing generated annotations;
+use the exported singleton rather than constructing another missing value.
+
+Private sentinels remain distinct module-owned values. Python's
+`dataclasses.MISSING` is retained where dataclass field construction requires
+that exact marker, and fresh per-operation identity tokens remain fresh objects.
+These markers are not aliases of Lifecycle's separate sentinel instances.
+
 ## Minimal Example
 
 ```python

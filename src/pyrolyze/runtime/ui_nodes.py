@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Mapping, Sequence
 
+from compat_sentinel import sentinel
+
 from pyrolyze.api import UIElement
 from pyrolyze.runtime.context import SlotId, SlotIdPath
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
@@ -15,7 +17,7 @@ BackendId = Literal["pyside6", "tkinter"]
 UiPropDiffMode = Literal["equality", "identity", "always_dirty"]
 
 
-_MISSING = object()
+_MISSING = sentinel("_MISSING")
 
 
 @dataclass(frozen=True, slots=True)

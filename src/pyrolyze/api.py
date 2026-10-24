@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace as dataclass_replace
 import inspect
 from typing import Annotated, Any, Callable, Generic, Iterable, Literal, ParamSpec, Protocol, TypeVar, cast
 
+from compat_sentinel import sentinel
 from frozendict import frozendict
 
 from .backends.model import UiInterface
@@ -36,16 +37,9 @@ class UIElement:
     slot_id: Any | None = field(default=None, compare=False)
 
 
-class MissingType:
-    """Sentinel type used by generated UI libraries to represent omission."""
-
-    __slots__ = ()
-
-    def __repr__(self) -> str:
-        return "MISSING"
-
-
-MISSING = MissingType()
+# Retain the annotation name imported by generated UI libraries.
+MissingType = sentinel
+MISSING = sentinel("MISSING")
 
 
 class CallFromNonPyrolyzeContext(RuntimeError):

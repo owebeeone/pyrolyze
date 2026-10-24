@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, Generic, TypeVar, cast
 
+from compat_sentinel import sentinel
+
 from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementRequest
 
 
@@ -148,7 +150,7 @@ class ExternalStoreBinding(SlotCallBinding):
         return dirty
 
 
-_EFFECT_DEPS_UNSET = object()
+_EFFECT_DEPS_UNSET = sentinel("_EFFECT_DEPS_UNSET")
 
 
 @dataclass(slots=True)

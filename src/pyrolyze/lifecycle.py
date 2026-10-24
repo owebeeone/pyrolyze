@@ -51,9 +51,11 @@ import types
 import typing
 from typing import Any
 
+from compat_sentinel import sentinel
+
 from pyrolyze.type_annotations import is_annotation_narrower_or_equal
 
-_SENTINEL = object()
+_SENTINEL = sentinel("_SENTINEL")
 DEFAULT_TRANSACTION: Hashable = "default_transaction"
 
 LIFECYCLE_RESERVED_FIELD_NAMES: tuple[str, ...] = (

@@ -23,6 +23,26 @@ removes eager transformation before Python's warm bytecode lookup. Diagnostic
 compiler artifacts remain available on demand; this does not implement widget
 sharding or change the lazy-loading design's acceptance scope.
 
+## Sentinel dependency migration
+
+The operator authorized replacing active PyRolyze-owned fixed sentinels with
+published compat-sentinel 0.1.2 alongside the separate Lifecycle migration.
+This changes sentinel definitions, direct dependency/lock metadata and focused
+identity tests; it does not change compiler lowering, generated native libraries,
+transaction policy or other member implementations. Existing annotation imports
+retain the `MissingType` alias; callers use the exported `MISSING` singleton.
+
+Standard dataclass markers and fresh operation tokens keep their required
+identities. Inactive `*-old.py` snapshots are excluded from this migration and
+are not claimed as migrated. Runtime regression checks exercise the active
+Lifecycle integration and native adapter paths with the changed definitions.
+On macOS arm64 / CPython 3.12.12 with the explicit Python backend and installed
+candidate Lifecycle/YIDL/Cache wheels, the full suite passes 1,178 tests with
+20 existing skips (slow bootstrap, optional dump fixtures and macOS Tk isolation).
+The 11 focused sentinel checks pass, including Qt. Both package formats build,
+and the installed wheel retains sentinel copy/pickle identity. The isolated
+test environment includes the declared build tools for its distribution tests.
+
 ## Lifecycle Integration
 
 Lifecycle-backed completion is the only public runtime path. The

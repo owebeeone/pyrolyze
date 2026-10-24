@@ -6,11 +6,13 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, TypeVar, cast
 
+from compat_sentinel import sentinel
+
 from .drip import Drip
 
 
 T = TypeVar("T")
-_APP_CONTEXT_MISSING = object()
+_APP_CONTEXT_MISSING = sentinel("_APP_CONTEXT_MISSING")
 
 
 class AppContextLookup(ABC):
