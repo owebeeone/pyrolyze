@@ -380,7 +380,7 @@ PyrolyteHandler = PyrolyzeHandler
 type SlotCallable[**P, T] = Annotated[Callable[P, T], PyrolyzeSlottedParam()]
 
 
-from .hooks import use_app_context, use_effect, use_grip, use_mount, use_state, use_unmount
+from .hooks import use_app_context, use_effect, use_grip, use_memo, use_mount, use_state, use_unmount
 
 
 __all__ = [
@@ -424,6 +424,7 @@ __all__ = [
     "use_app_context",
     "use_effect",
     "use_grip",
+    "use_memo",
     "use_mount",
     "use_state",
     "use_unmount",

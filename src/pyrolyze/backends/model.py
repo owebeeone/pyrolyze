@@ -212,6 +212,11 @@ class UiWidgetLearning:
     method_learnings: frozendict[str, UiMethodLearning] = frozendict()
     event_learnings: frozendict[str, UiEventLearning] = frozendict()
     mount_point_learnings: frozendict[str, UiMountPointLearning] = frozendict()
+    # Mount this importable type instead of the discovered class (for example, a
+    # backend adapter subclass that exposes the methods ``extra_props`` call).
+    mounted_type_name: str | None = None
+    # Props that discovery cannot see, declared in full by the learning.
+    extra_props: frozendict[str, UiPropSpec] = frozendict()
 
 
 @dataclass(frozen=True, slots=True)

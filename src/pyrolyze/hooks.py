@@ -42,6 +42,38 @@ def use_state(
     return value, setter
 
 
+def use_memo(
+    factory: Callable[[], T],
+    *,
+    deps: list[Any] | tuple[Any, ...] = (),
+    __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
+) -> T:
+    """Return ``factory()``, recomputed only when ``deps`` change.
+
+    The value is held by the calling slot for as long as it stays mounted, so
+    it also serves to keep an object alive for the component's lifetime.
+    Dependencies match when each one is identical to, or equal to, its
+    previous value.
+    """
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_memo() requires a pyrolyze slot runtime context")
+
+    memo_key = "use_memo.entry"
+    next_deps = tuple(deps)
+    entry = cast("tuple[tuple[Any, ...], T] | None", __pyrolyze_ctx.get_local(memo_key))
+    if entry is not None and _same_deps(entry[0], next_deps):
+        return entry[1]
+    value = factory()
+    __pyrolyze_ctx.set_local(memo_key, (next_deps, value))
+    return value
+
+
+def _same_deps(previous: tuple[Any, ...], current: tuple[Any, ...]) -> bool:
+    return len(previous) == len(current) and all(
+        old is new or old == new for old, new in zip(previous, current)
+    )
+
+
 def use_effect(
     effect: Callable[[], Callable[[], None] | None],
     *,
@@ -115,6 +147,7 @@ __all__ = [
     "use_effect",
     "use_app_context",
     "use_grip",
+    "use_memo",
     "use_mount",
     "use_state",
     "use_unmount",

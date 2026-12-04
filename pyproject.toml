@@ -28,13 +28,26 @@ pyrolyze-import-hook-pth = "pyrolyze.pyrolyze_tools.import_hook_pth:main_cli"
 [project.entry-points.pytest11]
 pyrolyze = "pyrolyze.compiler.pytest_plugin"
 
+[dependency-groups]
+# The core suite exercises the split-out render engines; install the sibling
+# backend checkouts for development without making them core dependencies.
+# The distribution tests drive pyrolyze_build_backend, which wraps setuptools.
+dev = [
+  "pyrolyze-dearpygui",
+  "pyrolyze-qt6",
+  "pyrolyze-tk",
+  "setuptools>=68",
+  "wheel",
+]
+
 [tool.uv]
 exclude-newer = "1 week"
 
 [tool.uv.sources]
-astichi = { path = "../astichi", editable = true }
-yidl = { path = "../yidl", editable = true }
 yidl-lifecycle = { path = "../yidl-lifecycle", editable = true }
+pyrolyze-dearpygui = { path = "../pyrolyze-dearpygui", editable = true }
+pyrolyze-qt6 = { path = "../pyrolyze-qt6", editable = true }
+pyrolyze-tk = { path = "../pyrolyze-tk", editable = true }
 
 [tool.pyrolyze.test-matrix]
 python = ["3.12", "3.13", "3.14", "3.15"]

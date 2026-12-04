@@ -69,6 +69,7 @@ fields: `examples/grid_app_unified.py` (run via
 Hooks re-exported from `src/pyrolyze/hooks.py`:
 
 - `use_state`
+- `use_memo`
 - `use_effect`
 - `use_mount`
 - `use_unmount`

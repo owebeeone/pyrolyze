@@ -100,6 +100,66 @@ def panel():
     assert observed == ["value:3"]
 
 
+def test_use_memo_recomputes_only_when_deps_change() -> None:
+    from pyrolyze.api import use_memo as api_use_memo
+    from pyrolyze.hooks import use_memo
+
+    assert api_use_memo is use_memo
+
+    ctx = RenderContext()
+    builds: list[str] = []
+    seen: list[object] = []
+    setters: dict[str, Callable[[str], None]] = {}
+
+    def build(dep: str) -> list[str]:
+        builds.append(dep)
+        return [dep]
+
+    namespace = load_transformed_namespace(
+        '''
+from pyrolyze.api import pyrolyze, use_memo, use_state
+
+@pyrolyze
+def panel():
+    dep, set_dep = use_state("a")
+    noise, set_noise = use_state(0)
+    SETTERS["dep"] = set_dep
+    SETTERS["noise"] = set_noise
+    value = use_memo(lambda: build(dep), deps=(dep,))
+    SEEN.append((noise, value))
+''',
+        module_name="tests.hooks_module.compiled_use_memo",
+        globals_dict={"SETTERS": setters, "SEEN": seen, "build": build},
+    )
+    render = namespace["panel"]._pyrolyze_meta._func
+    ctx.mount(lambda: render(ctx, dirtyof()))
+    assert builds == ["a"]
+    first = seen[-1][1]
+
+    setters["noise"](1)
+    ctx.run_pending_invalidations()
+    assert seen[-1][0] == 1
+    assert builds == ["a"]
+    assert seen[-1][1] is first
+
+    setters["dep"]("b")
+    ctx.run_pending_invalidations()
+    assert builds == ["a", "b"]
+    assert seen[-1][1] == ["b"]
+    assert seen[-1][1] is not first
+
+
+def test_use_memo_requires_slot_runtime_context() -> None:
+    from pyrolyze.hooks import use_memo
+
+    try:
+        use_memo(lambda: 1)
+    except RuntimeError as error:
+        assert "use_memo() requires a pyrolyze slot runtime context" in str(error)
+    else:
+        raise AssertionError("use_memo() outside a slot must raise")
+
+
 def test_use_effect_helpers_return_runtime_requests() -> None:
     setup_log: list[str] = []
 

@@ -34,6 +34,7 @@ from pyrolyze.backends.model import (
     UiMountPointLearning,
     UiMountParamLearning,
     UiPropLearning,
+    UiPropSpec,
     UiWidgetLearning,
 )
 
@@ -94,6 +95,8 @@ class DiscoveredWidgetClass:
     prop_learnings: frozendict[str, UiPropLearning] = frozendict()
     method_learnings: frozendict[str, UiMethodLearning] = frozendict()
     event_learnings: frozendict[str, UiEventLearning] = frozendict()
+    mounted_type_name: str | None = None
+    extra_props: frozendict[str, UiPropSpec] = frozendict()
 
 
 def discover_modules(root_module_name: str) -> list[str]:
@@ -220,6 +223,8 @@ def apply_learnings(
                 prop_learnings=widget_learning.prop_learnings,
                 method_learnings=widget_learning.method_learnings,
                 event_learnings=widget_learning.event_learnings,
+                mounted_type_name=widget_learning.mounted_type_name,
+                extra_props=widget_learning.extra_props,
                 mount_points=_apply_mount_point_learnings(
                     widget.mount_points,
                     widget_learning.mount_point_learnings,
@@ -862,7 +867,7 @@ def _render_single_widget_spec(
     lines = [
         f'        "{kind_name}": UiWidgetSpec(',
         f'            kind="{kind_name}",',
-        f'            mounted_type_name="{widget.module_name}.{widget.class_name}",',
+        f'            mounted_type_name="{widget.mounted_type_name or f"{widget.module_name}.{widget.class_name}"}",',
         "            constructor_params=frozendict({",
     ]
     lines.extend(_render_constructor_params(widget.parameters))
@@ -970,7 +975,29 @@ def _render_widget_props(package_name: str, widget: DiscoveredWidgetClass) -> li
                 f'mode=PropMode.{mode.name}, affects_identity={mode is MethodMode.CREATE_ONLY_REMOUNT!r}),'
             )
             prop_names = (*prop_names, name)
+    for name, extra in widget.extra_props.items():
+        if name in prop_names or extra.name != name:
+            raise ValueError(f"extra prop {name!r} on {widget.class_name} clashes or is misnamed")
+        lines.append(_render_extra_prop_spec(extra))
     return lines
+
+
+def _render_extra_prop_spec(prop: UiPropSpec) -> str:
+    def accessor(kind: object) -> str:
+        return "None" if kind is None else f"AccessorKind.{kind.name}"
+
+    annotation = _render_type_ref(prop.annotation.expr) if prop.annotation is not None else "None"
+    return (
+        f'                "{prop.name}": UiPropSpec(name="{prop.name}", '
+        f"annotation={annotation}, "
+        f"mode=PropMode.{prop.mode.name}, "
+        f"constructor_name={prop.constructor_name!r}, "
+        f"setter_kind={accessor(prop.setter_kind)}, "
+        f"setter_name={prop.setter_name!r}, "
+        f"getter_kind={accessor(prop.getter_kind)}, "
+        f"getter_name={prop.getter_name!r}, "
+        f"affects_identity={prop.affects_identity!r}),"
+    )
 
 
 def _infer_default_child_mount_point_name(
@@ -1970,8 +1997,11 @@ def _extract_tkinter_properties(
         for option_name in sorted(config):
             if not _is_supported_tkinter_config_option(option_name):
                 continue
-            properties[option_name] = DiscoveredProperty(
-                name=option_name,
+            # Keyword options (``from``) use tkinter's trailing-underscore spelling;
+            # configure(from_=...) maps it back to the Tk option.
+            prop_name = f"{option_name}_" if keyword.iskeyword(option_name) else option_name
+            properties[prop_name] = DiscoveredProperty(
+                name=prop_name,
                 type_name="Any",
                 readable=callable(getattr(widget, "cget", None)),
                 writable=True,
@@ -2011,11 +2041,7 @@ def _destroy_tkinter_probe_widget(widget: object, root: object) -> None:
 def _is_supported_tkinter_config_option(option_name: str) -> bool:
     if option_name in _TKINTER_BLOCKED_CONFIG_OPTION_NAMES:
         return False
-    if not option_name.isidentifier():
-        return False
-    if keyword.iskeyword(option_name):
-        return False
-    return True
+    return option_name.isidentifier()
 
 
 def _ast_parameters_to_discovered(args: ast.arguments) -> tuple[DiscoveredParameter, ...]:
@@ -2256,6 +2282,21 @@ def _public_parameters_for_widget(
             )
         )
         known_names.add(prop.name)
+    for name, extra in widget.extra_props.items():
+        if name in known_names or extra.setter_kind is None:
+            continue
+        parameters.append(
+            DiscoveredParameter(
+                name=name,
+                kind=inspect.Parameter.KEYWORD_ONLY,
+                annotation_source=_signature_annotation_for_omittable(
+                    extra.annotation.expr if extra.annotation is not None else None
+                ),
+                default_source="MISSING",
+                coerced_expression=name,
+            )
+        )
+        known_names.add(name)
     for method in widget.setter_methods:
         learning = widget.method_learnings.get(method.name)
         source_props = (

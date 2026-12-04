@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from pyrolyze.api import Label, UIElement
+from pyrolyze.api import UIElement
 
 
 class UnifiedNativeLibrary(ABC):
@@ -101,7 +101,7 @@ class UnifiedNativeLibrary(ABC):
 
     @abstractmethod
     def static_text(self, *, text: str = "", **props: Any) -> UIElement:
-        """Non-interactive native text line (DPG uses ``DpgText`` / ``default_value``, not shared ``Label``)."""
+        """Non-interactive native text line (DPG uses ``DpgText`` / ``default_value``)."""
 
     @abstractmethod
     def menu_bar(self, **props: Any) -> UIElement:
@@ -124,5 +124,5 @@ class UnifiedNativeLibrary(ABC):
         """Fixed layout gap; zero dimensions mean toolkit default minimum."""
 
     def label(self, *, text: str) -> UIElement:
-        """Shared helper; same ``UIElement`` shape on every backend."""
-        return Label(text=text)
+        """Plain text label; emits this backend's native label (same as ``static_text``)."""
+        return self.static_text(text=text)

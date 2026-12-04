@@ -342,6 +342,7 @@ class MountableEngine:
         effective_props: Mapping[str, Any],
     ) -> None:
         method_backed_source_props = _method_backed_source_props(spec)
+        pending: list[tuple[UiPropSpec, Any]] = []
         for name, value in effective_props.items():
             if name in method_backed_source_props:
                 continue
@@ -349,9 +350,10 @@ class MountableEngine:
             if prop is None or prop.setter_kind is None:
                 continue
             if prop.mode in {PropMode.CREATE_UPDATE, PropMode.UPDATE_ONLY}:
-                self._apply_prop(mountable, prop, value)
+                pending.append((prop, value))
             elif prop.mode in {PropMode.CREATE_ONLY, PropMode.CREATE_ONLY_REMOUNT} and prop.constructor_name is None:
-                self._apply_prop(mountable, prop, value)
+                pending.append((prop, value))
+        self._apply_props(mountable, pending)
 
     def _apply_mount_methods(
         self,
@@ -379,6 +381,7 @@ class MountableEngine:
         changed_props: Mapping[str, Any],
     ) -> None:
         method_backed_source_props = _method_backed_source_props(spec)
+        pending: list[tuple[UiPropSpec, Any]] = []
         for name, value in changed_props.items():
             if name in method_backed_source_props:
                 continue
@@ -387,6 +390,27 @@ class MountableEngine:
                 continue
             if prop.mode not in {PropMode.CREATE_UPDATE, PropMode.UPDATE_ONLY}:
                 continue
+            pending.append((prop, value))
+        self._apply_props(mountable, pending)
+
+    def _apply_props(self, mountable: object, pending: list[tuple[UiPropSpec, Any]]) -> None:
+        """Apply props; Tk config options go in one call per setter, before the rest.
+
+        Tk validates some options against each other (``from`` and ``to``), so they
+        must be configured together; value methods then see the final configuration.
+        """
+        tk_batches: dict[str, dict[str, Any]] = {}
+        rest: list[tuple[UiPropSpec, Any]] = []
+        for prop, value in pending:
+            if prop.setter_kind is AccessorKind.TK_CONFIG:
+                if prop.setter_name is None:
+                    raise ValueError(f"missing setter_name for tk_config prop {prop.name!r}")
+                tk_batches.setdefault(prop.setter_name, {})[prop.name] = value
+            else:
+                rest.append((prop, value))
+        for setter_name, options in tk_batches.items():
+            getattr(mountable, setter_name)(**options)
+        for prop, value in rest:
             self._apply_prop(mountable, prop, value)
 
     def _apply_changed_methods(

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame
 
 from pyrolyze.api import UIElement
 from pyrolyze.unified import (
@@ -108,12 +110,16 @@ def test_dpg_push_button_kind() -> None:
     assert el == UIElement(kind="DpgButton", props={"label": "OK"})
 
 
-def test_label_shared_across_backends() -> None:
-    for factory in (QtUnifiedNativeLibrary, TkUnifiedNativeLibrary, DpgUnifiedNativeLibrary):
+def test_label_emits_each_backends_native_label() -> None:
+    expected = {
+        QtUnifiedNativeLibrary: UIElement(kind="QLabel", props={"text": "Hi"}),
+        TkUnifiedNativeLibrary: UIElement(kind="ttk_Label", props={"text": "Hi"}),
+        DpgUnifiedNativeLibrary: UIElement(kind="DpgText", props={"default_value": "Hi"}),
+    }
+    for factory, element in expected.items():
         lib = factory()
-        el = lib.label(text="Hi")
-        assert el.kind == "Label"
-        assert el.props == {"text": "Hi"}
+        assert lib.label(text="Hi") == element
+        assert lib.label(text="Hi") == lib.static_text(text="Hi")
 
 
 def test_qt_toggle_and_text_field() -> None:
@@ -159,7 +165,7 @@ def test_qt_wave_a_emitters() -> None:
     )
     assert lib.slider(value=25, min_value=0, max_value=50) == UIElement(
         kind="QSlider",
-        props={"minimum": 0, "maximum": 50, "value": 25, "orientation": "Horizontal"},
+        props={"minimum": 0, "maximum": 50, "value": 25, "orientation": Qt.Orientation.Horizontal},
     )
     assert lib.progress(value=0.5) == UIElement(
         kind="QProgressBar",
@@ -184,7 +190,6 @@ def test_tk_wave_a_emitters() -> None:
             "from_": 0.0,
             "to": 10.0,
             "increment": 0.1,
-            "format": "%.6g",
             "text": "1.5",
         },
     )
@@ -244,11 +249,12 @@ def test_qt_waves_bcd_emitters() -> None:
     )
     assert lib.static_text(text="Hi") == UIElement(kind="QLabel", props={"text": "Hi"})
     assert lib.menu_bar() == UIElement(kind="QMenuBar", props={})
-    assert lib.tool_bar(title="T") == UIElement(kind="QToolBar", props={"title": "T"})
+    assert lib.tool_bar(title="T") == UIElement(kind="QToolBar", props={"windowTitle": "T"})
     assert lib.separator(horizontal=True) == UIElement(
         kind="QFrame",
-        props={"frameShape": "HLine", "frameShadow": "Sunken"},
+        props={"frameShape": QFrame.Shape.HLine, "frameShadow": QFrame.Shadow.Sunken},
     )
+    assert lib.separator(horizontal=False).props["frameShape"] is QFrame.Shape.VLine
     assert lib.scroll_panel() == UIElement(
         kind="QScrollArea",
         props={"widgetResizable": True},

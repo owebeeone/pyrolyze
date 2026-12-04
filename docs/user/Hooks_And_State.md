@@ -6,6 +6,7 @@ through `pyrolyze.api`.
 Current hook surface:
 
 - `use_state`
+- `use_memo`
 - `use_effect`
 - `use_mount`
 - `use_unmount`
@@ -22,6 +23,13 @@ The setter accepts either:
 
 - a direct replacement value
 - an updater function
+
+## `use_memo`
+
+`use_memo(factory, deps=(...))` returns `factory()` and recomputes it only when
+a dependency changes (each compared by identity, then equality). The calling
+slot holds the value while it stays mounted, so it also keeps an object alive
+for the component's lifetime.
 
 ## `use_effect`
 

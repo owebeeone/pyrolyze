@@ -176,10 +176,10 @@ def write_grouped_library(
         if name == "inventory.json":
             continue
         path = output_dir / name
-        path.write_text(source, encoding="utf-8")
+        path.write_text(source, encoding="utf-8", newline="\n")
         paths.append(path)
     inventory = output_dir / "inventory.json"
-    inventory.write_text(sources["inventory.json"], encoding="utf-8")
+    inventory.write_text(sources["inventory.json"], encoding="utf-8", newline="\n")
     paths.append(inventory)
     validate_generation(output_dir)
     return tuple(paths)

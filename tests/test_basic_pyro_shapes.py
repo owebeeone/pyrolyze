@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+import shutil
+
 from pyrolyze.testing.comprehensive_backend import (
     build_comprehensive_backend,
     write_render_context_graph,
@@ -18,6 +21,15 @@ from tests.basic_pyro_shapes import (
     scratch_test_output_stem,
     write_snapshot_graph,
 )
+
+
+def _assert_svg_rendered(svg_path: Path | None) -> None:
+    """SVG output is optional: the graph writers skip it when Graphviz ``dot`` is absent."""
+    if shutil.which("dot") is None:
+        assert svg_path is None
+        return
+    assert svg_path is not None
+    assert svg_path.exists()
 
 
 def _populate_recursive_shape_state(backend, shape_basic, *, nested_label: str = "Nested Child") -> None:
@@ -107,11 +119,9 @@ def test_basic_shape_module_renders_recursive_shapes_from_external_shape_store()
     )
 
     assert dot_path.exists()
-    assert svg_path is not None
-    assert svg_path.exists()
+    _assert_svg_rendered(svg_path)
     assert context_dot_path.exists()
-    assert context_svg_path is not None
-    assert context_svg_path.exists()
+    _assert_svg_rendered(context_svg_path)
 
     assert snapshot.node_type == "BinAA01"
 
@@ -278,11 +288,9 @@ def test_branch_shape_renders_before_children_and_after() -> None:
     )
 
     assert dot_path.exists()
-    assert svg_path is not None
-    assert svg_path.exists()
+    _assert_svg_rendered(svg_path)
     assert context_dot_path.exists()
-    assert context_svg_path is not None
-    assert context_svg_path.exists()
+    _assert_svg_rendered(context_svg_path)
 
     assert isinstance(snapshot, tuple)
     assert tuple(node.kwargs["name"] for node in snapshot) == (
@@ -369,11 +377,9 @@ def test_toggle_stack_shape_renders_nested_containers_and_trailing_sibling() -> 
     )
 
     assert dot_path.exists()
-    assert svg_path is not None
-    assert svg_path.exists()
+    _assert_svg_rendered(svg_path)
     assert context_dot_path.exists()
-    assert context_svg_path is not None
-    assert context_svg_path.exists()
+    _assert_svg_rendered(context_svg_path)
 
     assert isinstance(snapshot, tuple)
     assert tuple(node.kwargs["name"] for node in snapshot) == (

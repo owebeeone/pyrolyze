@@ -41,6 +41,29 @@ _EMITTER_CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
 )
 
 
+def test_emitter_kinds_and_props_are_defined_by_backend_specs() -> None:
+    """Every emitted kind and prop must exist in the backend spec; report all mismatches at once."""
+    backends: tuple[tuple[str, type, type], ...] = (
+        ("qt", PySide6UiLibrary, QtUnifiedNativeLibrary),
+        ("tk", TkinterUiLibrary, TkUnifiedNativeLibrary),
+        ("dpg", DearPyGuiUiLibrary, DpgUnifiedNativeLibrary),
+    )
+    mismatches: list[str] = []
+    for sid, spec_t, lib_t in backends:
+        lib = lib_t()
+        for method, kw in _EMITTER_CALLS:
+            el = getattr(lib, method)(**kw)
+            spec = spec_t.WIDGET_SPECS.get(el.kind)
+            if spec is None:
+                mismatches.append(f"{sid}.{method}: unknown kind {el.kind!r}")
+                continue
+            known = set(spec.props) | set(spec.constructor_params) | set(spec.events)
+            unknown = sorted(name for name in el.props if name not in known)
+            if unknown:
+                mismatches.append(f"{sid}.{method} ({el.kind}): unknown props {unknown}")
+    assert not mismatches, "\n".join(mismatches)
+
+
 def test_phase5_emitter_matrix_mounts_on_all_backends(
     qapplication: object,
     tk_root: object,

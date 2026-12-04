@@ -1058,3 +1058,56 @@ def test_write_tkinter_reference_docs_minimal_widget(tmp_path: Path) -> None:
     assert "entity-cbutton" in entities
     assert "widget.configure({'relief': value})" in entities
     assert "Unmapped native options" in properties
+
+
+def test_learning_extra_props_and_mounted_type_render_into_widget_spec(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from pyrolyze.backends.model import AccessorKind, PropMode, UiPropSpec
+
+    _write_fake_widget_package(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    widgets = discover_widget_classes(
+        "fakewidgets",
+        widget_base_specs=("fakewidgets.base:WidgetBase",),
+    )
+    learning = UiWidgetLearning(
+        mounted_type_name="fakewidgets.adapters.AlphaAdapter",
+        extra_props=frozendict(
+            {
+                "checked": UiPropSpec(
+                    name="checked",
+                    annotation=TypeRef("bool"),
+                    mode=PropMode.CREATE_UPDATE,
+                    setter_kind=AccessorKind.METHOD,
+                    setter_name="set_checked",
+                    getter_kind=AccessorKind.METHOD,
+                    getter_name="get_checked",
+                )
+            }
+        ),
+    )
+    learned = apply_learnings(widgets, {"fakewidgets.widgets:AlphaWidget": learning})
+    source = generate_library_source("fakewidgets", learned)
+
+    assert 'mounted_type_name="fakewidgets.adapters.AlphaAdapter"' in source
+    assert (
+        '"checked": UiPropSpec(name="checked", annotation=TypeRef(expr=\'bool\'), '
+        "mode=PropMode.CREATE_UPDATE, constructor_name=None, "
+        "setter_kind=AccessorKind.METHOD, setter_name='set_checked', "
+        "getter_kind=AccessorKind.METHOD, getter_name='get_checked', affects_identity=False),"
+    ) in source
+    assert "checked: bool | MissingType = MISSING" in source
+
+
+def test_tkinter_keyword_options_are_discovered_with_trailing_underscore() -> None:
+    import tkinter
+
+    from pyrolyze_tools.generate_semantic_library import _extract_tkinter_properties
+
+    names = {prop.name for prop in _extract_tkinter_properties(tkinter.Spinbox)}
+    if not names:
+        pytest.skip("Tk is not available")
+    assert "from_" in names
+    assert "from" not in names
