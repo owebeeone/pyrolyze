@@ -1,5 +1,5 @@
-"""Stable author import for the generated, grouped Qt facade."""
+"""Compatibility import for the standalone backend."""
 
-from ._generated.facade import PySide6UiLibrary
+from pyrolyze.backends._compat import forward_backend_module
 
-__all__ = ["PySide6UiLibrary"]
+forward_backend_module(__name__, "pyrolyze_qt6.generated_library")

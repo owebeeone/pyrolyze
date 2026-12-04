@@ -1,16 +1,10 @@
-"""tkinter backend package."""
+"""Compatibility import for the standalone backend."""
 
-from typing import Any
+from pyrolyze.backends._compat import load_backend_module
 
-from .generated_library import TkinterUiLibrary
+_backend = load_backend_module("pyrolyze_tk")
 
+__all__ = getattr(_backend, "__all__", ())
 
-def __getattr__(name: str) -> Any:
-    if name == "LEARNINGS":
-        from .learnings import LEARNINGS
-
-        globals()[name] = LEARNINGS
-        return LEARNINGS
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-__all__ = ["LEARNINGS", "TkinterUiLibrary"]
+def __getattr__(name: str):
+    return getattr(_backend, name)

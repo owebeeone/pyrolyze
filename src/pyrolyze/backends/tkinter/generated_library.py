@@ -1,5 +1,5 @@
-"""Stable author import for the generated, grouped Tk facade."""
+"""Compatibility import for the standalone backend."""
 
-from ._generated.facade import TkinterUiLibrary
+from pyrolyze.backends._compat import forward_backend_module
 
-__all__ = ["TkinterUiLibrary"]
+forward_backend_module(__name__, "pyrolyze_tk.generated_library")

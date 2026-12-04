@@ -8,7 +8,9 @@ machinery.
 
 > [!WARNING]
 > Pre-release status: this repository is active and usable, but the package
-> version is currently `0.0.0` and APIs may change.
+> version is currently a local split candidate (`0.0.0+backends.split`).
+> The release version and backend compatibility ranges will be selected during
+> release verification.
 
 ## Why PyRolyze
 
@@ -26,43 +28,40 @@ machinery.
 
 ### Install
 
-```bash
-git clone https://github.com/owebeeone/py-rolyze-wip.git
-cd py-rolyze-wip   # use your actual checkout directory name if different
-uv pip install -e .
-```
+Core contains the compiler, runtime, and backend interfaces. Each graphical
+backend is a separate distribution.
 
-Optional DearPyGui support (for `--backend dearpygui` and DPG-focused tests):
+| Backend | Distribution | Native author import |
+| --- | --- | --- |
+| Qt 6 | `pyrolyze-qt6` | `pyrolyze_qt6.generated_library` |
+| Tkinter | `pyrolyze-tk` | `pyrolyze_tk.generated_library` |
+| DearPyGui | `pyrolyze-dearpygui` | `pyrolyze_dearpygui.generated_library` |
+| AppKit | `pyrolyze-appkit` | `pyrolyze_appkit.generated_library` |
 
-```bash
-uv pip install -e ".[dpg]"
-```
-
-### Run the Example App
-
-```bash
-uv run python examples/run_grid_app.py
-```
-
-Optional backends:
+For the local candidate, use the sibling checkouts from the workspace. From
+the Pyrolyze repo, create a clean environment and install core plus your choice
+of backend. The example installs Qt 6.
 
 ```bash
-uv run python examples/run_grid_app.py --backend tkinter
-uv run python examples/run_grid_app.py --backend dearpygui
+uv venv --python 3.12
+uv pip install -e . -e ../pyrolyze-qt6
+.venv/bin/python examples/run_grid_app.py
 ```
 
-(`dearpygui` requires the `dpg` extra, as in the install section above.)
+Replace `../pyrolyze-qt6` with `../pyrolyze-tk` or
+`../pyrolyze-dearpygui` and use `--backend tkinter` or
+`--backend dearpygui` with the example. Tk needs a Python build with Tcl/Tk.
+AppKit requires macOS and has a native form example in its repository.
 
 ### Run Tests
 
-```bash
-uv run --with pytest --with pytest-cov pytest -q
-```
-
-Focused example test:
+Run the core integration suite in an environment containing the three
+existing backend candidate builds. Toolkit-specific suites live in the
+corresponding backend checkouts.
 
 ```bash
-uv run --with pytest --with pytest-cov pytest tests/test_examples_grid_app.py -q
+uv pip install -e ".[test]" -e ../pyrolyze-qt6 -e ../pyrolyze-tk -e ../pyrolyze-dearpygui
+.venv/bin/python -m pytest -q
 ```
 
 ## Sentinel Values

@@ -37,6 +37,14 @@ def validate_generated_sources(root: Path) -> dict[str, str]:
 
 def _validate_archive(expected: Mapping[str, str], members: set[str],
                       read: Callable[[str], bytes], prefix: str) -> None:
+    archive_dirs = {
+        name[len(prefix):].removesuffix("/inventory.json")
+        for name in members
+        if name.startswith(prefix) and name.endswith("/inventory.json")
+    }
+    unexpected = sorted(archive_dirs - expected.keys())
+    if unexpected:
+        raise ValueError(f"artifact inventory mismatch: unexpected generated directory {unexpected[0]}")
     for directory, identity in expected.items():
         base = f"{prefix}{directory}/"
         inventory_name = base + "inventory.json"

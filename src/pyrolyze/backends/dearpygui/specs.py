@@ -1,9 +1,5 @@
-"""DearPyGui ``UiWidgetSpec`` map (generated; see ``generated_library``)."""
+"""Compatibility import for the standalone backend."""
 
-from __future__ import annotations
+from pyrolyze.backends._compat import forward_backend_module
 
-from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
-
-FIXTURE_WIDGET_SPECS = DearPyGuiUiLibrary.WIDGET_SPECS
-
-__all__ = ["FIXTURE_WIDGET_SPECS"]
+forward_backend_module(__name__, "pyrolyze_dearpygui.specs")

@@ -3,6 +3,15 @@
 Start here for current work. A plan is not proof that its implementation has
 landed; use its status and the recorded acceptance scope.
 
+## Native Backend Repository Split
+
+The [implementation plan](NativeBackendRepositorySplitPlan.md) describes the
+split candidate, and the [review checkpoint](NativeBackendRepositorySplitPlan-ReviewCheckpoint.md)
+records its plan-level review. The [local verification record](NativeBackendSplitVerification.md)
+covers the candidate artifacts and upgrade rehearsal. Toolkit implementation and catalog generation
+belong to the individual backend checkouts. The older loading and generation
+documents below describe the pre-split locations.
+
 ## Native Library Loading
 
 The [lazy native backend loading plan](LazyNativeBackendLoadingPlan.md) passed

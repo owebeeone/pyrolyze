@@ -1,5 +1,10 @@
 # Backend Generation And Learnings
 
+The local backend split places generated catalogs, learnings overlays, and
+offline generator entry points in the Qt 6, Tk, and DearPyGui repositories.
+Run the corresponding backend's generator from its checkout. Earlier
+path examples below describe the bundled layout.
+
 ## Purpose
 
 Explain how the generated backend UI libraries are produced for:
@@ -31,7 +36,7 @@ Primary files:
   - [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
   - [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
 - DearPyGui (separate toolchain; not `generate_semantic_library.py`):
-  - CLI / driver: [pyrolyze_tools/generate_dearpygui_library.py](../../pyrolyze_tools/generate_dearpygui_library.py)
+  - CLI / driver: `pyrolyze_tools/generate_dearpygui_library.py` in the DearPyGui checkout
   - emitter implementation: [pyrolyze_tools/dearpygui_emit_library.py](../../pyrolyze_tools/dearpygui_emit_library.py)
   - learnings overlay: [src/pyrolyze/backends/dearpygui/learnings.py](../../src/pyrolyze/backends/dearpygui/learnings.py)
   - checked-in artifact: [src/pyrolyze/backends/dearpygui/generated_library.py](../../src/pyrolyze/backends/dearpygui/generated_library.py)
@@ -53,7 +58,7 @@ not the PySide6/tkinter semantic discovery pipeline above.
 Typical maintainer flow:
 
 ```bash
-uv run --extra dpg python pyrolyze_tools/generate_dearpygui_library.py --emit
+python -m pyrolyze_tools.generate_dearpygui_library --emit
 ```
 
 Author-facing helpers for a subset of kinds live in

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import importlib
+from importlib.resources import files
 import inspect
-from pathlib import Path
 from collections.abc import Mapping
 import pytest
 
@@ -11,11 +11,11 @@ from pyrolyze.backends.model import MountReplayKind, UiEventSpec, UiInterface, U
 
 
 def test_checked_in_ui_libraries_are_plain_pyrolyze_source_not_compiled_output() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    targets = (
-        *(repo_root / "src" / "pyrolyze" / "backends" / "pyside6" / "_generated").glob("family_*.py"),
-        *(repo_root / "src" / "pyrolyze" / "backends" / "tkinter" / "_generated").glob("family_*.py"),
-    )
+    targets = []
+    for package in ("pyrolyze_qt6._generated", "pyrolyze_tk._generated"):
+        groups = [path for path in files(package).iterdir() if path.name.startswith("family_") and path.name.endswith(".py")]
+        assert groups, f"no generated definitions in {package}"
+        targets.extend(groups)
 
     compiled_markers = (
         "__pyr_",
@@ -28,12 +28,12 @@ def test_checked_in_ui_libraries_are_plain_pyrolyze_source_not_compiled_output()
         source = path.read_text(encoding="utf-8")
         if "#@pyrolyze" not in "\n".join(source.splitlines()[:2]):
             failures.append(
-                f"{path.relative_to(repo_root)} is missing the #@pyrolyze marker in the first two lines."
+                f"{path} is missing the #@pyrolyze marker in the first two lines."
             )
         for marker in compiled_markers:
             if marker in source:
                 failures.append(
-                    f"{path.relative_to(repo_root)} contains compiled-output marker {marker!r}."
+                    f"{path} contains compiled-output marker {marker!r}."
                 )
 
     assert not failures, (

@@ -5,15 +5,13 @@ backend-path = ["."]
 
 [project]
 name = "pyrolyze"
-version = "0.0.0"
+version = "0.0.0+backends.split"
 description = "PyRolyze compiler/runtime reboot"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "compat-sentinel==0.1.2",
-  "dearpygui>=2.0,<3",
   "frozendict>=2,<3",
-  "PySide6>=6.7,<7",
   "yidl-lifecycle>=0.1.0",
 ]
 
@@ -40,12 +38,6 @@ yidl-lifecycle = { path = "../yidl-lifecycle", editable = true }
 
 [tool.pyrolyze.test-matrix]
 python = ["3.12", "3.13", "3.14", "3.15"]
-
-[tool.pyrolyze]
-generated-package-directories = [
-    "src/pyrolyze/backends/pyside6/_generated",
-    "src/pyrolyze/backends/tkinter/_generated",
-]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

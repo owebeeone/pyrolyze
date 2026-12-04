@@ -14,8 +14,8 @@ from pyrolyze.backends.lazy_library import LazyLibraryCatalog
 from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
 from pyrolyze.unified.tk import TkUnifiedNativeLibrary
 assert isinstance(Tk.WIDGET_SPECS, LazyLibraryCatalog)
-assert 'pyrolyze.backends.tkinter.learnings' not in sys.modules
-prefix = 'pyrolyze.backends.tkinter._generated.family_'
+assert 'pyrolyze_tk.learnings' not in sys.modules
+prefix = 'pyrolyze_tk._generated.family_'
 assert not any(name.startswith(prefix) for name in sys.modules)
 load_transformed_namespace('from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk\\n'
                           'from pyrolyze.api import pyrolyze\\n'

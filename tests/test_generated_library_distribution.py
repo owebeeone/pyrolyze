@@ -83,3 +83,12 @@ def test_distributions_include_every_generated_artifact(tmp_path: Path) -> None:
                               cwd=tmp_path, capture_output=True, text=True)
     assert rejected.returncode != 0
     assert "artifact inventory mismatch" in rejected.stderr
+
+
+def test_distribution_rejects_removed_catalog_from_stale_build_cache(tmp_path: Path) -> None:
+    backend = importlib.import_module("pyrolyze_build_backend")
+    wheel = tmp_path / "fixture.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("fixture/generated/inventory.json", "{}")
+    with pytest.raises(ValueError, match="unexpected generated directory"):
+        backend.validate_distribution(wheel, {})

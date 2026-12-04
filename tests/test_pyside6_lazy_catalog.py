@@ -14,8 +14,8 @@ from pyrolyze.backends.lazy_library import LazyLibraryCatalog
 from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze.unified.qt import QtUx
 assert isinstance(Qt.WIDGET_SPECS, LazyLibraryCatalog)
-assert 'pyrolyze.backends.pyside6.learnings' not in sys.modules
-prefix = 'pyrolyze.backends.pyside6._generated.family_'
+assert 'pyrolyze_qt6.learnings' not in sys.modules
+prefix = 'pyrolyze_qt6._generated.family_'
 assert not any(name.startswith(prefix) for name in sys.modules)
 load_transformed_namespace('from pyrolyze.unified.qt import QtUx\\n'
                           'from pyrolyze.api import pyrolyze\\n'

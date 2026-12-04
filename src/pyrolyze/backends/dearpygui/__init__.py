@@ -1,8 +1,10 @@
-"""DearPyGui backend package."""
+"""Compatibility import for the standalone backend."""
 
-from __future__ import annotations
+from pyrolyze.backends._compat import load_backend_module
 
-import pyrolyze.backends.dearpygui.author_ui as _author_ui  # noqa: F401 — attaches ``DearPyGuiUiLibrary.C``
-from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
+_backend = load_backend_module("pyrolyze_dearpygui")
 
-__all__ = ("DearPyGuiUiLibrary",)
+__all__ = getattr(_backend, "__all__", ())
+
+def __getattr__(name: str):
+    return getattr(_backend, name)

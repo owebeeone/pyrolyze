@@ -1,16 +1,10 @@
-"""PySide6 backend package."""
+"""Compatibility import for the standalone backend."""
 
-from .engine import MountedWidgetNode, PySide6WidgetEngine, WidgetNodeKey
-from .generated_library import PySide6UiLibrary
-from typing import Any
+from pyrolyze.backends._compat import load_backend_module
 
-__all__ = ["LEARNINGS", "MountedWidgetNode", "PySide6UiLibrary", "PySide6WidgetEngine", "WidgetNodeKey"]
+_backend = load_backend_module("pyrolyze_qt6")
 
+__all__ = getattr(_backend, "__all__", ())
 
-def __getattr__(name: str) -> Any:
-    if name == "LEARNINGS":
-        from .learnings import LEARNINGS
-
-        globals()[name] = LEARNINGS
-        return LEARNINGS
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+def __getattr__(name: str):
+    return getattr(_backend, name)
