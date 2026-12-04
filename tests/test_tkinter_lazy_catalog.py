@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import pytest
+
 import os
 import subprocess
 import sys
 
 
+@pytest.mark.requires_backends("pyrolyze_tk")
 def test_sparse_tk_compilation_keeps_unrelated_groups_cold() -> None:
     source = '''
 import sys

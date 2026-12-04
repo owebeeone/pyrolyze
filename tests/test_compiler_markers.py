@@ -115,6 +115,7 @@ from demo.widgets import badge
         )
 
 
+@pytest.mark.requires_backends("pyrolyze_qt6")
 def test_imported_ui_library_alias_does_not_capture_same_named_local_helper() -> None:
     source = """
 #@pyrolyze

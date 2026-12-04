@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import pytest
+
 import os
 import subprocess
 import sys
 
 
+@pytest.mark.requires_backends("pyrolyze_qt6")
 def test_sparse_qt_compilation_keeps_unrelated_groups_cold() -> None:
     source = '''
 import sys

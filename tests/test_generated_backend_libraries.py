@@ -10,6 +10,7 @@ from pyrolyze.api import MISSING
 from pyrolyze.backends.model import MountReplayKind, UiEventSpec, UiInterface, UiMethodSpec, UiWidgetSpec
 
 
+@pytest.mark.requires_backends("pyrolyze_qt6", "pyrolyze_tk")
 def test_checked_in_ui_libraries_are_plain_pyrolyze_source_not_compiled_output() -> None:
     targets = []
     for package in ("pyrolyze_qt6._generated", "pyrolyze_tk._generated"):
@@ -45,6 +46,7 @@ def test_checked_in_ui_libraries_are_plain_pyrolyze_source_not_compiled_output()
     )
 
 
+@pytest.mark.requires_backends("pyrolyze_qt6", "pyrolyze_tk")
 def test_generated_backend_libraries_import() -> None:
     pyside6_module = importlib.import_module("pyrolyze.backends.pyside6.generated_library")
     tkinter_module = importlib.import_module("pyrolyze.backends.tkinter.generated_library")

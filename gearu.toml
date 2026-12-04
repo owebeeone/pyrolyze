@@ -1,0 +1,22 @@
+[project]
+name = "pyrolyze"
+branch = "main"
+remote = "origin"
+tag_prefix = "v"
+github_repo = "owebeeone/pyrolyze"
+
+[python]
+version = "static"
+manifest = "pyproject.toml"
+
+[release]
+# Builds, tests against the built wheel with published dependencies only, and
+# smoke-tests fresh wheel/sdist installs. Release dependencies first.
+checks = [
+    ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
+]
+github_notes = """
+PyRolyze {tag}: the reactive UI compiler and runtime core, lifecycle-managed through yidl-lifecycle. Install a backend package such as pyrolyze-qt6 or pyrolyze-tk to render native widgets.
+The GitHub Release starts .github/workflows/publish.yml, which reruns the
+release checks and uploads through PyPI trusted publishing.
+"""

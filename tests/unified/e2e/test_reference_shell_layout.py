@@ -7,6 +7,8 @@ backends; only the host widget kind and ``target=`` selectors differ. See
 
 from __future__ import annotations
 
+import pytest
+
 from pyrolyze.api import PyrolyzeMountAdvertisement
 from pyrolyze.compiler import emit_transformed_source, load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof
@@ -145,6 +147,7 @@ def reference_shell():
 """
 
 
+@pytest.mark.requires_backends("pyrolyze_qt6")
 def test_reference_shell_layout_qt() -> None:
     from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
 
