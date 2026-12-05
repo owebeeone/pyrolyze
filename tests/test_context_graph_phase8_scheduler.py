@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import threading
 from typing import Callable
 
 import pytest
@@ -16,6 +17,7 @@ from pyrolyze.runtime.context import (
     UseEffectAsyncRequest,
     dirtyof,
 )
+from pyrolyze.runtime.trace import TraceChannel, TraceRecord, configure_trace, reset_trace
 from pyrolyze_testsupport import pyrolize_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 
@@ -127,6 +129,56 @@ def test_host_posting_dedupes_and_defers_rerun_until_posted_flush() -> None:
 
     assert log == [("render", "hot")]
     assert posted == []
+
+
+def test_store_notification_from_another_thread_is_applied_on_the_render_thread() -> None:
+    # Stores may notify from their own thread (grip does, from its asyncio
+    # loop). Marking render state dirty there races the render thread's flush
+    # and can lose the refresh for good, so the invalidation must be posted to
+    # the render thread instead of applied where the notification arrives.
+    ctx = RenderContext()
+    posted: list[Callable[[], None]] = []
+    rendered: list[str] = []
+    queued_on: list[int] = []
+    store = _StoreProbe("cold", [])
+
+    def use_store() -> ExternalStoreRef[str]:
+        return store.ref()
+
+    def render(__pyr_dirty_state: DirtyStateContext) -> None:
+        _ = __pyr_dirty_state
+        with ctx.pass_scope():
+            __pyr_value_dirty, value = eval_single_slot_expr(
+                ctx,
+                dirtyof(),
+                _VALUE_SLOT,
+                use_store,
+                result_name="value",
+            )
+            rendered.append(value)
+
+    def record(record: TraceRecord) -> None:
+        if record.event == "queued":
+            queued_on.append(threading.get_ident())
+
+    ctx.set_flush_poster(posted.append)
+    ctx.mount(lambda: render(dirtyof()))
+    configure_trace(enabled=[TraceChannel.INVALIDATION], sink=record)
+    try:
+        worker = threading.Thread(target=store.notify, args=("hot",))
+        worker.start()
+        worker.join()
+
+        assert queued_on == []
+        assert len(posted) == 1
+
+        while posted:
+            posted.pop(0)()
+    finally:
+        reset_trace()
+
+    assert queued_on == [threading.get_ident()]
+    assert rendered == ["cold", "hot"]
 
 
 def test_deactivated_handler_raises_in_debug_and_noops_in_prod(monkeypatch: pytest.MonkeyPatch) -> None:

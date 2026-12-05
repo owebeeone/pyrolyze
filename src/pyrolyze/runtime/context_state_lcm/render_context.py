@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import get_ident
 from typing import Any, Callable
 
 from .lifecycle_adapter import TransactionManager
@@ -69,6 +70,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._flush_posted = False
         self._flush_running = False
+        # Thread that mounts and flushes; meaningful on the scheduler root.
+        self._render_thread_id: int | None = None
         if scheduler_root_state_mgr is None:
             self._scheduler_root_state_mgr = self
             self._scheduler = scheduler if scheduler is not None else _InvalidationScheduler()
@@ -140,6 +143,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if callback is None:
             raise RuntimeError("mount callback is required")
         self._mounted_callback = callback
+        self._scheduler_root_state_mgr._render_thread_id = get_ident()
         self._run_boundary(boundary_facade)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
@@ -191,6 +195,22 @@ class RenderContextStateMgr(ContextBaseStateMgr):
     def set_flush_poster(self, post: Callable[[Callable[[], None]], None]) -> None:
         self._scheduler_root_state_mgr._flush_poster = post
 
+    def post_if_off_render_thread(self, callback: Callable[[], None]) -> bool:
+        """Post ``callback`` to the render thread when called from any other thread.
+
+        Render state is not thread-safe. A store that notifies from its own
+        thread would otherwise mark it dirty while the render thread flushes,
+        which can lose the refresh for good. Returns False, leaving the caller
+        to act directly, on the render thread or when no flush poster is set.
+        """
+        scheduler_root = self._scheduler_root_state_mgr
+        post = scheduler_root._flush_poster
+        render_thread_id = scheduler_root._render_thread_id
+        if post is None or render_thread_id is None or render_thread_id == get_ident():
+            return False
+        post(callback)
+        return True
+
     def run_pending_invalidations(self) -> None:
         scheduler_root = self._scheduler_root_state_mgr
         scheduler = scheduler_root._scheduler
@@ -202,6 +222,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 "start",
                 queued=tuple(boundary._debug_boundary_id() for boundary in scheduler.queue),
             )
+        scheduler_root._render_thread_id = get_ident()
         scheduler_root._flush_posted = False
         scheduler_root._flush_running = True
         try:

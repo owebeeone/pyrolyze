@@ -47,8 +47,17 @@ class _StoreSubscription(RefCountedBindingBase):
         subscription = cls(ref.identity, weakref.ref(host), weakref.ref(completion))
         owner = _ResourceOwner(subscription)
         target = weakref.ref(subscription)
+        render_root = weakref.ref(completion.root._scheduler_root_state_mgr)
 
         def notify() -> None:
+            # Stores may notify from their own thread; apply the notification
+            # on the render thread, where the subscription is re-checked.
+            root = render_root()
+            if root is not None and root.post_if_off_render_thread(apply_notification):
+                return
+            apply_notification()
+
+        def apply_notification() -> None:
             resource = target()
             if resource is not None and not resource.is_closed:
                 receiver = resource.host_ref()
