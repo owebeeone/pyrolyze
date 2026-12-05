@@ -20,7 +20,8 @@ Kernel selection lives in:
 Selection policy:
 
 - exact kernel match if present
-- otherwise latest available kernel
+- otherwise the newest kernel that is not newer than the interpreter (only an
+  interpreter older than every kernel gets the oldest one)
 
 Current shipped state:
 
