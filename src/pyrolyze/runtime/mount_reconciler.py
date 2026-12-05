@@ -48,21 +48,27 @@ def mount_subtree(
     binding = backend.create_binding(spec, parent_binding=parent_binding)
     node = UiNode(spec=spec, binding=binding)
     if spec.children:
-        children = [
-            mount_subtree(
-                child_spec,
-                backend=backend,
+        children: list[UiNode] = []
+        try:
+            for child_spec in spec.children:
+                children.append(
+                    mount_subtree(
+                        child_spec,
+                        backend=backend,
+                        parent_binding=binding,
+                        registry=registry,
+                    )
+                )
+            _apply_standard_mount(
                 parent_binding=binding,
-                registry=registry,
+                previous_nodes=(),
+                next_nodes=tuple(children),
+                removed_nodes=(),
             )
-            for child_spec in spec.children
-        ]
-        _apply_standard_mount(
-            parent_binding=binding,
-            previous_nodes=(),
-            next_nodes=tuple(children),
-            removed_nodes=(),
-        )
+        except BaseException:
+            node.children = children
+            dispose_subtree(node)
+            raise
         node.children = children
     return node
 
@@ -75,15 +81,20 @@ def remount_owner_region(
     parent_binding: UiNodeBinding | None,
     registry: UiNodeDescriptorRegistry | None = None,
 ) -> None:
-    next_nodes = [
-        mount_subtree(
-            spec,
-            backend=backend,
-            parent_binding=parent_binding,
-            registry=registry,
-        )
-        for spec in specs
-    ]
+    next_nodes: list[UiNode] = []
+    try:
+        for spec in specs:
+            next_nodes.append(
+                mount_subtree(
+                    spec,
+                    backend=backend,
+                    parent_binding=parent_binding,
+                    registry=registry,
+                )
+            )
+    except BaseException:
+        _dispose_unattached(next_nodes)
+        raise
     if parent_binding is not None:
         _apply_standard_mount(
             parent_binding=parent_binding,
@@ -185,57 +196,68 @@ def reconcile_owner(
     updated_count = 0
     replaced_count = 0
 
-    for spec in next_specs:
-        if spec.node_id in seen_ids:
-            raise ValueError(f"duplicate UiNodeId encountered during reconciliation: {spec.node_id!r}")
-        descriptor = normalized_registry.descriptor_for(spec.kind)
-        current = previous_by_id.get(spec.node_id)
-
-        if current is None:
-            node = mount_subtree(
-                spec,
-                backend=backend,
-                parent_binding=parent_binding,
-                registry=normalized_registry,
-            )
-            created_count += 1
-        elif _can_reuse_node(
-            current,
-            spec,
-            descriptor=descriptor,
-            backend=backend,
-            registry=normalized_registry,
-        ):
-            prop_delta = changed_props(current.spec, spec, descriptor=descriptor)
-            event_delta = changed_events(current.spec, spec, descriptor=descriptor)
-            if prop_delta or event_delta:
-                current.binding.update_props(
-                    spec,
-                    changed_props=prop_delta,
-                    changed_events=event_delta,
+    # Nodes mounted by this pass and not yet committed; disposed if the pass
+    # raises so a failed reconcile never leaves live, unowned bindings.
+    fresh_nodes: list[UiNode] = []
+    try:
+        for spec in next_specs:
+            if spec.node_id in seen_ids:
+                raise ValueError(
+                    f"duplicate UiNodeId encountered during reconciliation: {spec.node_id!r}"
                 )
-                updated_count += 1
-            reconcile_children(
-                current,
-                spec.children,
-                backend=backend,
-                registry=normalized_registry,
-            )
-            current.spec = spec
-            node = current
-            reused_count += 1
-        else:
-            node = mount_subtree(
-                spec,
-                backend=backend,
-                parent_binding=parent_binding,
-                registry=normalized_registry,
-            )
-            replaced_node_ids.add(id(current))
-            replaced_count += 1
+            descriptor = normalized_registry.descriptor_for(spec.kind)
+            current = previous_by_id.get(spec.node_id)
 
-        next_nodes.append(node)
-        seen_ids.add(spec.node_id)
+            if current is None:
+                node = mount_subtree(
+                    spec,
+                    backend=backend,
+                    parent_binding=parent_binding,
+                    registry=normalized_registry,
+                )
+                fresh_nodes.append(node)
+                created_count += 1
+            elif _can_reuse_node(
+                current,
+                spec,
+                descriptor=descriptor,
+                backend=backend,
+                registry=normalized_registry,
+            ):
+                prop_delta = changed_props(current.spec, spec, descriptor=descriptor)
+                event_delta = changed_events(current.spec, spec, descriptor=descriptor)
+                if prop_delta or event_delta:
+                    current.binding.update_props(
+                        spec,
+                        changed_props=prop_delta,
+                        changed_events=event_delta,
+                    )
+                    updated_count += 1
+                reconcile_children(
+                    current,
+                    spec.children,
+                    backend=backend,
+                    registry=normalized_registry,
+                )
+                current.spec = spec
+                node = current
+                reused_count += 1
+            else:
+                node = mount_subtree(
+                    spec,
+                    backend=backend,
+                    parent_binding=parent_binding,
+                    registry=normalized_registry,
+                )
+                fresh_nodes.append(node)
+                replaced_node_ids.add(id(current))
+                replaced_count += 1
+
+            next_nodes.append(node)
+            seen_ids.add(spec.node_id)
+    except BaseException:
+        _dispose_unattached(fresh_nodes)
+        raise
 
     to_detach: list[UiNode] = []
     for old in owner.mounted_nodes:
@@ -397,6 +419,12 @@ def _can_reuse_node(
             return False
 
     return backend.can_reuse(current, next_spec)
+
+
+def _dispose_unattached(nodes: Sequence[UiNode]) -> None:
+    """Dispose nodes that were mounted but never placed in their parent."""
+    for node in reversed(tuple(nodes)):
+        dispose_subtree(node)
 
 
 def _unique_nodes(nodes: Sequence[UiNode]) -> tuple[UiNode, ...]:
