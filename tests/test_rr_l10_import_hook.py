@@ -566,3 +566,26 @@ def test_cmp13_pth_install_and_remove(monkeypatch, tmp_path: Path, capsys) -> No
     assert not target.exists()
     assert import_hook_pth.main(["remove"]) == 1
     capsys.readouterr()
+
+
+# --- CMP-14: kernel selection never hands an interpreter a newer kernel
+
+
+@pytest.mark.parametrize(
+    ("interpreter", "available", "expected"),
+    [
+        ((3, 13), [(3, 12), (3, 14)], (3, 12)),
+        ((3, 15), [(3, 12), (3, 14), (3, 16)], (3, 14)),
+        ((3, 99), [(3, 12), (3, 14)], (3, 14)),
+        # Older than every kernel: the oldest one is the closest match.
+        ((3, 12), [(3, 14), (3, 16)], (3, 14)),
+    ],
+)
+def test_cmp14_kernel_fallback_is_newest_not_newer_than_interpreter(
+    interpreter: tuple[int, int],
+    available: list[tuple[int, int]],
+    expected: tuple[int, int],
+) -> None:
+    from pyrolyze.compiler import kernel_loader
+
+    assert kernel_loader.select_kernel_version(interpreter, available_versions=available) == expected

@@ -43,7 +43,13 @@ def select_kernel_version(
         raise RuntimeError("No AST compiler kernels are available.")
     if version_info in versions:
         return version_info
-    return max(versions)
+    # A kernel may use syntax and AST nodes newer than the interpreter has, so
+    # fall back to the newest kernel the interpreter is at least as new as.
+    # Only an interpreter older than every kernel gets the oldest one.
+    not_newer = [version for version in versions if version <= version_info]
+    if not_newer:
+        return max(not_newer)
+    return min(versions)
 
 
 def _available_kernel_versions() -> list[tuple[int, int]]:
