@@ -5,7 +5,8 @@
 - `@pyrolyze`
   - marks a reactive component or emitter
 - `@pyrolyze_slotted`
-  - marks a slotted value helper lowered through `call_plain(...)`
+  - marks a slotted value helper; calls to it in a `@pyrolyze` body lower
+    through `ctx.slot_expr(...)`
 
 ## Core callable annotations
 
@@ -16,11 +17,7 @@
 - `Callable[...]`
   - use when a callable should stay plain Python
 - `PyrolyzeHandler[...]`
-  - reserved callback typing surface for explicit event-boundary use (canonical
-    spelling in `pyrolyze.api`)
-- `PyrolyteHandler[...]`
-  - compatibility alias for the same annotation (older spelling); the compiler
-    accepts both names when matching imports
+  - reserved callback typing surface for explicit event-boundary use
 
 ## When you must annotate
 

@@ -29,9 +29,14 @@ Current runtime contract:
 - return `None` to emit nothing
 - anything else is an error
 
-## Current frozen v1 kinds
+## Kinds
 
-The shipped reconciler currently knows these normalized kinds:
+Generated backend libraries (`pyrolyze_qt6`, `pyrolyze_tk`,
+`pyrolyze_dearpygui`) define their own kinds, one per generated component, and
+reconcile them with the shared mountable engine.
+
+The semantic v1 reconciler (`src/pyrolyze/runtime/mount_reconciler.py`) knows
+this frozen set of normalized kinds:
 
 - `section`
 - `row`
