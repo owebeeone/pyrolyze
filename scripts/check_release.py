@@ -16,7 +16,7 @@ import tomllib
 
 BUILD_PYTHON = "3.12"
 PYTHONS = ('3.12', '3.13', '3.14')
-TEST_REQUIREMENTS = ['pytest>=8,<10', 'setuptools>=77', 'wheel']
+TEST_REQUIREMENTS = ['pytest>=8,<10']
 SMOKE = r"""
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof

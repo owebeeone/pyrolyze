@@ -1,7 +1,6 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
-build-backend = "pyrolyze_build_backend"
-backend-path = ["."]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrolyze"
@@ -33,13 +32,10 @@ pyrolyze = "pyrolyze.compiler.pytest_plugin"
 [dependency-groups]
 # The core suite exercises the split-out render engines; install the sibling
 # backend checkouts for development without making them core dependencies.
-# The distribution tests drive pyrolyze_build_backend, which wraps setuptools.
 dev = [
   "pyrolyze-dearpygui",
   "pyrolyze-qt6",
   "pyrolyze-tk",
-  "setuptools>=77",
-  "wheel",
 ]
 
 [tool.uv]
@@ -74,6 +70,3 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-"*" = ["*.pyi", "inventory.json"]
