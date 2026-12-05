@@ -10,7 +10,7 @@ import os
 import sys
 import hashlib
 from pathlib import Path
-from threading import RLock
+from threading import RLock, local
 from typing import Any, Callable
 
 from .compiler import compile_source_with_env, kernel_loader
@@ -81,8 +81,16 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         except OSError:
             return
 
-    def source_to_code(self, data: bytes, path: str, *, _optimize: int = -1) -> Any:
-        del _optimize
+    def source_to_code(
+        self,
+        data: bytes,
+        path: str,
+        fullname: str | None = None,
+        *,
+        _optimize: int = -1,
+    ) -> Any:
+        # Python 3.15's SourceLoader.get_code also passes the module name.
+        del fullname, _optimize
         source = importlib.util.decode_source(data)
         artifact = self._resolve_artifact(
             source,
@@ -187,6 +195,15 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         return artifact
 
 
+class _FinderReentry(local):
+    """Per-thread flag set while a :class:`PyRolyzeFinder` is inspecting a module."""
+
+    active: bool = False
+
+
+_FINDER_REENTRY = _FinderReentry()
+
+
 class PyRolyzeFinder(importlib.abc.MetaPathFinder):
     """Meta-path finder that wraps eligible source modules with PyRolyze compilation."""
 
@@ -206,6 +223,22 @@ class PyRolyzeFinder(importlib.abc.MetaPathFinder):
         target: Any = None,
     ) -> importlib.machinery.ModuleSpec | None:
         del target
+        # Inspecting a module imports too: the stdlib's get_source runs
+        # ``import tokenize``. Leave such nested imports to the other finders, or
+        # a not-yet-loaded tokenize recurses through here until RecursionError.
+        if _FINDER_REENTRY.active:
+            return None
+        _FINDER_REENTRY.active = True
+        try:
+            return self._find_transformable_spec(fullname, path)
+        finally:
+            _FINDER_REENTRY.active = False
+
+    def _find_transformable_spec(
+        self,
+        fullname: str,
+        path: list[str] | None,
+    ) -> importlib.machinery.ModuleSpec | None:
         spec = importlib.machinery.PathFinder.find_spec(fullname, path)
         if spec is None or spec.loader is None:
             return None
