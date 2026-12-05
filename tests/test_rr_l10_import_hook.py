@@ -589,3 +589,98 @@ def test_cmp14_kernel_fallback_is_newest_not_newer_than_interpreter(
     from pyrolyze.compiler import kernel_loader
 
     assert kernel_loader.select_kernel_version(interpreter, available_versions=available) == expected
+
+
+# --- CMP-3 (hook half): a failed transform raises; it never runs the raw source
+
+
+def test_cmp3_compile_error_propagates_from_import(run_probe) -> None:
+    # Async components are not lowered: whatever the facade does with that
+    # error, the import must fail with it rather than run the raw module.
+    _write(
+        run_probe.mods / "cmp3_async.py",
+        """
+        #@pyrolyze
+        from pyrolyze.api import pyrolyze
+
+
+        @pyrolyze
+        def fine() -> None:
+            pass
+
+
+        @pyrolyze
+        async def not_supported() -> None:
+            pass
+        """,
+    )
+    probe = """
+        import pyrolyze
+        from pyrolyze.compiler import PyRolyzeCompileError
+        try:
+            import cmp3_async
+        except PyRolyzeCompileError as exc:
+            print("compile error", exc.code)
+        else:
+            print("imported")
+    """
+    out = _assert_ok(run_probe(probe)).strip()
+    assert out.startswith("compile error PYR-E-"), out
+
+
+def test_cmp3_missing_transformed_source_raises_instead_of_running_raw(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from pyrolyze import import_hook
+    from pyrolyze.compiler import PyRolyzeCompileError
+
+    monkeypatch.setattr(import_hook.kernel_loader, "active_transformer_fingerprint", lambda: "stable")
+    path = tmp_path / "cmp3_untransformed.py"
+    path.write_text("#@pyrolyze\nRAN = True\n", encoding="utf-8")
+
+    def compiler_without_output(src: str, *, module_name: str, filename: str) -> SimpleNamespace:
+        del src, module_name, filename
+        return SimpleNamespace(transformed_source=None)
+
+    with pytest.raises(PyRolyzeCompileError) as excinfo:
+        _load_with_hook(path, compiler_without_output)
+    assert excinfo.value.path == str(path)
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "#!/usr/bin/env python\n# -*- coding: utf-8 -*-\n#@pyrolyze\n",
+        "#!/usr/bin/env python\n# vim: set fileencoding=utf-8 :\n#@pyrolyze\n",
+    ],
+)
+def test_cmp3_marker_after_shebang_and_coding_line(run_probe, head: str) -> None:
+    (run_probe.mods / "cmp3_line3.py").write_text(
+        head + textwrap.dedent(_COMPONENT_MODULE).split("\n", 1)[1],
+        encoding="utf-8",
+    )
+    assert _assert_ok(run_probe(_COMPONENT_PROBE.format(name="cmp3_line3"))).strip() == "ok"
+
+
+@pytest.mark.parametrize(
+    ("head", "marked"),
+    [
+        (b"#@pyrolyze\n", True),
+        (b"\xef\xbb\xbf#@pyrolyze\n", True),
+        (b"# comment\n#@pyrolyze\n", True),
+        (b"#!/usr/bin/env python\n#@pyrolyze\n", True),
+        (b"# coding: utf-8\n#@pyrolyze\n", True),
+        (b"#!/usr/bin/env python\n# coding: latin-1\n#@pyrolyze\n", True),
+        # Line 3 only after a shebang and a coding line, as PEP 263 places them.
+        (b"#!/usr/bin/env python\n# a comment\n#@pyrolyze\n", False),
+        (b"# coding: utf-8\n#!/usr/bin/env python\n#@pyrolyze\n", False),
+        (b"import a\nimport b\n#@pyrolyze\n", False),
+        (b"x = 1  #@pyrolyze\n", False),
+    ],
+)
+def test_cmp3_marker_window(head: bytes, marked: bool) -> None:
+    from pyrolyze.importer import should_transform, source_head_has_pyrolyze_marker
+
+    assert source_head_has_pyrolyze_marker(head.splitlines(keepends=True)) is marked
+    text = head.decode("utf-8-sig")
+    assert should_transform(module_name="m", file_path="m.py", source_text=text) is marked

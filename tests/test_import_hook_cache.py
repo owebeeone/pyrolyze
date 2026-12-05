@@ -68,9 +68,9 @@ def test_import_loader_cache_misses_when_transformer_fingerprint_changes(
     cache = BytecodeCache()
     calls: list[tuple[str, str]] = []
 
-    def fake_compiler(src: str, *, module_name: str, filename: str) -> dict[str, str]:
+    def fake_compiler(src: str, *, module_name: str, filename: str) -> SimpleNamespace:
         calls.append((module_name, filename))
-        return {"module_name": module_name, "filename": filename, "source": src}
+        return SimpleNamespace(transformed_source=src)
 
     fingerprints = iter(
         [

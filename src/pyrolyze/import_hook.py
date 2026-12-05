@@ -16,6 +16,7 @@ from threading import RLock, local
 from typing import Any, Callable
 
 from .compiler import (
+    PyRolyzeCompileError,
     analyze_source,
     compile_source,
     compile_source_with_env,
@@ -131,10 +132,17 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
             self._prepared_dependencies = _dependency_stamps(imported)
             return kernel_loader.load_ast_kernel().emit_code(module_ast, filename=path)
         transformed_source = getattr(self._prepared_artifact, "transformed_source", None)
-        source_to_compile = transformed_source if isinstance(transformed_source, str) else source
+        if not isinstance(transformed_source, str):
+            # Running the untransformed module would only fail later, at the
+            # first ``@pyrolyze``, far from the cause.
+            raise PyRolyzeCompileError(
+                f"The PyRolyze compiler produced no transformed source for {self._fullname!r}.",
+                code="PYR-E-NO-TRANSFORMED-SOURCE",
+                path=path,
+            )
         # ``dont_inherit``: this file's ``from __future__`` flags must not leak
         # into the user's module.
-        return compile(source_to_compile, path, "exec", dont_inherit=True)
+        return compile(transformed_source, path, "exec", dont_inherit=True)
 
     def _code_for_source(self, source_bytes: bytes, *, transformer_fingerprint: str) -> Any:
         bytecode_path = _hook_bytecode_path(self._path)

@@ -6,6 +6,7 @@ import codecs
 import hashlib
 import os
 import pickle
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,10 +49,13 @@ def write_bytes_atomic(path: str | os.PathLike[str], data: bytes) -> None:
 
 
 
-# The ``#@pyrolyze`` marker must sit in the first lines of a module.
-MARKER_WINDOW_LINES = 2
+# The ``#@pyrolyze`` marker sits on line 1 or 2, or on line 3 after a shebang
+# and a PEP 263 coding line (which must themselves be lines 1 and 2).
+MARKER_WINDOW_LINES = 3
 _MARKER = b"#@pyrolyze"
 _UTF8_BOM = codecs.BOM_UTF8
+# PEP 263's coding declaration, as ``tokenize`` matches it.
+_CODING_LINE_RE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+")
 
 
 def source_head_has_pyrolyze_marker(head_lines: Sequence[bytes]) -> bool:
@@ -64,7 +68,14 @@ def source_head_has_pyrolyze_marker(head_lines: Sequence[bytes]) -> bool:
     window = list(head_lines[:MARKER_WINDOW_LINES])
     if window and window[0].startswith(_UTF8_BOM):
         window[0] = window[0][len(_UTF8_BOM):]
-    return any(line.strip() == _MARKER for line in window)
+    if any(line.strip() == _MARKER for line in window[:2]):
+        return True
+    return (
+        len(window) == 3
+        and window[0].startswith(b"#!")
+        and _CODING_LINE_RE.match(window[1]) is not None
+        and window[2].strip() == _MARKER
+    )
 
 
 def read_source_head(path: str | os.PathLike[str]) -> list[bytes]:
