@@ -131,7 +131,8 @@ def _root_binding(backend: _Backend) -> _Binding:
 def test_reconciler_names_resolve_to_the_single_implementation(name: str) -> None:
     implementation = getattr(mount_reconciler, name)
     assert getattr(ui_nodes, name) is implementation
-    assert getattr(runtime, name) is implementation
+    if hasattr(runtime, name):  # CRUFT-10 trimmed most reconciler names from pyrolyze.runtime
+        assert getattr(runtime, name) is implementation
     namespace: dict[str, Any] = {}
     exec(f"from pyrolyze.runtime.ui_nodes import {name}", namespace)
     assert namespace[name] is implementation
