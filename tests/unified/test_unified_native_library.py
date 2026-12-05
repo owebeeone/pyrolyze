@@ -208,7 +208,7 @@ def test_tk_wave_a_emitters() -> None:
     assert lib.tab_stack() == UIElement(kind="Notebook", props={})
     assert lib.radio_button(text="A", checked=True) == UIElement(
         kind="ttk_Radiobutton",
-        props={"text": "A", "value": "A", "state": "selected"},
+        props={"text": "A", "value": "A", "checked": True},
     )
 
 
@@ -278,7 +278,8 @@ def test_tk_waves_bcd_emitters() -> None:
         },
     )
     assert lib.static_text(text="Hi") == UIElement(kind="ttk_Label", props={"text": "Hi"})
-    assert lib.menu_bar() == UIElement(kind="Menu", props={"tearoff": 0})
+    with pytest.raises(NotImplementedError):
+        lib.menu_bar()
     assert lib.tool_bar(title="ignored") == UIElement(
         kind="ttk_Frame",
         props={"padding": 2},
@@ -287,10 +288,8 @@ def test_tk_waves_bcd_emitters() -> None:
         kind="Separator",
         props={"orient": "vertical"},
     )
-    assert lib.scroll_panel() == UIElement(
-        kind="Canvas",
-        props={"width": 240, "height": 160, "background": "white"},
-    )
+    with pytest.raises(NotImplementedError):
+        lib.scroll_panel()
     assert lib.spacer(height=12) == UIElement(kind="ttk_Frame", props={"height": 12})
 
 

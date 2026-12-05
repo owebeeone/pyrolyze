@@ -40,6 +40,19 @@ _EMITTER_CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("label", {"text": "L"}),
 )
 
+# pyrolyze-tk 0.1.0 drops these controls (TK-2): they raise NotImplementedError.
+_UNSUPPORTED: frozenset[tuple[str, str]] = frozenset({("tk", "menu_bar"), ("tk", "scroll_panel")})
+
+
+def _emit(sid: str, lib: Any, method: str, kw: dict[str, Any]) -> Any:
+    if (sid, method) in _UNSUPPORTED:
+        try:
+            getattr(lib, method)(**kw)
+        except NotImplementedError:
+            return None
+        raise AssertionError(f"{sid}.{method} should raise NotImplementedError")
+    return getattr(lib, method)(**kw)
+
 
 def test_emitter_kinds_and_props_are_defined_by_backend_specs() -> None:
     """Every emitted kind and prop must exist in the backend spec; report all mismatches at once."""
@@ -52,7 +65,9 @@ def test_emitter_kinds_and_props_are_defined_by_backend_specs() -> None:
     for sid, spec_t, lib_t in backends:
         lib = lib_t()
         for method, kw in _EMITTER_CALLS:
-            el = getattr(lib, method)(**kw)
+            el = _emit(sid, lib, method, kw)
+            if el is None:
+                continue
             spec = spec_t.WIDGET_SPECS.get(el.kind)
             if spec is None:
                 mismatches.append(f"{sid}.{method}: unknown kind {el.kind!r}")
@@ -80,7 +95,9 @@ def test_phase5_emitter_matrix_mounts_on_all_backends(
         eng = MountableEngine(spec_t.WIDGET_SPECS)
         lib = lib_t()
         for method, kw in _EMITTER_CALLS:
-            el = getattr(lib, method)(**kw)
+            el = _emit(sid, lib, method, kw)
+            if el is None:
+                continue
             node = eng.mount(
                 el,
                 slot_id=("matrix", sid, method),
