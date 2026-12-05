@@ -5,16 +5,37 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pyrolyze"
 version = "0.1.0rc3"
-description = "PyRolyze compiler/runtime reboot"
+description = "Compile-time reactive UI components for Python, rendered to native toolkits"
 readme = "README.md"
 license = "LGPL-2.1-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dependencies = [
-  "compat-sentinel==0.1.2",
-  "frozendict>=2,<3",
-  "yidl-lifecycle>=0.1.0",
+authors = [{ name = "PyRolyze contributors" }]
+keywords = ["ui", "reactive", "declarative", "compiler", "gui", "qt", "tkinter"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Software Development :: Compilers",
+  "Topic :: Software Development :: User Interfaces",
 ]
+dependencies = [
+  "compat-sentinel>=0.1.2,<0.2",
+  "frozendict>=2,<3",
+  "yidl-lifecycle>=0.1.0,<0.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/owebeeone/pyrolyze"
+Documentation = "https://github.com/owebeeone/pyrolyze/blob/main/docs/README.md"
+Source = "https://github.com/owebeeone/pyrolyze"
+Issues = "https://github.com/owebeeone/pyrolyze/issues"
 
 [project.optional-dependencies]
 test = [
