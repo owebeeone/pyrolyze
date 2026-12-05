@@ -6,6 +6,10 @@ from functools import lru_cache
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from .kernel_api import AstKernel
 
 
 _VERSION_DIR_RE = re.compile(r"^v(?P<major>\d+)_(?P<minor>\d+)$")
@@ -14,11 +18,11 @@ TRANSFORMER_CACHE_SCHEMA = 1
 _PACKAGE_FINGERPRINT_FILES = ("import_hook.py", "importer.py")
 
 
-def load_ast_kernel(version_info: tuple[int, int] | None = None):
+def load_ast_kernel(version_info: tuple[int, int] | None = None) -> AstKernel:
     major_minor = version_info or (sys.version_info.major, sys.version_info.minor)
     selected = select_kernel_version(major_minor)
     module_name = f"{__package__}.kernels.v{selected[0]}_{selected[1]}.kernel"
-    return importlib.import_module(module_name)
+    return cast("AstKernel", importlib.import_module(module_name))
 
 
 def active_transformer_fingerprint(version_info: tuple[int, int] | None = None) -> str:

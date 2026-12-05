@@ -352,49 +352,6 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
     return module_ast
 
 
-def lower_component(plan: ComponentTransformPlan) -> ast.FunctionDef | ast.AsyncFunctionDef:
-    if isinstance(plan.node, ast.AsyncFunctionDef):
-        raise error_from_node(
-            plan.node,
-            code="PYR-E-ASYNC-UNSUPPORTED",
-            message="Phase 03 does not yet lower async @pyrolyze functions",
-            module_name=plan.public_name,
-            suggested_fix="rewrite_as_sync_phase3",
-        )
-
-    private_function, _wrapper = _lower_component_definition(
-        plan,
-        reactive_decorator_names=set(_REACTIVE_DECORATORS),
-        slotted_helper_names=set(),
-        top_level_component_names=set(),
-        component_param_names={plan.public_name: _component_parameter_names(plan)},
-        component_event_params={
-            plan.public_name: _parameter_event_names(
-                plan.node,
-                event_handler_type_names=set(_EVENT_HANDLER_TYPES),
-            )
-        },
-        callable_return_kinds={},
-        legacy_container_names=set(),
-        mount_helper_names=set(_MOUNT_HELPERS),
-        event_handler_type_names=set(_EVENT_HANDLER_TYPES),
-        packed_native_helper_names=set(),
-        module_name=plan.public_name,
-        qual_prefix="",
-        in_class_scope=False,
-        shared=_LoweringShared(hoist_slots=False),
-    )
-    ast.fix_missing_locations(private_function)
-    return private_function
-
-
-def lower_statement_group(group: list[ast.stmt]) -> list[ast.stmt]:
-    lowered = copy.deepcopy(group)
-    for statement in lowered:
-        ast.fix_missing_locations(statement)
-    return lowered
-
-
 def _rewrite_body(
     body: list[ast.stmt],
     *,

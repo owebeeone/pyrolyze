@@ -22,10 +22,6 @@ def validate_module_ast(module_ast: ast.Module, *, module_name: str) -> None:
         ) from exc
 
 
-def validate_generated_signatures(module_ast: ast.Module) -> None:
-    del module_ast
-
-
 def validate_provenance(plan: ModuleTransformPlan, module_ast: ast.Module) -> None:
     del module_ast
     for record in plan.provenance_records:
