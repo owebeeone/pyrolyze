@@ -1,9 +1,13 @@
 # Backend Generation And Learnings
 
-The local backend split places generated catalogs, learnings overlays, and
-offline generator entry points in the Qt 6, Tk, and DearPyGui repositories.
-Run the corresponding backend's generator from its checkout. Earlier
-path examples below describe the bundled layout.
+The PySide6 and tkinter generator lives only in this repository's
+`pyrolyze_tools/`; run it from the pyrolyze repository root. The backend
+repositories (`pyrolyze-qt6`, `pyrolyze-tk`) keep their learnings, mount
+adapters and generated catalogs, plus a copy of `pyrolyze_tools/__init__.py` and
+`pyrolyze_tools/generated_library_publication.py` that their build backend
+imports to validate the shipped catalog (keep those copies identical to the
+ones here). Dear PyGui has its own generator in the `pyrolyze-dearpygui`
+repository.
 
 ## Purpose
 
@@ -22,48 +26,64 @@ transitional.
 
 ## Code Map
 
-Primary files:
+Primary files (this repository):
 
-- generator:
+- grouped catalog generator (the command that regenerates the shipped catalogs):
+  - [pyrolyze_tools/generate_grouped_native_command.py](../../pyrolyze_tools/generate_grouped_native_command.py)
+  - [pyrolyze_tools/generate_grouped_qt_library.py](../../pyrolyze_tools/generate_grouped_qt_library.py)
+  - [pyrolyze_tools/generate_grouped_tk_library.py](../../pyrolyze_tools/generate_grouped_tk_library.py)
+  - [pyrolyze_tools/generate_grouped_native_library.py](../../pyrolyze_tools/generate_grouped_native_library.py)
+  - [pyrolyze_tools/generated_library_publication.py](../../pyrolyze_tools/generated_library_publication.py)
+  - [pyrolyze_tools/preserve_native_catalog.py](../../pyrolyze_tools/preserve_native_catalog.py)
+- discovery and learnings overlay:
   - [pyrolyze_tools/generate_semantic_library.py](../../pyrolyze_tools/generate_semantic_library.py)
 - backend model types:
   - [src/pyrolyze/backends/model.py](../../src/pyrolyze/backends/model.py)
-- PySide6 learnings:
-  - [src/pyrolyze/backends/pyside6/learnings.py](../../src/pyrolyze/backends/pyside6/learnings.py)
-- tkinter learnings:
-  - [src/pyrolyze/backends/tkinter/learnings.py](../../src/pyrolyze/backends/tkinter/learnings.py)
-- checked-in generated libraries:
-  - [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
-  - [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
-- DearPyGui (separate toolchain; not `generate_semantic_library.py`):
-  - CLI / driver: `pyrolyze_tools/generate_dearpygui_library.py` in the DearPyGui checkout
-  - emitter implementation: [pyrolyze_tools/dearpygui_emit_library.py](../../pyrolyze_tools/dearpygui_emit_library.py)
-  - learnings overlay: [src/pyrolyze/backends/dearpygui/learnings.py](../../src/pyrolyze/backends/dearpygui/learnings.py)
-  - checked-in artifact: [src/pyrolyze/backends/dearpygui/generated_library.py](../../src/pyrolyze/backends/dearpygui/generated_library.py)
+- lazy loading of a grouped catalog:
+  - [src/pyrolyze/backends/lazy_library.py](../../src/pyrolyze/backends/lazy_library.py)
+
+In the backend repositories:
+
+- PySide6 (`pyrolyze-qt6`): `src/pyrolyze_qt6/learnings.py`,
+  `src/pyrolyze_qt6/mount_adapters.py`, the generated catalog in
+  `src/pyrolyze_qt6/_generated/` and its facade
+  `src/pyrolyze_qt6/generated_library.py`
+- tkinter (`pyrolyze-tk`): `src/pyrolyze_tk/learnings.py`, the generated
+  catalog in `src/pyrolyze_tk/_generated/` and
+  `src/pyrolyze_tk/generated_library.py`
+- DearPyGui (`pyrolyze-dearpygui`, separate toolchain; not
+  `generate_semantic_library.py`):
+  - CLI / driver: `pyrolyze_tools/generate_dearpygui_library.py`
+  - emitter implementation: `pyrolyze_tools/dearpygui_emit_library.py`
+  - learnings overlay: `src/pyrolyze_dearpygui/learnings.py`
+  - checked-in artifact: `src/pyrolyze_dearpygui/generated_library.py`
 
 Primary tests:
 
 - [tests/test_generate_semantic_library_tool.py](../../tests/test_generate_semantic_library_tool.py)
 - [tests/test_generated_backend_libraries.py](../../tests/test_generated_backend_libraries.py)
+- [tests/test_grouped_qt_publication_command.py](../../tests/test_grouped_qt_publication_command.py)
+- [tests/test_generated_library_publication.py](../../tests/test_generated_library_publication.py)
+- [tests/test_rr_l35_generator.py](../../tests/test_rr_l35_generator.py)
 - [tests/backends/pyside6/test_widget_engine.py](../../tests/backends/pyside6/test_widget_engine.py)
-- [tests/test_dearpygui_generated_library.py](../../tests/test_dearpygui_generated_library.py)
+- `tests/test_dearpygui_generated_library.py` in `pyrolyze-dearpygui`
 
 
 ## DearPyGui generation
 
-DearPyGui uses **discovery against the installed `dearpygui` package** and a
-dedicated emitter ([dearpygui_emit_library.py](../../pyrolyze_tools/dearpygui_emit_library.py)),
-not the PySide6/tkinter semantic discovery pipeline above.
+DearPyGui uses **discovery against a dump of the installed `dearpygui` API**
+(`--dump-path`) and a dedicated emitter (`dearpygui_emit_library.py`), not the
+PySide6/tkinter semantic discovery pipeline above.
 
-Typical maintainer flow:
+Typical maintainer flow, from the `pyrolyze-dearpygui` repository root:
 
 ```bash
 python -m pyrolyze_tools.generate_dearpygui_library --emit
 ```
 
 Author-facing helpers for a subset of kinds live in
-[src/pyrolyze/backends/dearpygui/author_ui.py](../../src/pyrolyze/backends/dearpygui/author_ui.py)
-and are evolved alongside examples.
+`src/pyrolyze_dearpygui/author_ui.py` in that repository and are evolved
+alongside examples.
 
 
 ## High-Level Pipeline
@@ -227,38 +247,21 @@ but not yet for a real discovered mount-point surface.
 
 ## Tkinter: What Is Already Decided
 
-This section is here to make handoff work easier.
-
 For `tkinter`, the following points should be treated as current repository
 truth, not open design questions:
 
-- `TkinterUiLibrary` generation is currently breadth-first raw discovery, not a
-  curated author-facing quality surface.
-- The checked-in generated file may therefore include:
-  - `tkinter.tix` classes
-  - `_dummy*` helper classes
-- That output is acceptable as a discovery artifact today.
-- It is not yet evidence that those classes are endorsed as stable public
-  authoring surface.
-
-- Tkinter mount discovery is not implemented in the generator today.
-- Because of that, a “full generated tkinter interface” is currently only full
-  in the constructor/prop/method sense, not in the mount-point sense.
-
-- The checked-in backend artifact workflow is still two-form:
-  - raw generated source from `write_generated_library(...)`
-  - lowered/runtime-ready checked-in artifact after compiler lowering
-- Until that is unified, regeneration work should treat the lowering step as a
-  required explicit part of refreshing a checked-in backend library.
+- `TkinterUiLibrary` generation is breadth-first discovery over `tkinter` and
+  `tkinter.ttk`, shaped by `pyrolyze_tk.learnings`.
+- `tkinter.tix` is not part of the catalog (Python 3.13 removed it).
+- Value widgets (`pyrolyze_tk.value_widgets`) expose content and variable
+  values through methods, so the generated `text` / `checked` props take plain
+  values; indexed widgets (`pyrolyze_tk.indexed_widgets`) make notebook and
+  paned-window index placement append consistently on Tk 8.6 and 9.
+- Tk mount points come from learnings (`UiMountPointLearning`), since
+  discovery cannot see Tk's geometry managers.
 
 
-## Tkinter: Remaining Decisions For A Real Full Interface
-
-If the goal is only “make the generator run and emit a broad tkinter library”,
-no major new design work is needed.
-
-If the goal is “ship a high-quality full generated tkinter interface”, the
-remaining decisions are these:
+## Tkinter: Remaining Decisions
 
 ### 1. Event policy
 
@@ -267,66 +270,13 @@ explicit.
 
 Current practical rule:
 
-- generated tkinter event props should be driven by explicit learnings
-- callback-like config parameters discovered at runtime should not
-  automatically become event props
+- generated tkinter event props are driven by explicit learnings
+- callback-like config parameters discovered at runtime do not automatically
+  become event props
 
-What still needs deciding in implementation terms:
-
-- which tkinter callback/config names are promoted into generated event props
-- which stay as ordinary config/callable props
-
-
-### 2. Mount-point override support in learnings
-
-The current learnings model covers:
-
-- props
-- grouped methods
-- events
-
-It does not yet provide a first-class mount-point override layer comparable to
-what the mountable design now expects.
-
-Tkinter will likely need manual shaping for:
-
-- mount-point naming
-- keyed vs non-keyed params
-- default child mount selection
-- default attach ordering
-
-So for tkinter mount support, discovery alone is not enough; the learnings
-model will need to grow.
-
-
-### 3. Scope of `tkinter.tix`
-
-The current checked-in library includes a large `tix`-driven surface and helper
-types such as `_dummy*`.
-
-This is the outstanding scope decision:
-
-- if the goal is exhaustive discovered breadth, keep them
-- if the goal is curated author-facing quality, trim or explicitly classify
-  them as secondary/legacy surface
-
-The current repository has not made that curation decision yet.
-
-
-### 4. Reproducible checked-in regeneration
-
-The two-step raw-then-lowered workflow is documented below, but not yet unified
-behind one clean command.
-
-For a serious tkinter refresh, do not assume:
-
-- `write_generated_library(...)` alone reproduces
-  `src/pyrolyze/backends/tkinter/generated_library.py`
-
-It does not. The lowering step is still part of the checked-in artifact path.
-
-So a maintainer touching tkinter generation should treat this as an explicit
-workflow boundary, not an implementation detail.
+What still needs deciding is which further tkinter callback/config names are
+promoted into generated event props and which stay as ordinary config or
+callable props.
 
 
 ## Learnings
@@ -345,12 +295,16 @@ The learnings model is defined in
 - `UiPropLearning`
 - `UiMethodLearning`
 - `UiEventLearning`
+- `UiMountPointLearning` (with `UiMountParamLearning`)
 
 What each one does:
 
 - `UiWidgetLearning`
   - backend-local override bucket for one class
   - may rename the public emitted callable via `public_name`
+  - may mount an adapter subclass instead of the discovered class via
+    `mounted_type_name`
+  - carries mount point learnings in `mount_point_learnings`
 - `UiPropLearning`
   - can hide a prop from the public generated signature
   - can override signature annotation
@@ -363,6 +317,9 @@ What each one does:
 - `UiEventLearning`
   - maps public event prop name to a backend signal name
   - sets event payload policy
+- `UiMountPointLearning`
+  - declares or reshapes a mount point, including parameters discovery cannot
+    see
 
 ### What Learnings Are Not
 
@@ -410,21 +367,10 @@ Important caveat:
 
 ## Tkinter Learnings State
 
-Current Tkinter learnings are intentionally minimal:
-
-- [src/pyrolyze/backends/tkinter/learnings.py](../../src/pyrolyze/backends/tkinter/learnings.py)
-
-At the moment that file exports an empty `LEARNINGS` map.
-
-That means Tkinter generation today is almost entirely raw-discovery driven,
-with much less shaping than PySide6.
-
-That emptiness should be read carefully:
-
-- it means tkinter generation currently has almost no manual shaping
-- it does not mean manual shaping is unnecessary
-- for mount points and event policy, more learnings support is still expected to
-  be needed
+Tkinter learnings live in `pyrolyze_tk.learnings` (in `pyrolyze-tk`). They are
+much smaller than the PySide6 set: hidden props, value props backed by
+`pyrolyze_tk.value_widgets`, events, and the mount points for Tk's geometry
+managers and containers. Most of the surface still comes from raw discovery.
 
 
 ## Generated Output
@@ -447,53 +393,50 @@ Current naming note:
 - the newer design docs refer to the same direction as `MountableSpec`
 
 
-## Raw vs Lowered Generated Files
+## Inspecting Raw Discovery
 
-This is the most important current gotcha.
-
-The public generator entry point:
-
-- `write_generated_library(...)`
-
-currently writes **raw semantic-library source** using:
-
-- `generate_library_source(...)`
-
-It does **not** itself lower that source through the AST compiler.
-
-However, the checked-in backend generated libraries in `src/pyrolyze/backends/`
-are currently **lowered/runtime-ready artifacts**.
-
-So today there are effectively two forms:
-
-1. Raw generated source
-   - produced directly by `write_generated_library(...)`
-2. Lowered checked-in runtime artifact
-   - produced by additionally passing raw source through the compiler/lowering
-     path before committing it
-
-This is a real transitional inconsistency in the repository. Any maintainer
-regenerating backend libraries needs to be aware of it.
-
-
-## Practical Regeneration Workflow
-
-If you only want to inspect raw discovery output:
+`write_generated_library(...)` (and the `generate_semantic_library.py` CLI)
+writes raw semantic-library source from discovery plus learnings. It is useful
+for inspection; it is not how the shipped catalogs are produced.
 
 ```bash
 uv run python pyrolyze_tools/generate_semantic_library.py PySide6 --output-dir scratch
 uv run python pyrolyze_tools/generate_semantic_library.py tkinter --output-dir scratch
 ```
 
-If you want to refresh the checked-in runtime-ready generated backend library,
-the raw generated source must currently also be lowered through the compiler
-before writing back to:
 
-- [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
-- [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
+## Regenerating The Shipped Catalogs
 
-If you are touching this path, verify which artifact form the relevant tests
-expect before committing.
+The shipped catalogs are grouped packages (`_generated/` with an `index.py`,
+per-family modules, a `facade.py`/`facade.pyi` and an `inventory.json`)
+produced by the grouped command. Run it from the pyrolyze repository root in an
+environment where the backend package is importable (its learnings and mount
+adapters are read from it):
+
+```bash
+python -m pyrolyze_tools.generate_grouped_qt_library --maximum-kinds 4 \
+    --staging-dir <scratch>/qt --promote-to ../pyrolyze-qt6/src/pyrolyze_qt6/_generated --regenerate
+python -m pyrolyze_tools.generate_grouped_tk_library --maximum-kinds 4 \
+    --staging-dir <scratch>/tk --promote-to ../pyrolyze-tk/src/pyrolyze_tk/_generated --regenerate
+```
+
+- The catalog is written into a fresh `--staging-dir`. With `--promote-to` the
+  generation runs in a worker process and the staged tree then replaces the
+  catalog through a recoverable promotion; nothing else may import or build
+  that catalog meanwhile.
+- An accepted catalog (`--accepted-catalog`, defaulting to `--promote-to` when
+  it exists, or `--accepted-source`) fixes the public names and their kind
+  names. Without `--regenerate` its spec text is preserved verbatim; with
+  `--regenerate` specs and callables are emitted afresh from discovery.
+- `--recover --promote-to <catalog>` finishes or rolls back an interrupted
+  promotion and exits.
+- `inventory.json` records the generating Python and toolkit versions under
+  `generated_with`; they are informational and not part of the generation
+  identity.
+- A learning's `mounted_type_name` mounts an adapter subclass (for example
+  `pyrolyze_qt6.mount_adapters.QTabWidgetMount`) instead of the discovered
+  class, and its mount point learnings may declare parameters that discovery
+  cannot see.
 
 
 ## What To Change When A Backend Surface Is Wrong
@@ -504,8 +447,8 @@ If the generated backend surface is wrong, debug in this order:
    - inspect discovery helper logic first
 2. Raw discovery right, public surface wrong
    - inspect `learnings.py`
-3. Raw/lowered mismatch
-   - inspect generation vs lowering pipeline
+3. Generated catalog stale
+   - regenerate with the grouped command (`--regenerate`)
 4. Runtime behavior wrong with correct generated metadata
    - inspect the engine/mount runtime, not the generator
 
@@ -517,19 +460,15 @@ This order matters. It avoids smuggling runtime fixes into `learnings.py`.
 The important current gaps are:
 
 - PySide6 mount discovery is still heuristic, not yet exhaustive
-- Tkinter mount discovery is not implemented in the generator yet
 - tkinter event promotion policy is not yet fully settled in generated metadata
-- learnings do not yet have first-class mount-point override support
-- the checked-in Tkinter generated surface is still breadth-first, not curated
-- raw vs lowered generated backend artifacts are still not unified under one
-  clean command
+- the Tkinter generated surface is still breadth-first, not curated
 - model/runtime naming still mixes older `UiWidget*` names with newer
   `Mountable*` design terminology
 
 
 ## Related Docs
 
-- [UI_Libraries_And_Backend_Adapters.md](../../docs/design/UI_Libraries_And_Backend_Adapters.md)
+- [UI_Libraries_And_Backend_Adapters.md](../design/UI_Libraries_And_Backend_Adapters.md)
 - [MountPointComponentDesign.md](../../dev-docs/MountPointComponentDesign.md)
 - [MountableSpecModel.md](../../dev-docs/MountableSpecModel.md)
 - [MountableTestingPlan.md](../../dev-docs/MountableTestingPlan.md)

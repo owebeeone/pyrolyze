@@ -23,7 +23,14 @@ Tracing can be enabled through:
   - `configure_trace(...)`
   - `enable_trace(...)`
 - environment
-  - `PYROLYZE_TRACE`
+  - `PYROLYZE_TRACE` (comma-separated channel names, read when
+    `pyrolyze.runtime` is imported; unknown names are skipped with a
+    `RuntimeWarning`). The default sink logs at INFO on the `pyrolyze.trace`
+    logger, so configure logging (for example
+    `logging.basicConfig(level=logging.INFO)`) to see it.
+- transformed source
+  - `PYROLYZE_DUMP_TRANSFORMED_PY=1` (optional `PYROLYZE_DUMP_TRANSFORMED_DIR`)
+    writes what the import hook compiled
 
 Committed graph capture and diff live in:
 
