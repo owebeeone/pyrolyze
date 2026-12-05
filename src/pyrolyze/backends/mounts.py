@@ -104,9 +104,11 @@ class OrderedMountStateBuilder(Generic[T]):
 class ResolvedMountOps:
     apply: Callable[[object, MountState], None] | None = None
     sync: Callable[[object, Sequence[MountState]], None] | None = None
-    place: Callable[[object, object, int], None] | None = None
-    place_before: Callable[[object, object, object | None], None] | None = None
-    append: Callable[[object, object], None] | None = None
+    # Ordered ops take the child's mount values as ``values=`` (keyed values
+    # are ignored); non-keyed ones are passed when the mount point declares them.
+    place: Callable[..., None] | None = None
+    place_before: Callable[..., None] | None = None
+    append: Callable[..., None] | None = None
     detach: Callable[[object, object], None] | None = None
 
 
@@ -180,13 +182,23 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
     append_name = mount_point.append_method_name
     if append_name is None and place_name is not None:
         append_name = _ordered_append_method_name(place_name)
+    append_passing: _ValuePassing = "none"
     if append_name and hasattr(parent_type, append_name):
+        append_passing = _ordered_value_passing(parent_type, append_name, mount_point)
 
-        def append(parent: object, value: object, *, _method_name: str = append_name) -> None:
-            getattr(parent, _method_name)(value)
+        def append(
+            parent: object,
+            value: object,
+            *,
+            values: Mapping[str, Any] | None = None,
+            _method_name: str = append_name,
+            _passing: _ValuePassing = append_passing,
+        ) -> None:
+            _call_ordered(parent, _method_name, (value,), values, _passing, mount_point)
 
     if place_name and hasattr(parent_type, place_name):
         call_shape = _ordered_place_call_shape(parent_type, place_name)
+        place_passing = _ordered_value_passing(parent_type, place_name, mount_point)
         if call_shape == "anchor_before":
             append_method_name = append_name
 
@@ -195,13 +207,16 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
                 value: object,
                 before: object | None,
                 *,
+                values: Mapping[str, Any] | None = None,
                 _method_name: str = place_name,
                 _append_method_name: str | None = append_method_name,
+                _passing: _ValuePassing = place_passing,
+                _append_passing: _ValuePassing = append_passing,
             ) -> None:
                 if before is None and _append_method_name and hasattr(parent, _append_method_name):
-                    getattr(parent, _append_method_name)(value)
+                    _call_ordered(parent, _append_method_name, (value,), values, _append_passing, mount_point)
                     return
-                getattr(parent, _method_name)(before, value)
+                _call_ordered(parent, _method_name, (before, value), values, _passing, mount_point)
 
         else:
 
@@ -210,13 +225,13 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
                 value: object,
                 index: int,
                 *,
+                values: Mapping[str, Any] | None = None,
                 _method_name: str = place_name,
                 _call_shape: Literal["index_first", "value_first"] = call_shape,
+                _passing: _ValuePassing = place_passing,
             ) -> None:
-                if _call_shape == "index_first":
-                    getattr(parent, _method_name)(index, value)
-                    return
-                getattr(parent, _method_name)(value, index)
+                leading = (index, value) if _call_shape == "index_first" else (value, index)
+                _call_ordered(parent, _method_name, leading, values, _passing, mount_point)
 
     if detach_name in _CHILD_GEOMETRY_FORGET_METHODS:
 
@@ -234,6 +249,77 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
         place_before=place_before,
         append=append,
         detach=detach,
+    )
+
+
+_ValuePassing = Literal["none", "keyword", "positional", "unknown"]
+
+
+def _ordered_value_passing(
+    parent_type: type[object],
+    method_name: str,
+    mount_point: MountPointSpec,
+) -> _ValuePassing:
+    """How an ordered place/append method takes the child's non-keyed values.
+
+    ``keyword`` when some signature accepts every value by keyword (Tk's
+    ``insert(pos, child, **kw)``); otherwise ``positional``, after the index and
+    child, in parameter order (PySide6's ``insertTab(index, widget, label, /)``).
+    ``unknown`` without any readable signature: passing a value then raises.
+    """
+
+    names = [param.name for param in mount_point.params if not param.keyed]
+    if not names:
+        return "none"
+    signatures = _method_signatures(getattr(parent_type, method_name))
+    if not signatures:
+        return "unknown"
+    for method_signature in signatures:
+        parameters = [p for p in method_signature.parameters.values() if p.name != "self"]
+        if any(p.kind is Parameter.VAR_KEYWORD for p in parameters):
+            return "keyword"
+        keyword_names = {
+            p.name for p in parameters if p.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+        }
+        if set(names) <= keyword_names:
+            return "keyword"
+    return "positional"
+
+
+def _call_ordered(
+    parent: object,
+    method_name: str,
+    leading: tuple[object, ...],
+    values: Mapping[str, Any] | None,
+    passing: _ValuePassing,
+    mount_point: MountPointSpec,
+) -> None:
+    method = getattr(parent, method_name)
+    names = [param.name for param in mount_point.params if not param.keyed]
+    present = {name: values[name] for name in names if values and name in values}
+    if not present:
+        method(*leading)
+        return
+    where = f"{type(parent).__qualname__}.{method_name} (mount point {mount_point.name!r})"
+    if passing == "keyword":
+        method(*leading, **present)
+        return
+    if passing == "positional":
+        args: list[object] = []
+        for index, name in enumerate(names):
+            if name not in present:
+                later = [other for other in names[index + 1 :] if other in present]
+                if later:
+                    raise ValueError(
+                        f"{where}: mount value {later[0]!r} is passed positionally and needs "
+                        f"{name!r} before it"
+                    )
+                break
+            args.append(present[name])
+        method(*leading, *args)
+        return
+    raise TypeError(
+        f"{where} has no readable signature, so mount values {sorted(present)} cannot be passed"
     )
 
 
@@ -657,7 +743,7 @@ def apply_mount_state(
     if plan.kind == "skip":
         return
     if plan.kind == "incremental_ordered_replay":
-        _replay_mount_ops(parent, previous_ordered, next_ordered, resolved)
+        _replay_mount_ops(parent, previous_ordered, next_ordered, resolved, new_state)
         return
     if plan.kind == "direct_sync":
         if resolved.sync is None:
@@ -979,6 +1065,7 @@ def _replay_mount_ops(
     old_state: ImmutableOrderedMountState[Any] | None,
     state: ImmutableOrderedMountState[Any],
     resolved: ResolvedMountOps,
+    mount_state: MountState,
 ) -> None:
     if (resolved.place is None and resolved.place_before is None) or resolved.detach is None:
         raise ValueError("replay selected without placement/detach ops")
@@ -998,11 +1085,12 @@ def _replay_mount_ops(
             if op.ref is not None and op.index is not None:
                 current = [existing for existing in current if existing.node_id != op.ref.node_id]
                 index = max(0, min(op.index, len(current)))
+                values = mount_values_for(mount_state, op.ref)
                 if resolved.place_before is not None:
                     anchor = current[index].value if index < len(current) else None
-                    resolved.place_before(parent, op.ref.value, anchor)
+                    resolved.place_before(parent, op.ref.value, anchor, values=values)
                 elif resolved.place is not None:
-                    resolved.place(parent, op.ref.value, index)
+                    resolved.place(parent, op.ref.value, index, values=values)
                 current.insert(index, op.ref)
 
 
@@ -1027,16 +1115,16 @@ def _full_rebuild_ordered_mount(
             resolved.detach(parent, ref.value)
     if resolved.place_before is not None:
         for ref in new_state.objects:
-            resolved.place_before(parent, ref.value, None)
+            resolved.place_before(parent, ref.value, None, values=mount_values_for(new_state, ref))
         return
     if resolved.append is not None and resolved.place is None:
         for ref in new_state.objects:
-            resolved.append(parent, ref.value)
+            resolved.append(parent, ref.value, values=mount_values_for(new_state, ref))
         return
     if resolved.place is None:
         raise ValueError("ordered mount has no index placement op")
     for index, ref in enumerate(new_state.objects):
-        resolved.place(parent, ref.value, index)
+        resolved.place(parent, ref.value, index, values=mount_values_for(new_state, ref))
 
 
 __all__ = [
