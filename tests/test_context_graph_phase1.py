@@ -116,15 +116,23 @@ def test_parent_rerun_deactivates_previously_active_child_when_branch_is_omitted
     assert ctx.debug_children_of()[1] == section_slot
 
 
+def _visit_slot_and_dirty(ctx: object, slot_id: SlotId) -> bool:
+    """Visit a plain slot in the active pass and report whether it was dirty."""
+    from pyrolyze.runtime.context_lifecycle import SlotContext
+
+    ctx.require_active_scope()
+    return ctx._ensure_slot(slot_id, SlotContext).invoke_dirty
+
+
 def test_first_visit_is_dirty_and_later_stable_visit_is_clean() -> None:
     ctx = RenderContext()
     slot = SlotId(_MODULE_ID, 99, line_no=99)
 
     with ctx.pass_scope():
-        assert ctx.visit_slot_and_dirty(slot) is True
+        assert _visit_slot_and_dirty(ctx, slot) is True
 
     with ctx.pass_scope():
-        assert ctx.visit_slot_and_dirty(slot) is False
+        assert _visit_slot_and_dirty(ctx, slot) is False
 
 
 def test_pass_scope_rolls_back_when_body_raises() -> None:
@@ -133,11 +141,11 @@ def test_pass_scope_rolls_back_when_body_raises() -> None:
 
     with pytest.raises(RuntimeError, match="boom"):
         with ctx.pass_scope():
-            assert ctx.visit_slot_and_dirty(slot) is True
+            assert _visit_slot_and_dirty(ctx, slot) is True
             raise RuntimeError("boom")
 
     with ctx.pass_scope():
-        assert ctx.visit_slot_and_dirty(slot) is True
+        assert _visit_slot_and_dirty(ctx, slot) is True
 
 
 def test_child_visitation_must_use_the_owning_container_context() -> None:

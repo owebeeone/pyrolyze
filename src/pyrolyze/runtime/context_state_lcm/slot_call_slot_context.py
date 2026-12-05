@@ -290,22 +290,12 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         return self._render_context_state_mgr.publish_mount_advertisement(self, request)
 
     def withdraw_slot_call_mount_advertisement(self) -> None:
-        self._render_context_state_mgr.withdraw_mount_advertisement(self._slot_id)
+        # Advertisements are graph data published with the render; leaving
+        # the graph withdraws them.
+        return None
 
     def _mark_binding_dirty(self) -> None:
         self.queue_slot_call_invalidation()
-
-    def commit_binding(self) -> None:
-        binding = self._binding
-        if binding is not None:
-            binding.commit()
-        self.sync_binding_committed_ui()
-
-    def rollback_binding(self) -> None:
-        binding = self._binding
-        if binding is not None:
-            binding.rollback()
-        self.sync_binding_committed_ui()
 
     def _stage_slot_call_retirement(self) -> None:
         self._binding_owner = None

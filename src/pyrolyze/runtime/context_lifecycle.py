@@ -7,11 +7,8 @@ __PYROLYZE_CONTEXT_IMPLEMENTATION__ = "lcm"
 from typing import Any, Callable, TypeVar
 
 from pyrolyze.api import (
-    MountDirective,
-    PyrolyzeMountAdvertisement,
     PyrolyzeMountAdvertisementRequest,
     SlotSelector,
-    UIElement,
 )
 
 from .app_context import (
@@ -61,7 +58,6 @@ from .slot_identity import ModuleId, ModuleRegistry, SlotId, SlotIdPath, module_
 
 
 T = TypeVar("T")
-TESTING_ONLY = property
 
 
 class _ContextConstruction:
@@ -73,10 +69,6 @@ class _ContextConstruction:
         self._managed_context_cls.__init__(self, owner=self, **kwargs)
         if isinstance(self, SlotContextStateMgr):
             self.attach_to_graph()
-
-
-    def get_kind(self) -> ContextKind:
-        return ContextBaseStateMgr.context_kind(self)
 
 
 DirtyStateContext = _support.DirtyStateContext
@@ -92,7 +84,6 @@ PendingEventHandlerBinding = _support.PendingEventHandlerBinding
 _CommittedUiEntry = _support._CommittedUiEntry
 SlotRuntimeContext = _support.SlotRuntimeContext
 ContainerCallRuntimeContext = _support.ContainerCallRuntimeContext
-_InvalidationScheduler = _support._InvalidationScheduler
 
 
 class ContextBase(_ContextConstruction, SlotExprLiteralContext, ContextBaseStateMgr):
@@ -316,7 +307,7 @@ class AppContextOverrideSlotContext(RerunnableSlotContext, AppContextOverrideSlo
     _structure_error_cls = AppContextOverrideStructureError
 
 
-    @TESTING_ONLY
+    @property
     def committed_values(self) -> tuple[Any, ...]:
         return self._committed_values
 
@@ -393,12 +384,6 @@ class LeafSlotContext(RerunnableSlotContext, LeafSlotContextStateMgr):
 
 class RenderContext(ContextBase, RenderContextStateMgr):
     _managed_context_cls = RenderContextStateMgr
-    _context_kind_cls = ContextKind
-    _mount_advertisement_cls = PyrolyzeMountAdvertisement
-
-    @staticmethod
-    def _scheduler_factory() -> _InvalidationScheduler:
-        return _InvalidationScheduler()
 
     def __init__(
         self,
@@ -426,12 +411,12 @@ class RenderContext(ContextBase, RenderContextStateMgr):
             self._field_only_completion = _RenderCompletion(self)
 
 
-    @TESTING_ONLY
+    @property
     def _scheduler_root(self) -> RenderContext:
         return self._scheduler_root_state_mgr.owner
 
 
-    @TESTING_ONLY
+    @property
     def _owner_slot(self) -> ComponentCallSlotContext | None:
         owner_slot_state_mgr = self._owner_slot_state_mgr
         return None if owner_slot_state_mgr is None else owner_slot_state_mgr.owner
@@ -454,8 +439,6 @@ class RenderContext(ContextBase, RenderContextStateMgr):
     ) -> PyrolyzeMountAdvertisement:
         return RenderContextStateMgr.publish_mount_advertisement(self, slot, request)
 
-    def _withdraw_mount_advertisement(self, slot_id: SlotId) -> None:
-        RenderContextStateMgr.withdraw_mount_advertisement(self, slot_id)
 
 _bind = _support.PUBLIC_CONTEXTS
 _bind.context_base = ContextBase

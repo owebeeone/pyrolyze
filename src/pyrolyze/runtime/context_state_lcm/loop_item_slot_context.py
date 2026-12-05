@@ -6,7 +6,7 @@ from typing import Any
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from ._support import _SlotCallResult, _structured_dirty_projection
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of, _require_completion
+from .completion_lookup import _require_completion
 from .lifecycle_adapter import managed, managed_context
 
 

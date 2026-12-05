@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
 import os
 from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeVar
 
-from pyrolyze.api import MountDirective, UIElement
+from pyrolyze.api import UIElement
 from .lifecycle_adapter import PASS_TX_KEY, const, managed, managed_context
 from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_LOOKUP
 from pyrolyze.runtime.slot_kinds import ContextKind
@@ -21,21 +20,12 @@ if TYPE_CHECKING:
     from pyrolyze.runtime.app_context import AppContextKey, GenerationTracker
 
 
-UiNode = UIElement | MountDirective
-
-
 def _default_generation_tracker_key(self: ContextBaseStateMgr) -> Any:
     return type(self.owner)._generation_tracker_key_const
 
 
 def _default_owner_type_name(self: ContextBaseStateMgr) -> str:
     return type(self.owner).__name__
-
-
-@dataclass(frozen=True, slots=True)
-class UiSnapshotEntry:
-    generation_id: int
-    element: UiNode
 
 
 @managed_context
@@ -170,12 +160,6 @@ class ContextBaseStateMgr(StateMgrBase):
         with completion.attempt_scope():
             completion.note_render_root(self.root_context_state_mgr())
             yield
-
-    def register_child(self, slot_id: Any, child: Any) -> None:
-        next_children = dict(self.children_state)
-        next_children[slot_id] = child
-        _note_membership_change(self)
-        self.children_state = next_children
 
     def register_child_state_mgr(self, slot_id: Any, child_state_mgr: Any) -> None:
         owner = _require_completion(self).active
@@ -430,11 +414,6 @@ class ContextBaseStateMgr(StateMgrBase):
         # No execution occurred: acknowledge only work already handled.
         slot._pass_requested_revision = slot._handled_revision
 
-    def visit_slot_and_dirty(self, slot_id: Any) -> bool:
-        self.require_active_scope()
-        slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.slot_context)
-        return slot.invoke_dirty
-
     def keyed_loop(
         self,
         slot_id: Any,
@@ -558,12 +537,11 @@ class ContextBaseStateMgr(StateMgrBase):
         raw_args = tuple(_unwrap_native_value(arg) for arg in args)
         raw_kwargs = {key: _unwrap_native_value(value) for key, value in kwargs.items()}
         call_site_id = raw_kwargs.pop("__pyr_call_site_id", None)
-        context_facade = raw_kwargs.pop("__pyr_context_facade", self.owner)
         result = factory(*raw_args, **raw_kwargs)
         if result is None:
             return None
         if isinstance(result, UIElement):
-            source_slot_id = _native_emission_slot_identity(context_facade)
+            source_slot_id = _native_emission_slot_identity(self)
             normalized_call_site_id = result.call_site_id if call_site_id is None else call_site_id
             normalized_slot_id = result.slot_id if result.slot_id is not None else source_slot_id
             if result.call_site_id != normalized_call_site_id or result.slot_id != normalized_slot_id:

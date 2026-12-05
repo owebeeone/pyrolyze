@@ -19,10 +19,6 @@ from .lifecycle_adapter import (
     managed_context,
 )
 
-def unavailable() -> None:
-    raise NotImplementedError("context_bare_refactor state manager scaffold")
-
-
 def _default_context_kind(self: StateMgrBase) -> ContextKind:
     if self.owner is self:
         return getattr(self, "_runtime_context_kind", ContextKind.SLOT)

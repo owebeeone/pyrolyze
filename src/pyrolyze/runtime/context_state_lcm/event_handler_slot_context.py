@@ -4,7 +4,7 @@ import os
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of, _note_membership_change, _require_completion
+from .completion_lookup import _note_membership_change, _require_completion
 from .lifecycle_adapter import local_store, managed, managed_context
 from .slot_context import SlotContextStateMgr
 from ._support import _BOUND_METHOD_SELF_MISSING

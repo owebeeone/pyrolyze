@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 import weakref
 
-from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_LOOKUP, AppContextKey, AppContextLookup
+from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, AppContextKey, AppContextLookup
 from pyrolyze.runtime.drip import Drip
 
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
@@ -19,30 +19,8 @@ from .override_lookup import (
 )
 
 
-def _empty_authored_app_context_lookup() -> AppContextLookup:
-    return EMPTY_APP_CONTEXT_LOOKUP
-
-
 def _authored_app_context_drip() -> Drip[object]:
     return Drip(initial=APP_CONTEXT_MISSING, elide_policy="equality")
-
-
-@dataclass(slots=True)
-class _ParentAuthoredAppContextLookup(AppContextLookup):
-    parent_context: Any
-
-    def get(self, key: AppContextKey[Any]) -> Any:
-        return self.parent_context._effective_authored_app_context_lookup().get(key)
-
-    def has(self, key: AppContextKey[Any]) -> bool:
-        return self.parent_context._effective_authored_app_context_lookup().has(key)
-
-    def resolve_drip(self, key: AppContextKey[Any]) -> Drip[object] | None:
-        return (
-            self.parent_context._effective_authored_app_context_lookup().resolve_drip(
-                key
-            )
-        )
 
 
 @dataclass(slots=True, weakref_slot=True)

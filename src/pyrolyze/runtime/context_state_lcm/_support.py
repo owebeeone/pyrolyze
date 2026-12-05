@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import os
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Generic, Iterator, TypeVar, cast
@@ -222,7 +221,9 @@ class _ContextSlotExprHost:
         return self._proxy._render_context_state_mgr.publish_mount_advertisement(self._proxy, request)
 
     def withdraw_slot_call_mount_advertisement(self) -> None:
-        self._proxy._render_context_state_mgr.withdraw_mount_advertisement(self.slot_id)
+        # Advertisements are graph data published with the render; leaving
+        # the graph withdraws them.
+        return None
 
 
 def _dirty_state_truthy(value: Any) -> bool:
