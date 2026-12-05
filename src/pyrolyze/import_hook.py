@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -71,6 +72,7 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         self._cache = cache
         self._prepared_artifact: Any | None = None
         self._prepared_transformer_fingerprint: str | None = None
+        self._prepared_dependencies: tuple[_DependencyStamp, ...] = ()
 
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> Any:
         if hasattr(self._delegate, "create_module"):
@@ -122,7 +124,11 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
             # authored line numbers, the text drops comments and blank lines. The
             # artifact stays lazy (see ``_install_lazy_artifact``).
             plan = analyze_source(source, module_name=self._fullname, filename=path)
+            imported = _top_level_from_imports(plan.module_ast)
             module_ast = lower_plan_to_ast(plan, filename=path)
+            # Lowering imported these modules to classify the names; record
+            # what it saw so the cached bytecode follows them.
+            self._prepared_dependencies = _dependency_stamps(imported)
             return kernel_loader.load_ast_kernel().emit_code(module_ast, filename=path)
         transformed_source = getattr(self._prepared_artifact, "transformed_source", None)
         source_to_compile = transformed_source if isinstance(transformed_source, str) else source
@@ -142,10 +148,12 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
             if code is not None:
                 return code
         self._prepared_transformer_fingerprint = transformer_fingerprint
+        self._prepared_dependencies = ()
         code = self.source_to_code(source_bytes, self._path)
         if bytecode_path is not None and not sys.dont_write_bytecode:
             try:
-                write_bytes_atomic(bytecode_path, _hook_bytecode_header(key) + marshal.dumps(code))
+                body = marshal.dumps((self._prepared_dependencies, code))
+                write_bytes_atomic(bytecode_path, _hook_bytecode_header(key) + body)
             except (OSError, ValueError):
                 # Caching is an optimisation: an unwritable directory or an
                 # unmarshallable constant only costs a recompile next time.
@@ -382,7 +390,9 @@ def _is_truthy(value: str) -> bool:
 
 _HOOK_BYTECODE_SUFFIX = ".pyrolyze"
 # Format tag after the interpreter's magic number; bump the digit on layout changes.
-_HOOK_BYTECODE_TAG = b"PYRZ0001"
+_HOOK_BYTECODE_TAG = b"PYRZ0002"
+# ``(path, st_mtime_ns, st_size)`` of a file the lowering read facts from.
+_DependencyStamp = tuple[str, int, int]
 
 
 def hook_bytecode_path(source_path: str) -> str | None:
@@ -433,12 +443,93 @@ def _read_hook_bytecode(bytecode_path: str, key: bytes) -> Any | None:
     if not data.startswith(header):
         return None
     try:
-        code = marshal.loads(memoryview(data)[len(header):])
+        dependencies, code = marshal.loads(memoryview(data)[len(header):])
     except (EOFError, ValueError, TypeError):
         return None
-    if not isinstance(code, types.CodeType):
+    if not isinstance(code, types.CodeType) or not _dependencies_unchanged(dependencies):
         return None
     return code
+
+
+def _top_level_from_imports(module_ast: ast.Module) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``(module, names)`` for each absolute top-level ``from X import ...``.
+
+    These are the imports the lowering resolves at compile time to classify
+    the imported names (component, slotted helper, event handler, ...).
+    """
+
+    imports: list[tuple[str, tuple[str, ...]]] = []
+    for statement in getattr(module_ast, "body", ()):
+        if not isinstance(statement, ast.ImportFrom):
+            continue
+        if statement.level != 0 or statement.module is None:
+            continue
+        imports.append((statement.module, tuple(alias.name for alias in statement.names)))
+    return tuple(imports)
+
+
+def _dependency_stamps(
+    imports: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[_DependencyStamp, ...]:
+    """Stamp the files behind the modules and names the lowering looked at.
+
+    For each import that is now in ``sys.modules``: the imported module's file
+    and the file of the module that defines each imported name, which covers
+    re-exports. Imports the compiler could not resolve are skipped, as the
+    compiler skips them.
+    """
+
+    files: set[str] = set()
+    for module_name, names in imports:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        _add_module_file(files, module)
+        namespace = getattr(module, "__dict__", {})
+        for name in names:
+            # Read the namespace directly: never realise a lazy attribute here.
+            value = namespace.get(name)
+            if value is None:
+                continue
+            if isinstance(value, types.ModuleType):
+                _add_module_file(files, value)
+                continue
+            try:
+                defining_name = getattr(value, "__module__", None)
+            except Exception:
+                continue
+            if isinstance(defining_name, str):
+                defining = sys.modules.get(defining_name)
+                if defining is not None:
+                    _add_module_file(files, defining)
+    stamps: list[_DependencyStamp] = []
+    for path in sorted(files):
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        stamps.append((path, stat.st_mtime_ns, stat.st_size))
+    return tuple(stamps)
+
+
+def _add_module_file(files: set[str], module: types.ModuleType) -> None:
+    path = getattr(module, "__file__", None)
+    if isinstance(path, str):
+        files.add(path)
+
+
+def _dependencies_unchanged(dependencies: Any) -> bool:
+    if not isinstance(dependencies, tuple):
+        return False
+    for stamp in dependencies:
+        try:
+            path, mtime_ns, size = stamp
+            stat = os.stat(path)
+        except (OSError, TypeError, ValueError):
+            return False
+        if stat.st_mtime_ns != mtime_ns or stat.st_size != size:
+            return False
+    return True
 
 
 

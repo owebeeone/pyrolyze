@@ -9,7 +9,9 @@ from pathlib import Path
 
 
 _VERSION_DIR_RE = re.compile(r"^v(?P<major>\d+)_(?P<minor>\d+)$")
-TRANSFORMER_CACHE_SCHEMA = 1
+TRANSFORMER_CACHE_SCHEMA = 2
+# Package modules outside ``compiler/`` whose code shapes the cached bytecode.
+_PACKAGE_FINGERPRINT_FILES = ("import_hook.py", "importer.py")
 
 
 def load_ast_kernel(version_info: tuple[int, int] | None = None):
@@ -72,13 +74,14 @@ def _transform_hash_for_selected_kernel(
     digest = hashlib.sha256()
     digest.update(f"schema:{TRANSFORMER_CACHE_SCHEMA}".encode("utf-8"))
     digest.update(f"kernel:v{version[0]}_{version[1]}".encode("utf-8"))
+    digest.update(f"version:{_package_version()}".encode("utf-8"))
 
     for path in _fingerprint_files(compiler_dir=compiler_dir, kernel_dir=kernel_dir):
         try:
             payload = path.read_bytes()
         except OSError:
             payload = b"<missing>"
-        digest.update(str(path.relative_to(compiler_dir)).encode("utf-8"))
+        digest.update(str(path.relative_to(compiler_dir.parent)).encode("utf-8"))
         digest.update(b"\0")
         digest.update(payload)
         digest.update(b"\0")
@@ -93,7 +96,7 @@ def _transformer_source_state_token(version: tuple[int, int]) -> str:
     digest.update(f"schema:{TRANSFORMER_CACHE_SCHEMA}".encode("utf-8"))
     digest.update(f"kernel:v{version[0]}_{version[1]}".encode("utf-8"))
     for path in _fingerprint_files(compiler_dir=compiler_dir, kernel_dir=kernel_dir):
-        relative = str(path.relative_to(compiler_dir))
+        relative = str(path.relative_to(compiler_dir.parent))
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         try:
@@ -106,6 +109,17 @@ def _transformer_source_state_token(version: tuple[int, int]) -> str:
         digest.update(str(stat.st_size).encode("utf-8"))
         digest.update(b"\0")
     return digest.hexdigest()[:16]
+
+
+def _package_version() -> str:
+    """The installed ``pyrolyze`` distribution's version, or ``""`` if unknown."""
+
+    from importlib import metadata
+
+    try:
+        return metadata.version("pyrolyze")
+    except metadata.PackageNotFoundError:
+        return ""
 
 
 def invalidate_transformer_fingerprint_cache() -> None:
@@ -130,9 +144,10 @@ def _fingerprint_files(*, compiler_dir: Path, kernel_dir: Path) -> list[Path]:
         for path in compiler_dir.glob("*.py")
         if path.is_file()
     ]
+    package_files = [compiler_dir.parent / name for name in _PACKAGE_FINGERPRINT_FILES]
     kernel_files = [
         path
         for path in kernel_dir.rglob("*.py")
         if path.is_file() and "__pycache__" not in path.parts
     ]
-    return sorted([*shared_files, *kernel_files])
+    return sorted([*shared_files, *package_files, *kernel_files])

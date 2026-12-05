@@ -361,3 +361,91 @@ def test_cmp7_marked_module_imports_from_a_zip(run_probe, tmp_path: Path) -> Non
         _COMPONENT_PROBE.format(name="cmp7_zipped")
     )
     assert _assert_ok(run_probe(probe)).strip() == "ok"
+
+
+# --- CMP-5: cached bytecode follows the dependencies the lowering looked at
+
+
+_SCREEN_MODULE = """
+#@pyrolyze
+from pyrolyze.api import pyrolyze
+from cmp5_badge import badge
+
+
+@pyrolyze
+def screen() -> None:
+    badge("hi")
+"""
+
+_PLAIN_BADGE = """
+def badge(text: str) -> None:
+    print(text)
+"""
+
+_COMPONENT_BADGE = """
+#@pyrolyze
+from pyrolyze.api import pyrolyze
+
+
+@pyrolyze
+def badge(text: str) -> None:
+    pass
+"""
+
+# The names the lowered module refers to: a call to a component lowers
+# differently from a call to a plain function.
+_SHAPE_PROBE = """
+    import types
+    import pyrolyze
+    import cmp5_screen as mod
+
+    names = set()
+
+    def walk(code):
+        names.update(code.co_names)
+        for const in code.co_consts:
+            if isinstance(const, types.CodeType):
+                walk(const)
+
+    walk(mod.__spec__.loader.get_code(mod.__name__))
+    print(sorted(names))
+"""
+
+
+def test_cmp5_dependency_change_recompiles_dependent_module(run_probe) -> None:
+    screen = _write(run_probe.mods / "cmp5_screen.py", _SCREEN_MODULE)
+    badge = _write(run_probe.mods / "cmp5_badge.py", _PLAIN_BADGE)
+    plain_shape = _assert_ok(run_probe(_SHAPE_PROBE))
+
+    # The dependency turns into a component; the dependent source is untouched.
+    _write(badge, _COMPONENT_BADGE)
+    warm_shape = _assert_ok(run_probe(_SHAPE_PROBE))
+
+    probe_env_pyc = run_probe(
+        "from pyrolyze.import_hook import hook_bytecode_path\n"
+        f"print(hook_bytecode_path({str(screen)!r}))\n"
+    )
+    Path(_assert_ok(probe_env_pyc).strip()).unlink()
+    cold_shape = _assert_ok(run_probe(_SHAPE_PROBE))
+
+    assert cold_shape != plain_shape
+    assert warm_shape == cold_shape
+
+
+def test_cmp5_transformer_fingerprint_covers_hook_and_package_version(monkeypatch) -> None:
+    from pyrolyze.compiler import kernel_loader
+
+    compiler_dir = kernel_loader._compiler_dir()
+    kernel_dir = kernel_loader._kernel_dir_for_version((3, 14), compiler_dir=compiler_dir)
+    files = set(kernel_loader._fingerprint_files(compiler_dir=compiler_dir, kernel_dir=kernel_dir))
+    package_dir = compiler_dir.parent
+    assert {package_dir / "import_hook.py", package_dir / "importer.py"} <= files
+
+    kernel_loader.invalidate_transformer_fingerprint_cache()
+    monkeypatch.setattr(kernel_loader, "_package_version", lambda: "1.0")
+    first = kernel_loader.active_transformer_fingerprint()
+    kernel_loader.invalidate_transformer_fingerprint_cache()
+    monkeypatch.setattr(kernel_loader, "_package_version", lambda: "2.0")
+    second = kernel_loader.active_transformer_fingerprint()
+    kernel_loader.invalidate_transformer_fingerprint_cache()
+    assert first != second
