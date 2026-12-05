@@ -48,7 +48,10 @@ def panel(label):
 
 def test_phase7_lowers_call_native_factory_calls() -> None:
     source = """
-from pyrolyze.api import Label, call_native, pyrolyze
+from pyrolyze.api import UIElement, call_native, pyrolyze
+
+def Label(*, text):
+    return UIElement(kind="Label", props={"text": text})
 
 @pyrolyze
 def label_panel(text):

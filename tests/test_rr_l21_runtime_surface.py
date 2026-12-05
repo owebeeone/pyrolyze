@@ -183,11 +183,15 @@ def test_runtime_all_covers_generated_imports_and_drops_internals() -> None:
 def test_api_drops_dead_aliases_and_runtime_plumbing() -> None:
     import pyrolyze.api as api
 
-    for removed in ("reactive_component", "PyrolyteHandler", "resolve_intrinsic_slotted_cast_call"):
+    for removed in (
+        "reactive_component",
+        "PyrolyteHandler",
+        "resolve_intrinsic_slotted_cast_call",
+        "resolve_intrinsic_component_cast_call",
+        "Label",
+    ):
         assert not hasattr(api, removed)
     for internal in (
-        "Label",
-        "resolve_intrinsic_component_cast_call",
         "pyrolyze_intrinsic_component_cast",
         "pyrolyze_intrinsic_slotted_cast",
         "PyrolyzeEventParam",
@@ -227,3 +231,12 @@ def test_package_docstring_drops_prototype_wording() -> None:
     import pyrolyze
 
     assert "prototype" not in (pyrolyze.__doc__ or "")
+
+
+def test_package_does_not_export_the_prototype_component_factory() -> None:
+    import pyrolyze
+
+    assert "ComponentFactory" not in pyrolyze.__all__
+    assert not hasattr(pyrolyze, "ComponentFactory")
+    for name in pyrolyze.__all__:
+        assert hasattr(pyrolyze, name)

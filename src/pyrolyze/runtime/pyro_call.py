@@ -5,7 +5,7 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
-from pyrolyze.api import ComponentMetadata, resolve_intrinsic_component_cast_call
+from pyrolyze.api import ComponentMetadata, _resolve_intrinsic_cast_call
 
 from .slot_identity import SlotIdPath
 
@@ -95,7 +95,7 @@ def resolve_runtime_pyro_call(
     collected_metadata: list[RuntimeSiteMetadata[Any]] = []
 
     while True:
-        current_func, current_args, current_kwargs = resolve_intrinsic_component_cast_call(
+        current_func, current_args, current_kwargs = _resolve_intrinsic_cast_call(
             current_func,
             current_args,
             current_kwargs,
