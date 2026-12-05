@@ -44,3 +44,11 @@ def _note_membership_change(state: Any) -> None:
     completion = _completion_of(state)
     if completion is not None:
         completion.note_membership_change(state)
+
+
+def _require_completion(context: Any) -> _RenderCompletion:
+    """The completion of a context that belongs to a render root."""
+    completion = _completion_of(context)
+    if completion is None:
+        raise RuntimeError("render completion is not configured")
+    return completion

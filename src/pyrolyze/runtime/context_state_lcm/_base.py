@@ -99,11 +99,8 @@ class StateMgrBase:
     )
     _site_metadata: tuple[Any, ...] = local_store(default_factory=tuple)
 
-    def _pass_state_completion(self) -> Any:
-        return _completion_of(self)
-
     def _capture_pass_revision(self) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if completion is not None:
             completion.require_resource_owner()
             self._pass_requested_revision = self._requested_revision
@@ -114,7 +111,7 @@ class StateMgrBase:
 
     @_invoke_dirty.setter
     def _invoke_dirty(self, value: bool) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if value:
             self._requested_revision += 1
         elif completion is None or completion.active is None:
@@ -131,7 +128,7 @@ class StateMgrBase:
 
     @_seen_in_pass.setter
     def _seen_in_pass(self, value: bool) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if completion is not None:
             completion.require_resource_owner()
         self._pass_seen_in_pass = value

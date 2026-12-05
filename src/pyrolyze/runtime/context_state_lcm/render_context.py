@@ -10,7 +10,7 @@ from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 from ._base import USE_OWNER
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of
+from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, REFRACTOR_RUNTIME, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
 
@@ -107,24 +107,19 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self.register_slot_state_mgr(slot)
 
     def register_slot_state_mgr(self, slot_state_mgr: Any) -> None:
-        completion = _completion_of(self)
-        if completion is not None:
-            owner = completion.active
-            assert owner is not None
-            next_slots = dict(self._slots_by_id)
-            next_slots[slot_state_mgr.current_slot_id()] = slot_state_mgr
-            owner._require_open()
-            owner._require_identity()
-            completion.note_render_root(self)
-            self._slots_by_id = next_slots
-            completion.note_new_state(slot_state_mgr)
-            return
-        self._slots_by_id[slot_state_mgr.current_slot_id()] = slot_state_mgr
+        completion = _require_completion(self)
+        owner = completion.active
+        assert owner is not None
+        next_slots = dict(self._slots_by_id)
+        next_slots[slot_state_mgr.current_slot_id()] = slot_state_mgr
+        owner._require_open()
+        owner._require_identity()
+        completion.note_render_root(self)
+        self._slots_by_id = next_slots
+        completion.note_new_state(slot_state_mgr)
 
     def unregister_slot(self, slot_id: Any) -> None:
-        completion = _completion_of(self)
-        if completion is not None:
-            completion.note_render_root(self)
+        _require_completion(self).note_render_root(self)
         self._slots_by_id.pop(slot_id, None)
 
     def get_registered_slot(self, slot_id: Any) -> Any | None:
@@ -198,10 +193,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             scheduler.remove(boundary)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        with completion.attempt_scope():
+        with _require_completion(self).attempt_scope():
             self._run_field_only_boundary(boundary_facade)
 
     def _run_field_only_boundary(self, boundary_facade: Any) -> None:
@@ -210,12 +202,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         callback = self._mounted_callback
         if callback is None:
             raise RuntimeError("render context is not mounted")
-        pass_state = self._pass_state_completion()
         owner_slot = self._owner_slot_state_mgr
-        if pass_state is not None:
-            self._capture_pass_revision()
-            if owner_slot is not None:
-                owner_slot._capture_pass_revision()
+        self._capture_pass_revision()
+        if owner_slot is not None:
+            owner_slot._capture_pass_revision()
         self._scheduler.enter_active(boundary_facade)
         if trace_enabled(TraceChannel.BOUNDARY):
             emit_trace(
@@ -226,11 +216,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
         try:
             callback()
-            if pass_state is not None:
-                self._invoke_dirty = False
-                if owner_slot is not None:
-                    # A scheduled child rerender need not revisit its parent.
-                    owner_slot._invoke_dirty = False
+            self._invoke_dirty = False
+            if owner_slot is not None:
+                # A scheduled child rerender need not revisit its parent.
+                owner_slot._invoke_dirty = False
         except BaseException:
             if trace_enabled(TraceChannel.BOUNDARY):
                 emit_trace(TraceChannel.BOUNDARY, "error", boundary=self._debug_boundary_id())
@@ -307,7 +296,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
 
     def debug_children_of(self, slot_id: Any = None) -> tuple[Any, ...]:
         if slot_id is None:
-            children = self.current.children_state if _completion_of(self) is not None else self.children_state
+            children = self.current.children_state
         else:
             slot = self._published_slot(slot_id)
             if slot is None:
@@ -319,9 +308,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return self._published_slot(slot_id) is not None
 
     def _published_slot(self, slot_id: Any) -> Any | None:
-        if _completion_of(self) is None:
-            return self.get_registered_slot(slot_id)
-
         def find(parent: ContextBaseStateMgr) -> Any | None:
             for child_id, child in parent.current.children_state.items():
                 if child_id == slot_id:
@@ -499,10 +485,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
 
     def enqueue_post_commit(self, callback: Callable[[], None]) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.enqueue_post_commit(self, callback)
+        _require_completion(self).enqueue_post_commit(self, callback)
 
     def publish_mount_advertisement(self, slot: Any, request: Any) -> Any:
         slot_state_mgr = slot

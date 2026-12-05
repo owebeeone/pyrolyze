@@ -1,24 +1,18 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from pyrolyze.api import MountDirective, SlotSelector
 from ._base import USE_FACTORY, USE_OWNER
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
-from .completion_lookup import _completion_of
+from .completion_lookup import _completion_of, _require_completion
 from .lifecycle_adapter import managed, managed_context
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
-
-if TYPE_CHECKING:
-    from .render_completion import _RenderCompletion
 
 
 @managed_context
 class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
     _selectors: tuple[SlotSelector, ...] = managed(default=(), tx_key=PASS_TX_KEY)
-
-    def _directive_completion(self) -> _RenderCompletion | None:
-        return _completion_of(self)
 
     @property
     def _committed_selectors(self) -> tuple[SlotSelector, ...]:
@@ -33,9 +27,7 @@ class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
         host: Any = USE_OWNER,
         runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> tuple[SlotSelector, ...]:
-        completion = self._directive_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         with completion.attempt_scope():
             owner = completion.active
             result = self.evaluate(
@@ -46,10 +38,10 @@ class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
                 runtime_context_factory=runtime_context_factory,
             )
             selectors = self._validate_selectors(result.value)
-            if owner is not None:
-                owner._require_open()
-                owner._require_identity()
-                self._selectors = selectors
+            assert owner is not None
+            owner._require_open()
+            owner._require_identity()
+            self._selectors = selectors
             return selectors
 
     @staticmethod

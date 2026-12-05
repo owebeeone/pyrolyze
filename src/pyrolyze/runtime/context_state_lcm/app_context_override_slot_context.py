@@ -9,7 +9,7 @@ from pyrolyze.runtime.drip import Drip
 
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of, _note_membership_change
+from .completion_lookup import _note_membership_change, _require_completion
 from .lifecycle_adapter import const, local_store, managed, managed_context
 from .override_lookup import (
     _OverrideSelection,
@@ -163,18 +163,13 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
         init=False, default_factory=_override_lookup, allow_self_factory=True
     )
 
-    def _override_completion(self) -> Any:
-        return _completion_of(self)
-
     @property
     def _committed_values(self) -> tuple[Any, ...]:
         return self.current._override.values
 
 
     def stage_override(self, keys: tuple[Any, ...], values: tuple[Any, ...]) -> None:
-        completion = self._override_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         owner = completion.active
         try:
             completion.require_resource_owner()
@@ -212,10 +207,7 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
         super().rollback_pass()
 
     def deactivate(self) -> None:
-        completion = self._override_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.require_resource_owner()
+        _require_completion(self).require_resource_owner()
         self._override = _OverrideSelection()
         _note_membership_change(self)
         self.children_state = {}

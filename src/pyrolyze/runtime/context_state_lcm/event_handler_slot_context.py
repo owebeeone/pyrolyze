@@ -4,7 +4,7 @@ import os
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of, _note_membership_change
+from .completion_lookup import _completion_of, _note_membership_change, _require_completion
 from .lifecycle_adapter import local_store, managed, managed_context
 from .slot_context import SlotContextStateMgr
 from ._support import _BOUND_METHOD_SELF_MISSING
@@ -31,9 +31,7 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
     def stage_callback(
         self, *, callback: Callable[..., Any], dirty: bool
     ) -> Callable[..., None]:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         if completion.active is None or completion._completing:
             completion.reject("callback selection requires an active render execution")
         with completion.attempt_scope():
@@ -65,13 +63,11 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
         self._callback_key = None
 
     def deactivate(self) -> None:
-        completion = _completion_of(self)
-        if completion is not None:
-            completion.require_retirement_allowed(self)
+        completion = _require_completion(self)
+        completion.require_retirement_allowed(self)
         with self._deactivate_write_scope():
-            if completion is not None:
-                assert completion.active is not None
-                completion.active._require_identity()
+            assert completion.active is not None
+            completion.active._require_identity()
             self._stage_retirement()
             parent = self._parent_state_mgr
             children = dict(parent.children_state)

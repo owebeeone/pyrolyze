@@ -21,7 +21,7 @@ from ._support import (
 from pyrolyze.runtime.function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 
 from .context_base import PASS_TX_KEY
-from .completion_lookup import _completion_of, _note_membership_change
+from .completion_lookup import _completion_of, _note_membership_change, _require_completion
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 
 
@@ -90,9 +90,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         return self._selection
 
     def _set_selection(self, selection: _ComponentSelection) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_resource_owner()
         assert completion.active is not None
         completion.active._require_open()
@@ -174,8 +172,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             )
 
         self._begin_owned_event_handler_pass()
-        completion = _completion_of(self)
-        invocation_owner = None if completion is None else completion.active
+        invocation_owner = _require_completion(self).active
         try:
             effective_param_names = _pyr_param_names or param_names
             if dirty_state is None and effective_param_names:
@@ -260,9 +257,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
 
     def deactivate(self) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_retirement_allowed(self)
         self._dispose_child_context()
         _note_membership_change(self)
@@ -274,9 +269,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             self._parent_state_mgr.children_state = children
 
     def _begin_owned_event_handler_pass(self) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.note_owned_event_handler_pass(self)
         for child in self.children_state.values():
             if child.context_kind() == ContextKind.EVENT_HANDLER:
@@ -355,9 +348,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 self._parent_state_mgr.refresh_committed_ui_from_children()
 
     def _dispose_child_context(self) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_retirement_allowed(self)
         self._set_selection(_ComponentSelection())
         self._call_pending_dirty_state = None

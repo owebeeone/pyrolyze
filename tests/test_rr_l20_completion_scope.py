@@ -152,3 +152,29 @@ def panel():
     app.pump()
     # Any later completion of the same root starts it.
     assert log == [("cleanup", 0), ("setup", 1)]
+
+
+def test_slot_call_effect_without_deps_reruns_its_call_every_render() -> None:
+    from pyrolyze.runtime import context_lifecycle as runtime
+    from pyrolyze.runtime.slot_call_semantics import UseEffectRequest
+
+    root = runtime.RenderContext()
+    slot_id = runtime.SlotId(runtime.ModuleId("tests.rr_l20.effect_every_render"), 1)
+    calls: list[str] = []
+    setups: list[str] = []
+
+    def effect() -> None:
+        setups.append("setup")
+
+    def source() -> UseEffectRequest:
+        calls.append("call")
+        return UseEffectRequest(effect, None)
+
+    for _ in range(3):
+        with root.pass_scope():
+            slot = root._ensure_slot(slot_id, runtime.SlotCallSlotContext)
+            slot.evaluate(source, (), {})
+
+    # deps=None means "after every render" (RT-8), so the call is not elided.
+    assert calls == ["call", "call", "call"]
+    assert setups == ["setup", "setup", "setup"]

@@ -92,13 +92,11 @@ PendingEventHandlerBinding = _support.PendingEventHandlerBinding
 _CommittedUiEntry = _support._CommittedUiEntry
 SlotRuntimeContext = _support.SlotRuntimeContext
 ContainerCallRuntimeContext = _support.ContainerCallRuntimeContext
-_PassScopeHandle = _support._PassScopeHandle
 _InvalidationScheduler = _support._InvalidationScheduler
 
 
 class ContextBase(_ContextConstruction, SlotExprLiteralContext, ContextBaseStateMgr):
     _managed_context_cls = ContextBaseStateMgr
-    _pass_scope_handle_cls = _PassScopeHandle
     _generation_tracker_key_const = GENERATION_TRACKER_KEY
     _runtime_context_kind = ContextKind.SLOT
     render_context: RenderContext

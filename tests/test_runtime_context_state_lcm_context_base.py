@@ -12,15 +12,8 @@ from pyrolyze.runtime.context_state_lcm.context_base import PASS_TX_KEY
 from pyrolyze.runtime.context_state_lcm.rerunnable_slot_context import RerunnableSlotContextStateMgr
 
 
-class _DummyPassScope:
-    def __init__(self, *, context: object, activate: bool) -> None:
-        self.context = context
-        self.activate = activate
-
-
 class _DummyOwner:
     _generation_tracker_key_const = object()
-    _pass_scope_handle_cls = _DummyPassScope
 
 
 class _RenderContextStateMgrStub:
@@ -155,25 +148,35 @@ def test_rerunnable_slot_context_inherits_transaction_manager_from_render_contex
     assert mgr._transaction_manager is txm
 
 
-def test_scope_activity_tracks_transaction_state() -> None:
+def test_scope_activity_tracks_the_render_pass() -> None:
+    from pyrolyze.runtime.context_lifecycle import RenderContext
+
+    root = RenderContext()
+
+    assert root.is_scope_active() is False
+    with pytest.raises(RuntimeError, match="scope is not active"):
+        root.require_active_scope()
+
+    with root.pass_scope():
+        assert root.is_scope_active() is True
+        root.require_active_scope()
+
+    assert root.is_scope_active() is False
+
+
+def test_context_without_a_render_root_has_no_active_scope() -> None:
     txm = TransactionManager(tx_keys={PASS_TX_KEY})
-    render_context_state_mgr = _RenderContextStateMgrStub(transaction_manager=txm)
     mgr = ContextBaseStateMgr.create(
         owner=_DummyOwner(),
-        render_context_state_mgr=render_context_state_mgr,
+        render_context_state_mgr=_RenderContextStateMgrStub(transaction_manager=txm),
     )
-
-    assert mgr.is_scope_active() is False
-    with pytest.raises(RuntimeError, match="scope is not active"):
-        mgr.require_active_scope()
-
     txm.begin(PASS_TX_KEY)
-
-    assert mgr.is_scope_active() is True
-    mgr.require_active_scope()
-
-    txm.rollback(PASS_TX_KEY)
-    assert mgr.is_scope_active() is False
+    try:
+        assert mgr.is_scope_active() is False
+        with pytest.raises(RuntimeError, match="render completion is not configured"):
+            mgr.pass_scope()
+    finally:
+        txm.rollback(PASS_TX_KEY)
 
 
 def test_begin_end_and_rollback_pass_manage_pass_transaction() -> None:

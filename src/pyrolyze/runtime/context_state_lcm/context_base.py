@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeVar
@@ -12,7 +12,7 @@ from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef
 from pyrolyze.runtime.slot_expr import SlotExpr
 from ._base import StateMgrBase, USE_OWNER, _resolve_render_context_state_mgr_initvar
-from .completion_lookup import _completion_of, _note_membership_change
+from .completion_lookup import _completion_of, _note_membership_change, _require_completion
 from ._support import PendingEventHandlerBinding, REFRACTOR_CLASSES, SlotOwnershipError, _AppContextOverrideHandle, _CommittedUiEntry, _ContextSlotExprHost, _DirectiveCallHandle, _RuntimeCallSite, _component_call_key, _native_emission_slot_identity, _resolve_runtime_component_func, _resolve_runtime_site_call, _unwrap, _unwrap_native_value
 
 
@@ -26,10 +26,6 @@ UiNode = UIElement | MountDirective
 
 def _default_generation_tracker_key(self: ContextBaseStateMgr) -> Any:
     return type(self.owner)._generation_tracker_key_const
-
-
-def _default_pass_scope_handle_cls(self: ContextBaseStateMgr) -> Any:
-    return type(self.owner)._pass_scope_handle_cls
 
 
 def _default_owner_type_name(self: ContextBaseStateMgr) -> str:
@@ -50,10 +46,6 @@ class ContextBaseStateMgr(StateMgrBase):
     )
     _generation_tracker_key: AppContextKey[GenerationTracker] = const(
         default_factory=_default_generation_tracker_key,
-        allow_self_factory=True,
-    )
-    _pass_scope_handle_cls: Any = const(
-        default_factory=_default_pass_scope_handle_cls,
         allow_self_factory=True,
     )
     _owner_type_name: str = const(
@@ -80,19 +72,19 @@ class ContextBaseStateMgr(StateMgrBase):
         return self._render_context_state_mgr
 
     def children_by_slot_id(self) -> dict[Any, Any]:
-        return self.current.children_state if _completion_of(self) is not None else self.children_state
+        return self.current.children_state
 
     def iter_children(self) -> tuple[Any, ...]:
         return tuple(child_state_mgr.owner for child_state_mgr in self.children_by_slot_id().values())
 
     def committed_ui(self) -> tuple[Any, ...]:
-        return self.current.ui_state if _completion_of(self) is not None else self.ui_state
+        return self.current.ui_state
 
     def own_committed_ui(self) -> tuple[Any, ...]:
-        return self.current.own_ui_state if _completion_of(self) is not None else self.own_ui_state
+        return self.current.own_ui_state
 
     def own_committed_ui_entries(self) -> tuple[Any, ...]:
-        return self.current.own_ui_entries_state if _completion_of(self) is not None else self.own_ui_entries_state
+        return self.current.own_ui_entries_state
 
     def parent_context(self) -> Any | None:
         parent_state_mgr = getattr(self, "_parent_state_mgr", None)
@@ -157,10 +149,7 @@ class ContextBaseStateMgr(StateMgrBase):
         return self._context_kind
 
     def pass_scope(self) -> Any:
-        completion = _completion_of(self)
-        if completion is not None:
-            return completion.pass_scope(self)
-        return self._pass_scope_handle_cls(context=self, activate=not self.is_scope_active())
+        return _require_completion(self).pass_scope(self)
 
     def require_active_scope(self) -> None:
         if not self.is_scope_active():
@@ -168,32 +157,19 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def is_scope_active(self) -> bool:
         completion = _completion_of(self)
-        if completion is not None:
-            return completion.active is not None and completion.active.is_scope_active(self)
-        return self._transaction_manager.active_transaction_for(PASS_TX_KEY) is not None
+        return (
+            completion is not None
+            and completion.active is not None
+            and completion.active.is_scope_active(self)
+        )
 
     @contextmanager
     def publish_write_scope(self) -> Iterator[None]:
-        completion = _completion_of(self)
-        if completion is not None:
-            self.root_context_state_mgr()._require_owned_render()
-            with completion.attempt_scope():
-                completion.note_render_root(self.root_context_state_mgr())
-                yield
-            return
-        if self.is_scope_active():
+        completion = _require_completion(self)
+        self.root_context_state_mgr()._require_owned_render()
+        with completion.attempt_scope():
+            completion.note_render_root(self.root_context_state_mgr())
             yield
-            return
-        txm = self._transaction_manager
-        if txm is None:
-            raise RuntimeError("transaction manager is not configured")
-        txm.begin(PASS_TX_KEY)
-        try:
-            yield
-            txm.commit(PASS_TX_KEY)
-        except BaseException:
-            txm.rollback(PASS_TX_KEY)
-            raise
 
     def register_child(self, slot_id: Any, child: Any) -> None:
         next_children = dict(self.children_state)
@@ -202,8 +178,7 @@ class ContextBaseStateMgr(StateMgrBase):
         self.children_state = next_children
 
     def register_child_state_mgr(self, slot_id: Any, child_state_mgr: Any) -> None:
-        completion = _completion_of(self)
-        owner = None if completion is None else completion.active
+        owner = _require_completion(self).active
         next_children = dict(self.children_state)
         next_children[slot_id] = child_state_mgr
         if owner is not None:
@@ -217,22 +192,15 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def begin_pass(self) -> None:
         self._has_entered_pass = True
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.begin_pass(self)
+        _require_completion(self).begin_pass(self)
 
     def end_pass(self) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.finish_pass(self)
+        _require_completion(self).finish_pass(self)
 
     def rollback_pass(self, cause: BaseException | None = None) -> None:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.finish_pass(self, cause or RuntimeError("local render pass aborted"))
+        _require_completion(self).finish_pass(
+            self, cause or RuntimeError("local render pass aborted")
+        )
 
     def _begin_field_only_pass(self) -> None:
         self._has_entered_pass = True
@@ -248,8 +216,7 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def _end_field_only_pass(self) -> None:
         self.require_active_scope()
-        completion = _completion_of(self)
-        assert completion is not None
+        completion = _require_completion(self)
         prior = self._field_only_prior_children + tuple(self.current.children_state.items())
         for slot_id, child in prior:
             if (
@@ -267,8 +234,7 @@ class ContextBaseStateMgr(StateMgrBase):
         self.ui_state = self.build_committed_ui()
         for child in self.children_state.values():
             child._invoke_dirty = False
-        if self._pass_state_completion() is not None:
-            self._invoke_dirty = False
+        self._invoke_dirty = False
 
     def _abort_field_only_pass(self) -> None:
         # Lifecycle discards candidate maps/values once, at the outer boundary.
@@ -313,10 +279,9 @@ class ContextBaseStateMgr(StateMgrBase):
         *,
         parent_facade: Any = USE_OWNER,
     ) -> T:
-        completion = _completion_of(self)
-        owner = None if completion is None else completion.active
-        if completion is not None:
-            completion.require_slot_type(slot_type)
+        completion = _require_completion(self)
+        owner = completion.active
+        completion.require_slot_type(slot_type)
         parent_facade = self._resolve_owner_arg(parent_facade)
         root_context_state_mgr = self.root_context_state_mgr()
         root_context = root_context_state_mgr.owner
@@ -330,10 +295,7 @@ class ContextBaseStateMgr(StateMgrBase):
                 f"not {self._owner_type_name}"
             )
         if existing is not None and not isinstance(existing, slot_type):
-            if completion is not None:
-                completion.reject("slot replacement is not admitted by SC2")
-            existing.deactivate()
-            existing = None
+            completion.reject("slot replacement is not admitted by SC2")
         if existing is None:
             slot = slot_type(render_context=root_context, parent=parent_facade, slot_id=slot_id)
             existing = slot
@@ -426,8 +388,7 @@ class ContextBaseStateMgr(StateMgrBase):
         if slot_expr_slot_context_cls is None:
             raise RuntimeError("slot expr slot context class is not configured")
         expr_slot = self.ensure_slot(slot_id, slot_expr_slot_context_cls, parent_facade=slot_context_facade)
-        completion = _completion_of(self)
-        execution = None if completion is None else completion.expression_execution(expr_slot)
+        execution = _require_completion(self).expression_execution(expr_slot)
         expression = (
             SlotExpr(value_lambda, dirty_lambda)
             .apply_slot_context(slot_context_facade)
@@ -439,16 +400,13 @@ class ContextBaseStateMgr(StateMgrBase):
             )
             .apply_call_site_context_manager(expr_slot.call_site_context_manager)
             .apply_runtime_locals_provider(expr_slot.runtime_locals)
-            .apply_committed_ui_sync(expr_slot.sync_committed_ui)
-            .apply_lifecycle_slot_context(expr_slot)
         )
         expression.execution = execution
         return expression
 
     def omit_resolved_slot(self, slot_id: Any) -> None:
         self.require_active_scope()
-        completion = _completion_of(self)
-        owner = None if completion is None else completion.active
+        owner = _require_completion(self).active
         slot = self.root_context_state_mgr().get_registered_slot(slot_id)
         if slot is not None and slot._parent_state_mgr is not self:
             raise SlotOwnershipError(f"slot {slot_id!r} belongs to another context")
@@ -464,8 +422,7 @@ class ContextBaseStateMgr(StateMgrBase):
     def slot_needs_execution(self, slot_id: Any) -> bool:
         # A predicate must not allocate a placeholder or retain an old selection.
         self.require_active_scope()
-        completion = _completion_of(self)
-        owner = None if completion is None else completion.active
+        owner = _require_completion(self).active
         resolved = self.resolve_slot_id(slot_id)
         slot = self.root_context_state_mgr().get_registered_slot(resolved)
         if owner is not None:
@@ -478,8 +435,7 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def retain_slot(self, slot_id: Any, *, parent_facade: Any = USE_OWNER) -> None:
         self.require_active_scope()
-        completion = _completion_of(self)
-        owner = None if completion is None else completion.active
+        owner = _require_completion(self).active
         resolved = self.resolve_slot_id(slot_id)
         slot = self.root_context_state_mgr().get_registered_slot(resolved)
         if owner is not None:
@@ -488,9 +444,8 @@ class ContextBaseStateMgr(StateMgrBase):
         if slot is None:
             raise RuntimeError("cannot retain a missing slot")
         self.ensure_resolved_slot(resolved, type(slot), parent_facade=parent_facade)
-        if self._pass_state_completion() is not None:
-            # No execution occurred: acknowledge only work already handled.
-            slot._pass_requested_revision = slot._handled_revision
+        # No execution occurred: acknowledge only work already handled.
+        slot._pass_requested_revision = slot._handled_revision
 
     def visit_slot_and_dirty(self, slot_id: Any, *, parent_facade: Any = USE_OWNER) -> bool:
         self.require_active_scope()
@@ -509,10 +464,7 @@ class ContextBaseStateMgr(StateMgrBase):
         parent_facade: Any = USE_OWNER,
     ) -> Any:
         self.require_active_scope()
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        return completion.keyed_loop(self, slot_id, values, key_fn, parent_facade)
+        return _require_completion(self).keyed_loop(self, slot_id, values, key_fn, parent_facade)
 
     def container_call(
         self,
@@ -527,10 +479,7 @@ class ContextBaseStateMgr(StateMgrBase):
         **kwargs: Any,
     ) -> Any:
         self.require_active_scope()
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        return completion.container_call(
+        return _require_completion(self).container_call(
             self, slot_id, container_fn, args, kwargs,
             parent=self._resolve_owner_arg(parent_facade),
             dirty_state=dirty_state, param_names=_pyr_param_names,
@@ -582,10 +531,9 @@ class ContextBaseStateMgr(StateMgrBase):
         component_call_slot_context_cls = REFRACTOR_CLASSES.component_call_slot_context_cls
         if component_call_slot_context_cls is None:
             raise RuntimeError("component call slot context class is not configured")
-        completion = _completion_of(self)
-        execution = nullcontext() if completion is None else completion.attempt_scope()
-        with execution:
-            owner = None if completion is None else completion.active
+        completion = _require_completion(self)
+        with completion.attempt_scope():
+            owner = completion.active
             site = _RuntimeCallSite(
                 self.resolve_slot_id(slot_id), self._resolve_owner_arg(parent_facade)
             )

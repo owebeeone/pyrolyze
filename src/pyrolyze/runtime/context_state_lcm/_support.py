@@ -24,7 +24,7 @@ from ..slot_call_semantics import ExternalStoreRef
 from ..slot_call_core import runtime_context_param_name
 from ..slot_kinds import ContextKind
 from ..slot_identity import SlotId, SlotIdPath
-from .completion_lookup import _completion_of
+from .completion_lookup import _completion_of, _require_completion
 
 if TYPE_CHECKING:
     from .render_completion import _KeyedLoopExecution
@@ -424,25 +424,6 @@ def _finish_context_pass(
         raise
 
 
-@dataclass(slots=True)
-class _PassScopeHandle:
-    context: Any
-    activate: bool = True
-
-    def __enter__(self) -> None:
-        if self.activate:
-            self.context.begin_pass()
-        return None
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        if self.activate:
-            if exc_type is None:
-                self.context.end_pass()
-            else:
-                self.context.rollback_pass()
-        return False
-
-
 class ContainerCallRuntimeContext:
     slot: Any
 
@@ -561,9 +542,7 @@ class _MountContainerCallHandle(AbstractContextManager[Any]):
         if self.context_param not in bound_kwargs:
             bound_kwargs[self.context_param] = ContainerCallRuntimeContext(self.slot)
         self._host_context = self.container_fn(*bound_args, **bound_kwargs)
-        completion = _completion_of(self.slot)
-        if completion is not None:
-            completion.require_container_host(self._host_context)
+        _require_completion(self.slot).require_container_host(self._host_context)
         host_enter = getattr(self._host_context, "__enter__", None)
         if not callable(host_enter):
             raise TypeError("mount() container helpers must return a context manager")
@@ -790,14 +769,11 @@ class _KeyedLoopIterable(Generic[T]):
     parent_facade: Any
     values: tuple[T, ...]
     key_fn: Callable[[T], Any]
-    execution: _KeyedLoopExecution | None = None
+    execution: _KeyedLoopExecution
     _execution_scope: _LocalRenderScope | None = field(default=None, init=False, repr=False)
 
     @contextmanager
     def pass_scope(self) -> Iterator[_KeyedLoopIterable[T]]:
-        if self.execution is None:
-            yield self
-            return
         with self.execution.scope(self.owner_state_mgr) as scope:
             self._execution_scope = scope
             try:
@@ -811,33 +787,22 @@ class _KeyedLoopIterable(Generic[T]):
         return self._iterate(self._execution_scope)
 
     def _iterate(self, scope: _LocalRenderScope | None) -> Iterator[Any]:
-        if self.execution is not None:
-            if scope is not None:
-                self._require_iteration_scope(scope)
-                yield from self._iter_items(scope=scope)
-                return
-            with self.pass_scope():
-                try:
-                    yield from self._iter_items(scope=self._execution_scope)
-                except GeneratorExit:
-                    # Disposal is not evidence of a failed loop body. Compiled
-                    # loops report body exceptions through their explicit scope.
-                    return
+        if scope is not None:
+            self._require_iteration_scope(scope)
+            yield from self._iter_items(scope=scope)
             return
-        self.owner_state_mgr.begin_pass()
-        try:
-            yield from self._iter_items()
-        except BaseException:
-            self.owner_state_mgr.rollback_pass()
-            raise
-        else:
-            self.owner_state_mgr.end_pass()
+        with self.pass_scope():
+            try:
+                yield from self._iter_items(scope=self._execution_scope)
+            except GeneratorExit:
+                # Disposal is not evidence of a failed loop body. Compiled
+                # loops report body exceptions through their explicit scope.
+                return
 
     def _require_iteration_scope(self, scope: _LocalRenderScope | None) -> None:
-        if self.execution is not None:
-            self.execution.require_active()
-            if scope is not None and self._execution_scope is not scope:
-                self.execution.completion.reject("original loop execution scope has exited")
+        self.execution.require_active()
+        if scope is not None and self._execution_scope is not scope:
+            self.execution.completion.reject("original loop execution scope has exited")
 
     def _iter_items(self, *, scope: _LocalRenderScope | None = None) -> Iterator[Any]:
         loop_item_slot_context_cls = REFRACTOR_CLASSES.loop_item_slot_context_cls
@@ -847,17 +812,14 @@ class _KeyedLoopIterable(Generic[T]):
         for value in self.values:
             self._require_iteration_scope(scope)
             key = self.key_fn(value)
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             owner_slot_id = self.owner_state_mgr.current_slot_id()
             duplicate = key in seen_keys
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             if duplicate:
                 raise DuplicateKeyError(f"duplicate key {key!r} for loop slot {owner_slot_id!r}")
             seen_keys.add(key)
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             item_slot = SlotId(
                 module_id=owner_slot_id.module_id,
                 slot_index=owner_slot_id.slot_index,
@@ -867,8 +829,7 @@ class _KeyedLoopIterable(Generic[T]):
             item = self.owner_state_mgr.ensure_slot(
                 item_slot, loop_item_slot_context_cls, parent_facade=self.parent_facade,
             )
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             item.update_current(value)
             yield item
             self._require_iteration_scope(scope)

@@ -6,7 +6,7 @@ from typing import Any, Callable
 from ._base import USE_OWNER
 from .context_base import PASS_TX_KEY
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
-from .completion_lookup import _completion_of
+from .completion_lookup import _completion_of, _require_completion
 from .lifecycle_adapter import managed, managed_context
 
 
@@ -41,9 +41,7 @@ class LeafSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def invoke(
         self, leaf_fn: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         with completion.attempt_scope():
             owner = completion.active
             assert owner is not None
@@ -63,28 +61,24 @@ class LeafSlotContextStateMgr(RerunnableSlotContextStateMgr):
         context_facade: Any = USE_OWNER,
     ) -> Any:
         context_facade = self._resolve_owner_arg(context_facade)
-        completion = _completion_of(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        execution = completion.attempt_scope()
-        with execution:
+        completion = _require_completion(self)
+        with completion.attempt_scope():
             self.begin_pass()
             try:
-                if completion is not None:
-                    owner = completion.active
-                    assert owner is not None
-                    invocation = _LeafInvocation(args, tuple(sorted(kwargs.items())))
-                    owner._require_open()
-                    owner._require_identity()
-                    self._invocation = invocation
+                owner = completion.active
+                assert owner is not None
+                invocation = _LeafInvocation(args, tuple(sorted(kwargs.items())))
+                owner._require_open()
+                owner._require_identity()
+                self._invocation = invocation
                 _ = context_param
                 result = leaf_fn(context_facade, *args, **kwargs)
                 if result is not None:
                     raise TypeError("@pyrolyze functions must return None")
             except BaseException as error:
-                if completion is None or self.is_scope_active():
+                if self.is_scope_active():
                     self.rollback_pass(error)
                 raise
-            if completion is None or self.is_scope_active():
+            if self.is_scope_active():
                 self.end_pass()
         return None
