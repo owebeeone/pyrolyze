@@ -84,3 +84,17 @@ def test_internal_drip_keeps_only_the_used_operations() -> None:
     assert seen == [1, 2]
     assert drip.get() == 3
     assert not drip.has_subscribers()
+
+
+# CRUFT-5: runtime.context re-exports an explicit list.
+
+
+def test_runtime_context_exports_only_its_declared_names() -> None:
+    import pyrolyze.runtime.context as context
+
+    public = {name for name in vars(context) if not name.startswith("_")}
+    assert public - {"annotations"} == set(context.__all__)
+    for leaked in ("Any", "Callable", "TypeVar", "T", "TESTING_ONLY", "RenderContextStateMgr"):
+        assert leaked not in public
+    assert not hasattr(context, "__PYROLYZE_CONTEXT_IMPLEMENTATION__")
+    assert context.PlainCallRuntimeContext is context.SlotRuntimeContext
