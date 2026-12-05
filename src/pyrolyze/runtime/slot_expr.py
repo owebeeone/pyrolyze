@@ -250,7 +250,10 @@ class _SlotExprRuntimeContextSlot:
         return self.evaluator.expr._pass_active and self.evaluator.current_pass_id == self.evaluator.expr._pass_id
 
     def _current_context(self) -> CallSiteContext | None:
-        return self.evaluator.expr.call_site_context_manager.get_current(self.slot_id)
+        # While the enclosing render transaction is open, the staged context is
+        # the one that will be committed; marking the committed one would be
+        # lost when the staged context replaces it.
+        return self.evaluator.expr.call_site_context_manager.get_visible(self.slot_id)
 
     def _set_persisted_invoke_dirty(self, value: bool) -> None:
         current_context = self._current_context()
