@@ -7,6 +7,8 @@ from pathlib import Path
 
 from pyrolyze.unified import UNIFIED_NATIVE_API_VERSION, mount_keys
 
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "widget_reconcile"
+
 
 def test_unified_native_api_version_is_non_empty() -> None:
     assert UNIFIED_NATIVE_API_VERSION
@@ -20,8 +22,7 @@ def test_mount_key_constants_are_stable_strings() -> None:
 
 
 def test_unified_native_coverage_json_schema() -> None:
-    root = Path(__file__).resolve().parents[2]
-    path = root / "dev-docs" / "widget-reconcile" / "unified_native_coverage.json"
+    path = DATA_DIR / "unified_native_coverage.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["schema_version"] == 1
     assert data["row_count"] == len(data["entries"])
@@ -32,8 +33,7 @@ def test_unified_native_coverage_json_schema() -> None:
 
 
 def test_wave_a_param_mapping_json() -> None:
-    root = Path(__file__).resolve().parents[2]
-    path = root / "dev-docs" / "widget-reconcile" / "wave_a_param_mapping.json"
+    path = DATA_DIR / "wave_a_param_mapping.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["schema_version"] == 1
     assert "combo_box" in data["methods"]

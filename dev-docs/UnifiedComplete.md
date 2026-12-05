@@ -83,8 +83,9 @@ Add **parameter parity class** per method:
   reference (`kind` or factory name).
 
 **Implemented:** run `scripts/extract_widget_catalogs.py` then
-`scripts/build_unified_coverage.py` →
-`dev-docs/widget-reconcile/unified_native_coverage.json`. API version:
+`scripts/build_unified_coverage.py` → `unified_native_coverage.json`, checked
+in as a test fixture at `tests/data/widget_reconcile/unified_native_coverage.json`
+(with `wave_a_param_mapping.json`). API version:
 `pyrolyze.unified.UNIFIED_NATIVE_API_VERSION`.
 
 ---
