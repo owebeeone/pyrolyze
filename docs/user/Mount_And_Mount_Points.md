@@ -164,8 +164,12 @@ Examples:
 
 ```python
 advertise_mount("body", target=Qt.mounts.menu_bar, default=True)
-advertise_mount("sidebar", Qt.mounts.widget(row=0, column=1))
+advertise_mount("sidebar", Qt.mounts.widget(row=0, column=1, rowSpan=1, columnSpan=1))
 ```
+
+The `QGridLayout` `widget` mount point requires `rowSpan` and `columnSpan` as
+well as `row` and `column`; a selector that omits them is rejected when the
+child mounts.
 
 For non-string public keys, build a key value with `mount_key(...)` and use
 the same value in `with mount(...):`.

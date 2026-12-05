@@ -6,7 +6,8 @@ Run from the pyrolyze repository root::
     uv run python scripts/build_unified_coverage.py
 
 Reads ``dev-docs/widget-reconcile/widget_catalog_extract.json`` and writes
-``dev-docs/widget-reconcile/unified_native_coverage.json``.
+``tests/data/widget_reconcile/unified_native_coverage.json``, the fixture that
+``tests/unified/test_mount_keys_and_coverage.py`` reads.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXTRACT = REPO_ROOT / "dev-docs" / "widget-reconcile" / "widget_catalog_extract.json"
-OUT = REPO_ROOT / "dev-docs" / "widget-reconcile" / "unified_native_coverage.json"
+OUT = REPO_ROOT / "tests" / "data" / "widget_reconcile" / "unified_native_coverage.json"
 
 # Qt / Tk kinds -> (unified_method, triage) or None if deferred to rule-based path.
 _QT_KIND_MAP: dict[str, tuple[str, str]] = {
@@ -175,13 +176,13 @@ def main() -> None:
     payload = {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source_extract": str(EXTRACT.relative_to(REPO_ROOT)),
+        "source_extract": EXTRACT.relative_to(REPO_ROOT).as_posix(),
         "row_count": len(rows),
         "entries": rows,
     }
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Wrote {OUT.relative_to(REPO_ROOT)} ({len(rows)} rows)", file=sys.stderr)
 
 
