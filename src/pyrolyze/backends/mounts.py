@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import lru_cache
-from inspect import signature
+from inspect import Parameter, signature
 from typing import Any, Callable, Generic, Literal, Mapping, Sequence, TypeVar
 
 from frozendict import frozendict
 
-from .model import OMITTED_MOUNT_ARGUMENT, MountMutationPolicy, MountPointSpec, MountState
+from .model import (
+    OMITTED_MOUNT_ARGUMENT,
+    MountCallShape,
+    MountMutationPolicy,
+    MountPointSpec,
+    MountState,
+)
 
 T = TypeVar("T")
 
@@ -118,17 +124,27 @@ class MountApplierPlan:
 
 @lru_cache
 def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) -> ResolvedMountOps:
+    _require_declared_mount_methods(parent_type, mount_point)
     apply = None
     if mount_point.apply_method_name in _CHILD_GEOMETRY_SYNC_METHODS:
         method_name = mount_point.apply_method_name
 
         def apply(parent: object, state: MountState, *, _method_name: str = method_name) -> None:
             _apply_child_single_mount(parent, state, _method_name)
-    elif mount_point.apply_method_name and hasattr(parent_type, mount_point.apply_method_name):
+    elif mount_point.apply_method_name:
         method_name = mount_point.apply_method_name
+        apply_call_shape = mount_point.apply_call_shape or _derive_apply_call_shape(
+            parent_type, mount_point
+        )
 
-        def apply(parent: object, state: MountState, *, _method_name: str = method_name) -> None:
-            _apply_single_mount(parent, state, _method_name)
+        def apply(
+            parent: object,
+            state: MountState,
+            *,
+            _method_name: str = method_name,
+            _call_shape: MountCallShape = apply_call_shape,
+        ) -> None:
+            _apply_single_mount(parent, state, _method_name, _call_shape)
 
     sync = None
     if mount_point.sync_method_name in _CHILD_GEOMETRY_SYNC_METHODS:
@@ -220,6 +236,80 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
         append=append,
         detach=detach,
     )
+
+
+def _require_declared_mount_methods(parent_type: type[object], mount_point: MountPointSpec) -> None:
+    """Raise when the spec names a parent method that ``parent_type`` lacks.
+
+    Child geometry methods (``pack``, ``grid_forget``, ...) are called on the
+    child, so they are not checked here. Names the resolver derives on its own
+    (``place_<x>`` from ``sync_<xs>``) stay optional.
+    """
+
+    for field_name in (
+        "apply_method_name",
+        "sync_method_name",
+        "place_method_name",
+        "append_method_name",
+        "detach_method_name",
+    ):
+        method_name = getattr(mount_point, field_name)
+        if method_name is None:
+            continue
+        if method_name in _CHILD_GEOMETRY_SYNC_METHODS or method_name in _CHILD_GEOMETRY_FORGET_METHODS:
+            continue
+        if hasattr(parent_type, method_name):
+            continue
+        raise AttributeError(
+            f"{parent_type.__module__}.{parent_type.__qualname__}: mount point "
+            f"{mount_point.name!r} names method {method_name!r} ({field_name}), "
+            "which the parent type does not have"
+        )
+
+
+def _derive_apply_call_shape(parent_type: type[object], mount_point: MountPointSpec) -> MountCallShape:
+    """Read the apply method's call shape from its signature.
+
+    The child is the first positional parameter that is not a mount parameter.
+    Without a usable signature (PySide6 builtins) the child comes first and every
+    value is positional, which is how the Qt catalog's apply methods are shaped.
+    A ``*args`` method takes the keyed values first, then the child, with the
+    other values by keyword.
+    """
+
+    method_name = mount_point.apply_method_name
+    assert method_name is not None
+    try:
+        parameters = tuple(signature(getattr(parent_type, method_name)).parameters.values())
+    except (TypeError, ValueError):
+        return MountCallShape(child_first=True, keyword_values=False)
+    parameters = tuple(parameter for parameter in parameters if parameter.name != "self")
+    mount_param_names = {param.name for param in mount_point.params}
+    positional = [
+        parameter
+        for parameter in parameters
+        if parameter.kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    child_index = next(
+        (index for index, parameter in enumerate(positional) if parameter.name not in mount_param_names),
+        None,
+    )
+    accepts_keywords = any(parameter.kind is Parameter.VAR_KEYWORD for parameter in parameters)
+    keyword_names = {
+        parameter.name
+        for parameter in parameters
+        if parameter.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+    }
+    keyword_values = all(
+        accepts_keywords or param.name in keyword_names
+        for param in mount_point.params
+        if not param.keyed
+    )
+    if child_index is None:
+        if any(parameter.kind is Parameter.VAR_POSITIONAL for parameter in parameters):
+            return MountCallShape(child_first=False, keyword_values=True)
+        return MountCallShape(child_first=True, keyword_values=False)
+    return MountCallShape(child_first=child_index == 0, keyword_values=keyword_values)
 
 
 def choose_mount_applier(
@@ -516,33 +606,22 @@ def _validate_mount_state(state: MountState) -> None:
         )
 
 
-def _apply_single_mount(parent: object, state: MountState, method_name: str) -> None:
-    args, kwargs = _mount_call_args(state)
-    all_args = _mount_all_args(state)
+def _apply_single_mount(
+    parent: object,
+    state: MountState,
+    method_name: str,
+    call_shape: MountCallShape,
+) -> None:
     if len(state.objects) > 1:
         raise ValueError(f"single mount point {state.mount_point.name!r} requires at most one object")
     value = None if not state.objects else state.objects[0].value
-    method = getattr(parent, method_name)
-    attempts = [
-        (lambda: method(*args, value, **kwargs)),
-        (lambda: method(value, *args, **kwargs)),
-    ]
-    if kwargs:
-        attempts.extend(
-            [
-                (lambda: method(*all_args, value)),
-                (lambda: method(value, *all_args)),
-            ]
-        )
-    last_error: Exception | None = None
-    for attempt in attempts:
-        try:
-            attempt()
-            return
-        except (TypeError, AttributeError) as exc:
-            last_error = exc
-    if last_error is not None:
-        raise last_error
+    keyed, named = _mount_call_args(state)
+    if call_shape.keyword_values:
+        positional, keywords = keyed, named
+    else:
+        positional, keywords = (*keyed, *named.values()), {}
+    args = (value, *positional) if call_shape.child_first else (*positional, value)
+    getattr(parent, method_name)(*args, **keywords)
 
 
 def _apply_child_single_mount(parent: object, state: MountState, method_name: str) -> None:
@@ -575,21 +654,6 @@ def _mount_call_args(state: MountState) -> tuple[tuple[Any, ...], dict[str, Any]
         else:
             kwargs[param.name] = value
     return tuple(args), kwargs
-
-
-def _mount_all_args(state: MountState) -> tuple[Any, ...]:
-    keyed_values = iter(state.instance_key[1:])
-    args: list[Any] = []
-    for param in state.mount_point.params:
-        if param.keyed:
-            value = next(keyed_values)
-            if value is not OMITTED_MOUNT_ARGUMENT:
-                args.append(value)
-            continue
-        if param.name not in state.values:
-            continue
-        args.append(state.values[param.name])
-    return tuple(args)
 
 
 def _mount_resolved_values(state: MountState, ref: object | None = None) -> dict[str, Any]:

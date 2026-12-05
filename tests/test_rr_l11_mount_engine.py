@@ -539,3 +539,97 @@ def test_eng7_is_value_prop_hook_limits_live_comparison() -> None:
     engine.update(node, E("ValueBox", "box", value=1, label="a"))
     assert box.sets == [("value", 1)]
     assert box.label == "edited"
+
+
+# ===================================================================== ENG-8
+
+
+class _ShapeChild:
+    pass
+
+
+class _ShapeParent:
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def set_child_first(self, widget: object, corner: object = None) -> None:
+        self.calls.append(((widget, corner), {}))
+
+    def set_raising(self, widget: object, corner: object = None) -> None:
+        self.calls.append(((widget, corner), {}))
+        raise TypeError("raised inside set_raising")
+
+    def set_any(self, *args: object, **kwargs: object) -> None:
+        self.calls.append((args, kwargs))
+
+
+def _shape_state(method_name: str, *, call_shape: Any = None, values: dict[str, object] | None = None) -> Any:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import MountParamSpec, MountPointSpec, MountState, TypeRef
+    from pyrolyze.backends.mounts import MountedRef
+
+    extra = {} if call_shape is None else {"apply_call_shape": call_shape}
+    mount_point = MountPointSpec(
+        name=f"mp_{method_name}",
+        accepted_produced_type=TypeRef(f"{__name__}._ShapeChild"),
+        params=(
+            MountParamSpec(name="corner", annotation=TypeRef("object"), keyed=True),
+            MountParamSpec(name="span", annotation=TypeRef("int"), default_repr="1"),
+        ),
+        max_children=1,
+        apply_method_name=method_name,
+        **extra,
+    )
+    child = _ShapeChild()
+    values = {"corner": "top"} if values is None else values
+    return (
+        MountState(
+            mount_point=mount_point,
+            instance_key=mount_point.instance_key(values),
+            values=frozendict(values),
+            objects=(MountedRef(node_id="child", value=child),),
+        ),
+        child,
+    )
+
+
+def test_eng8_call_shape_comes_from_the_signature_not_trial_and_error() -> None:
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, child = _shape_state("set_child_first")
+    apply_mount_state(parent, old_state=None, new_state=state)
+    assert parent.calls == [((child, "top"), {})]
+
+
+def test_eng8_error_raised_inside_the_mount_method_is_not_retried() -> None:
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, _child = _shape_state("set_raising")
+    with pytest.raises(TypeError, match="raised inside set_raising"):
+        apply_mount_state(parent, old_state=None, new_state=state)
+    assert len(parent.calls) == 1
+
+
+def test_eng8_recorded_call_shape_is_used() -> None:
+    from pyrolyze.backends.model import MountCallShape
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, child = _shape_state(
+        "set_any",
+        call_shape=MountCallShape(child_first=True, keyword_values=False),
+        values={"corner": "top", "span": 2},
+    )
+    apply_mount_state(parent, old_state=None, new_state=state)
+    assert parent.calls == [((child, "top", 2), {})]
+
+
+def test_eng8_missing_declared_mount_method_is_named_at_resolve_time() -> None:
+    from pyrolyze.backends.mounts import resolve_mount_ops
+
+    state, _child = _shape_state("set_missing")
+    with pytest.raises(AttributeError, match=r"_ShapeParent.*mp_set_missing.*set_missing"):
+        resolve_mount_ops(_ShapeParent, state.mount_point)
