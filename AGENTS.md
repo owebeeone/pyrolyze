@@ -1,7 +1,7 @@
 # AGENTS
 
 ## Scope
-This file defines repository-specific coding instructions for `py-rolyze`.
+This file defines repository-specific coding instructions for `pyrolyze`.
 
 ## Developer Documentation
 - Start with `dev-docs/README.md` for current plans and their precedence.
@@ -88,7 +88,7 @@ Use a strict red/green/refactor workflow for all behavior changes.
 ## Test Framework Selection
 - For new end-to-end PyRolyze tests that exercise authored component code, dynamic mount behavior, advert routing, or rerender graph changes, prefer the generic backend framework in `pyrolyze.testing.generic_backend` when it keeps the test clearer than ad hoc scaffolding.
 - Keep narrow compiler golden tests and tiny runtime unit tests on simpler direct scaffolding when that remains clearer.
-- **`@pyrolyze` under pytest:** installing the package registers a **pytest11** plugin that enables on-disk modules marked with `#@pyrolyze` (first two lines) via `pyrolyze.compiler.import_hook`. For `python` outside pytest, run `uv run pyrolyze-import-hook-pth install` once per venv (writes `pyrolyze_import_hook.pth` under `site-packages`; remove with `pyrolyze-import-hook-pth remove`). The legacy alias `pyrolyze-install-import-hook` still runs install only. The `pyrolyze` name in `pyrolyze.api` remains a stub for modules that are **not** transformed. Tests that build **dynamic** source (f-strings, generated module names) should keep `pyrolyze.compiler.load_transformed_namespace` (see `dev-docs/UnifiedMountBasedNativeApi.md` § Tests).
+- **`@pyrolyze` under pytest:** installing the package registers a **pytest11** plugin (`pyrolyze`) that installs the import hook (`pyrolyze.import_hook`), so on-disk modules marked with `#@pyrolyze` (line 1 or 2, or line 3 after a shebang and coding line) are compiled; disable it with `pytest -p no:pyrolyze`. Outside pytest, `import pyrolyze` installs the hook; to have it before any import, run `uv run pyrolyze-import-hook-pth install` once per venv (writes a guarded `pyrolyze_import_hook.pth` under `site-packages`; remove with `pyrolyze-import-hook-pth remove`). Calling `@pyrolyze` in a module that was not transformed raises `pyrolyze.api.PyrolyzeNotCompiledError`. Tests that build **dynamic** source (f-strings, generated module names) should keep `pyrolyze.compiler.load_transformed_namespace` (see `dev-docs/UnifiedMountBasedNativeApi.md` § Tests). Shared helpers for this repository's tests live in `tests/testsupport/`; `pyrolyze.testing` is a provisional API shipped for backend packages' tests.
 
 ## Test Commands
 - Focused tests: `uv run --with pytest --with pytest-cov pytest <test-path> -q`
