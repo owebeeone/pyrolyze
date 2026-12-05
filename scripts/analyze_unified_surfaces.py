@@ -68,8 +68,8 @@ def _summarize_widget_spec(spec: Any) -> dict[str, Any]:
 
 def main() -> None:
     sys.path.insert(0, str(SRC))
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
-    from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+    from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
     dpg_gen = _factories_from_generated_dpg()
     dpg_items = _factories_from_items_py()

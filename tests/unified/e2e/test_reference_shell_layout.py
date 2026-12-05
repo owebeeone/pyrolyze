@@ -90,7 +90,7 @@ def _run_transformed_shell(
 _SOURCE_QT = """
 from pyrolyze.api import UIElement, advertise_mount, call_native, pyrolyze
 from pyrolyze.unified import mount_keys
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
 _m = PySide6UiLibrary.mounts
 
@@ -149,7 +149,7 @@ def reference_shell():
 
 @pytest.mark.requires_backends("pyrolyze_qt6")
 def test_reference_shell_layout_qt() -> None:
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
     m = PySide6UiLibrary.mounts
     adverts, _ns = _run_transformed_shell(

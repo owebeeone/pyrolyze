@@ -1,6 +1,6 @@
 #@pyrolyze
 from pyrolyze.api import keyed, pyrolyze, use_state
-from pyrolyze.backends.dearpygui.pyrolyze_library import DearPyGuiPyrolyzeUiLibrary as Dpg
+from pyrolyze_dearpygui.pyrolyze_library import DearPyGuiPyrolyzeUiLibrary as Dpg
 
 
 def _coerce_count(raw_value: str) -> int:

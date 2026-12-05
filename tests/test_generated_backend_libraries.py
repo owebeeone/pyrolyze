@@ -48,8 +48,8 @@ def test_checked_in_ui_libraries_are_plain_pyrolyze_source_not_compiled_output()
 
 @pytest.mark.requires_backends("pyrolyze_qt6", "pyrolyze_tk")
 def test_generated_backend_libraries_import() -> None:
-    pyside6_module = importlib.import_module("pyrolyze.backends.pyside6.generated_library")
-    tkinter_module = importlib.import_module("pyrolyze.backends.tkinter.generated_library")
+    pyside6_module = importlib.import_module("pyrolyze_qt6.generated_library")
+    tkinter_module = importlib.import_module("pyrolyze_tk.generated_library")
 
     assert hasattr(pyside6_module, "PySide6UiLibrary")
     assert hasattr(tkinter_module, "TkinterUiLibrary")

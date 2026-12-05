@@ -8,7 +8,7 @@ from __future__ import annotations
 import dearpygui.dearpygui as dpg
 
 from pyrolyze.api import UIElement
-from pyrolyze.pyrolyze_native_dearpygui import create_host, reconcile_window_content
+from pyrolyze_dearpygui.native_host import create_host, reconcile_window_content
 
 
 def main() -> None:

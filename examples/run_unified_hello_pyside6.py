@@ -8,7 +8,7 @@ from typing import Any
 from PySide6.QtCore import QTimer
 
 from pyrolyze.compiler import load_transformed_namespace
-from pyrolyze.pyrolyze_native_pyside6 import create_host, reconcile_window_content
+from pyrolyze_qt6.native_host import create_host, reconcile_window_content
 from pyrolyze.runtime import RenderContext, dirtyof
 
 SOURCE_PATH = Path(__file__).with_name("unified_hello_pyside6.py")

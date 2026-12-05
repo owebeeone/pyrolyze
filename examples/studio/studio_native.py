@@ -12,7 +12,7 @@ from PySide6.QtCore import QDir, Qt
 from PySide6.QtWidgets import QFileSystemModel, QMainWindow, QPushButton, QStatusBar, QTreeView
 
 if TYPE_CHECKING:
-    from pyrolyze.pyrolyze_native_pyside6 import NativePySide6Host
+    from pyrolyze_qt6.native_host import NativePySide6Host
 
 
 def wire_title_bar_controls(host: NativePySide6Host) -> None:

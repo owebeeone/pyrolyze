@@ -42,8 +42,8 @@ namespace.
 Examples:
 
 ```python
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
 Qt.mounts.menu_bar
 Qt.mounts.corner_widget(corner=...)
@@ -80,7 +80,7 @@ That means:
 #@pyrolyze
 from PySide6.QtCore import Qt as NativeQt
 from pyrolyze.api import mount, pyrolyze
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 
 @pyrolyze
@@ -97,7 +97,7 @@ def mounted_window() -> None:
 ```python
 #@pyrolyze
 from pyrolyze.api import keyed, mount, pyrolyze, use_state
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
+from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
 
 @pyrolyze
@@ -182,7 +182,7 @@ caller):
 ```python
 #@pyrolyze
 from pyrolyze.api import advertise_mount, mount, pyrolyze
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 
 @pyrolyze

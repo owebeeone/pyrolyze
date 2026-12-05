@@ -15,7 +15,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QBoxLayout
 
 from pyrolyze.api import UIElement, call_native, pyrolyze
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze.unified import get_unified_native_library
 
 _Lib = get_unified_native_library(backend="qt")

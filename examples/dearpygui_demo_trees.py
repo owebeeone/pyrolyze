@@ -1,9 +1,9 @@
 """DearPyGui example ``UIElement`` trees (Phase 8).
 
-Uses :class:`~pyrolyze.backends.dearpygui.generated_library.DearPyGuiUiLibrary`.**C**
+Uses :class:`~pyrolyze_dearpygui.generated_library.DearPyGuiUiLibrary`.**C**
 author emitters (same role as PySide6 ``CQ*`` helpers). Runners use
-:class:`~pyrolyze.backends.dearpygui.engine.DpgMountableEngine` /
-:class:`~pyrolyze.pyrolyze_native_dearpygui.NativeDearPyGuiHost`.
+:class:`~pyrolyze_dearpygui.engine.DpgMountableEngine` /
+:class:`~pyrolyze_dearpygui.native_host.NativeDearPyGuiHost`.
 
 Grid counters mirror ``examples/grid_app_pyside6.py``: each value is edited with
 ``[-] [input] [+]`` (see ``counter`` there).
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from pyrolyze.api import UIElement
-from pyrolyze.backends.dearpygui import DearPyGuiUiLibrary
+from pyrolyze_dearpygui import DearPyGuiUiLibrary
 
 C = DearPyGuiUiLibrary.C
 

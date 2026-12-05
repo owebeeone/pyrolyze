@@ -14,13 +14,13 @@ import sys
 import pyrolyze
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.backends.lazy_library import LazyLibraryCatalog
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
-from pyrolyze.unified.tk import TkUnifiedNativeLibrary
+from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
+from pyrolyze_tk.unified import TkUnifiedNativeLibrary
 assert isinstance(Tk.WIDGET_SPECS, LazyLibraryCatalog)
 assert 'pyrolyze_tk.learnings' not in sys.modules
 prefix = 'pyrolyze_tk._generated.family_'
 assert not any(name.startswith(prefix) for name in sys.modules)
-load_transformed_namespace('from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk\\n'
+load_transformed_namespace('from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk\\n'
                           'from pyrolyze.api import pyrolyze\\n'
                           '@pyrolyze\\ndef panel() -> None:\\n    Tk.CLabel(text="hello")\\n',
                           module_name='sparse_tk_panel')

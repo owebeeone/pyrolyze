@@ -14,13 +14,13 @@ import sys
 import pyrolyze
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.backends.lazy_library import LazyLibraryCatalog
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze.unified.qt import QtUx
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.unified import QtUx
 assert isinstance(Qt.WIDGET_SPECS, LazyLibraryCatalog)
 assert 'pyrolyze_qt6.learnings' not in sys.modules
 prefix = 'pyrolyze_qt6._generated.family_'
 assert not any(name.startswith(prefix) for name in sys.modules)
-load_transformed_namespace('from pyrolyze.unified.qt import QtUx\\n'
+load_transformed_namespace('from pyrolyze_qt6.unified import QtUx\\n'
                           'from pyrolyze.api import pyrolyze\\n'
                           '@pyrolyze\\ndef panel() -> None:\\n    QtUx.CQLabel(text="hello")\\n',
                           module_name='sparse_qt_panel')

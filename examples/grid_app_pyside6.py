@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QBoxLayout
 
 from pyrolyze.api import keyed, mount, pyrolyze, use_state
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 
 def _coerce_count(raw_value: str) -> int:

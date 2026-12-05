@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fail if the deleted ``pyrolyze.backends.common`` package is imported again.
+"""Fail if deleted core modules are imported again.
+
+Covers ``pyrolyze.backends.common`` and the legacy forwarding modules that
+pointed at the backend packages (``pyrolyze_qt6``, ``pyrolyze_tk``,
+``pyrolyze_dearpygui``); import those packages directly instead.
 
 Uses AST so docstrings and comments are not false positives. Run from the
 ``pyrolyze`` repository root::
@@ -13,7 +17,26 @@ import ast
 import sys
 from pathlib import Path
 
-_FORBIDDEN = "pyrolyze.backends.common"
+_FORBIDDEN = (
+    "pyrolyze.backends.common",
+    "pyrolyze.backends.dearpygui",
+    "pyrolyze.backends.pyside6",
+    "pyrolyze.backends.tkinter",
+    "pyrolyze.pyrolyze_native_dearpygui",
+    "pyrolyze.pyrolyze_native_pyside6",
+    "pyrolyze.pyrolyze_native_tkinter",
+    "pyrolyze.unified.dpg",
+    "pyrolyze.unified.qt",
+    "pyrolyze.unified.qt_mounts",
+    "pyrolyze.unified.tk",
+)
+_FORBIDDEN_SUBMODULES = {
+    "pyrolyze": frozenset(
+        {"pyrolyze_native_dearpygui", "pyrolyze_native_pyside6", "pyrolyze_native_tkinter"}
+    ),
+    "pyrolyze.backends": frozenset({"common", "dearpygui", "pyside6", "tkinter"}),
+    "pyrolyze.unified": frozenset({"dpg", "qt", "qt_mounts", "tk"}),
+}
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -21,7 +44,7 @@ REPO = Path(__file__).resolve().parents[1]
 def _forbidden_module(name: str | None) -> bool:
     if not name:
         return False
-    return name == _FORBIDDEN or name.startswith(_FORBIDDEN + ".")
+    return any(name == forbidden or name.startswith(forbidden + ".") for forbidden in _FORBIDDEN)
 
 
 def _scan_ast(tree: ast.AST, rel_path: Path) -> list[str]:
@@ -37,10 +60,10 @@ def _scan_ast(tree: ast.AST, rel_path: Path) -> list[str]:
         def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
             if node.module and _forbidden_module(node.module):
                 bad.append(f"{rel_path}: from {node.module} import ...")
-            elif node.module == "pyrolyze.backends":
+            elif node.module in _FORBIDDEN_SUBMODULES:
                 for alias in node.names:
-                    if alias.name == "common":
-                        bad.append(f"{rel_path}: from pyrolyze.backends import common")
+                    if alias.name in _FORBIDDEN_SUBMODULES[node.module]:
+                        bad.append(f"{rel_path}: from {node.module} import {alias.name}")
             self.generic_visit(node)
 
         def visit_Call(self, node: ast.Call) -> None:

@@ -27,7 +27,7 @@ def main() -> None:
     import_module("pyrolyze.compiler")
 
     mark("compiler_api_import")
-    from pyrolyze.pyrolyze_native_pyside6 import create_host, reconcile_window_content
+    from pyrolyze_qt6.native_host import create_host, reconcile_window_content
 
     mark("native_host_import")
     from pyrolyze.runtime import RenderContext, dirtyof

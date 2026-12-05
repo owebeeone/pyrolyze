@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from pyrolyze.api import mount, pyrolyze, use_state
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as W
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as W
 
 _EDITOR_TEXTS = (
     (

@@ -1,4 +1,4 @@
-"""Reactive grid demo like ``grid_app_pyside6``, entirely wired through ``pyrolyze.unified.qt``.
+"""Reactive grid demo like ``grid_app_pyside6``, entirely wired through ``pyrolyze_qt6.unified``.
 
 - **Structural** native containers use the compile-time class :data:`QtUx`
   (``with QtUx.CQMainWindow():``, ``mount(QtUx.mounts.widget(...))``, …). Those
@@ -19,7 +19,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QBoxLayout
 
 from pyrolyze.api import UIElement, call_native, keyed, mount, pyrolyze, use_state
-from pyrolyze.unified.qt import QtUnifiedNativeLibrary, QtUx
+from pyrolyze_qt6.unified import QtUnifiedNativeLibrary, QtUx
 
 _lib = QtUnifiedNativeLibrary()
 

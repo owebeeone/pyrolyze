@@ -22,7 +22,7 @@ if str(_EX_DIR) not in sys.path:
 
 from dearpygui_demo_trees import DpgGridAppState, build_table_counter_grid
 from pyrolyze.backends.mountable_engine import MountedMountableNode
-from pyrolyze.pyrolyze_native_dearpygui import create_host, reconcile_window_content
+from pyrolyze_dearpygui.native_host import create_host, reconcile_window_content
 
 _GRID_PREFIX = "grid"
 

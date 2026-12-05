@@ -123,7 +123,7 @@ def test_imported_ui_library_alias_does_not_capture_same_named_local_helper() ->
     source = """
 #@pyrolyze
 from pyrolyze.api import pyrolyze
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 CALLS = []
 

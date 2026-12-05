@@ -8,15 +8,15 @@
 
 from __future__ import annotations
 
-from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
+from pyrolyze_dearpygui.generated_library import DearPyGuiUiLibrary
 from pyrolyze.backends.mountable_engine import MountableEngine
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
+from pyrolyze_tk.generated_library import TkinterUiLibrary
 from pyrolyze.runtime import ModuleRegistry, RenderContext, SlotId
 from pyrolyze.unified.context_keys import UNIFIED_DENSITY, UNIFIED_THEME, UNIFIED_TYPOGRAPHY
-from pyrolyze.unified.dpg import DpgUnifiedNativeLibrary
-from pyrolyze.unified.qt import QtUnifiedNativeLibrary
-from pyrolyze.unified.tk import TkUnifiedNativeLibrary
+from pyrolyze_dearpygui.unified import DpgUnifiedNativeLibrary
+from pyrolyze_qt6.unified import QtUnifiedNativeLibrary
+from pyrolyze_tk.unified import TkUnifiedNativeLibrary
 
 _module_registry = ModuleRegistry()
 _MOD = _module_registry.module_id("tests.unified.phase6_app_context")
