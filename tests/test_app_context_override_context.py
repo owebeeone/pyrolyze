@@ -10,13 +10,13 @@ from pyrolyze.api import UIElement
 from pyrolyze.runtime import (
     AppContextKey,
     AppContextStore,
-    ContextBase,
     ModuleRegistry,
     RenderContext,
     SlotId,
     SlotRuntimeContext,
     dirtyof,
 )
+from pyrolyze.runtime.context import ContextBase
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime.context_lifecycle import RenderContext as LifecycleRenderContext
 from pyrolyze.runtime.context_state_lcm.render_attempt import RenderAttemptAborted

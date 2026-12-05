@@ -1,4 +1,4 @@
-"""Public package surface for the PyRolyze prototype implementation."""
+"""PyRolyze: reactive Python UI components compiled at import time."""
 
 from .bootstrap_compiler_import_hook import apply as _bootstrap_compiler_import_hook
 

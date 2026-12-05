@@ -4,7 +4,8 @@ from pathlib import Path
 
 from pyrolyze.api import UIElement
 from pyrolyze.compiler import load_transformed_namespace
-from pyrolyze.runtime import ContextBase, RenderContext, dirtyof
+from pyrolyze.runtime import RenderContext, dirtyof
+from pyrolyze.runtime.context import ContextBase
 from pyrolyze_testsupport import pyrolize_test_native
 from pyrolyze.visitor import capture_context_graph, compare_context_graphs
 

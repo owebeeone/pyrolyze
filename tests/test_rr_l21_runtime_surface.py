@@ -137,3 +137,84 @@ def test_app_context_store_provide_rejects_existing_value_and_closed_store() -> 
     store.close_all()
     with pytest.raises(RuntimeError, match="closed"):
         store.provide(AppContextKey("late", factory=lambda _host: None), 1)
+
+
+# CRUFT-10: the supported surface is what generated code, libraries,
+# integrations and the docs use.
+
+
+def test_runtime_all_covers_generated_imports_and_drops_internals() -> None:
+    generated = {
+        "LiteralFunctionProvider",
+        "SlotId",
+        "dirtyof",
+        "dm_from_dirty_state",
+        "module_registry",
+        "slot_params",
+        "slot_params_dirt",
+    }
+    assert generated <= set(runtime.__all__)
+    for name in runtime.__all__:
+        assert hasattr(runtime, name)
+    for internal in (
+        "BackendId",
+        "ContextBase",
+        "SlotExpr",
+        "CallSiteContextManager",
+        "OverlayAppContextLookup",
+        "GenerationTracker",
+        "UseEffectAsyncRequest",
+        "reconcile_owner",
+        "FROZEN_V1_REGISTRY",
+    ):
+        assert internal not in runtime.__all__
+    for removed in ("BackendId", "ContextBase", "SlotExpr", "OverlayAppContextLookup", "FROZEN_V1_REGISTRY"):
+        assert not hasattr(runtime, removed)
+
+
+def test_api_drops_dead_aliases_and_runtime_plumbing() -> None:
+    import pyrolyze.api as api
+
+    for removed in ("reactive_component", "PyrolyteHandler", "resolve_intrinsic_slotted_cast_call"):
+        assert not hasattr(api, removed)
+    for internal in (
+        "Label",
+        "resolve_intrinsic_component_cast_call",
+        "pyrolyze_intrinsic_component_cast",
+        "pyrolyze_intrinsic_slotted_cast",
+        "PyrolyzeEventParam",
+        "PyrolyzeSlottedParam",
+    ):
+        assert internal not in api.__all__
+    for name in api.__all__:
+        assert hasattr(api, name)
+    assert "prototype" not in (api.__doc__ or "")
+
+
+def test_call_native_does_not_tag_the_unused_factory_attribute() -> None:
+    from pyrolyze.api import UIElement, call_native
+
+    emit = call_native(UIElement)
+    assert not hasattr(emit, "_pyrolyze_call_native_factory")
+
+
+def test_advertise_mount_takes_only_a_key() -> None:
+    from pyrolyze.api import advertise_mount
+
+    with pytest.raises(TypeError):
+        advertise_mount(name="legacy")  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="requires a key"):
+        advertise_mount()
+    assert advertise_mount("panel").key == "panel"
+
+
+def test_app_context_module_does_not_export_the_overlay_lookup() -> None:
+    import pyrolyze.runtime.app_context as app_context
+
+    assert "OverlayAppContextLookup" not in app_context.__all__
+
+
+def test_package_docstring_drops_prototype_wording() -> None:
+    import pyrolyze
+
+    assert "prototype" not in (pyrolyze.__doc__ or "")

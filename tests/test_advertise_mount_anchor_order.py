@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from pyrolyze.api import MountSelector, PyrolyzeMountAdvertisement, UIElement, advertise_mount
-from pyrolyze.runtime import ContextBase, ModuleRegistry, RenderContext, SlotId, dirtyof
+from pyrolyze.runtime import ModuleRegistry, RenderContext, SlotId, dirtyof
+from pyrolyze.runtime.context import ContextBase
 from pyrolyze_testsupport import pyrolize_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 
@@ -46,7 +47,7 @@ def test_advertise_mount_is_retained_at_exact_anchor_sites_in_container_order() 
                 dirtyof(),
                 _FIRST_ADVERT_SLOT,
                 advertise_mount,
-                name="first_name",
+                key="first_name",
                 target=first,
                 default=True,
                 result_name="advert",
@@ -62,7 +63,7 @@ def test_advertise_mount_is_retained_at_exact_anchor_sites_in_container_order() 
                 dirtyof(),
                 _SECOND_ADVERT_SLOT,
                 advertise_mount,
-                name="type_of_day",
+                key="type_of_day",
                 target=second,
                 result_name="advert",
             )
@@ -105,7 +106,7 @@ def test_advertise_mount_key_mapping_updates_legal_public_shape_on_rerender() ->
                 dirtyof(),
                 _FIRST_ADVERT_SLOT,
                 advertise_mount,
-                name="first_name",
+                key="first_name",
                 target=target,
                 result_name="advert",
             )
@@ -120,7 +121,7 @@ def test_advertise_mount_key_mapping_updates_legal_public_shape_on_rerender() ->
                 dirtyof(),
                 _FIRST_ADVERT_SLOT,
                 advertise_mount,
-                name="display_name",
+                key="display_name",
                 target=target,
                 result_name="advert",
             )

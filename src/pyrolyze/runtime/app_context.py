@@ -110,6 +110,8 @@ class EmptyAppContextLookup(AppContextLookup):
         return None
 
 
+# No runtime user: only two lcm override tests build one as a parent lookup.
+# Not exported; move it under tests/ once those tests stop importing it here.
 @dataclass(frozen=True, slots=True)
 class OverlayAppContextLookup(AppContextLookup):
     parent: AppContextLookup
@@ -183,7 +185,6 @@ __all__ = [
     "EmptyAppContextLookup",
     "GENERATION_TRACKER_KEY",
     "GenerationTracker",
-    "OverlayAppContextLookup",
 ]
 
 
