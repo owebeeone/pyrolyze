@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 _VERSION_DIR_RE = re.compile(r"^v(?P<major>\d+)_(?P<minor>\d+)$")
-TRANSFORMER_CACHE_SCHEMA = 2
+TRANSFORMER_CACHE_SCHEMA = 1
 # Package modules outside ``compiler/`` whose code shapes the cached bytecode.
 _PACKAGE_FINGERPRINT_FILES = ("import_hook.py", "importer.py")
 
