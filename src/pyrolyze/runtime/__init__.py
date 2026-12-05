@@ -52,7 +52,6 @@ from .context import (
     module_registry,
 )
 from .dirt import DM, dm_from_dirty_state
-from .drip import Drip
 from .pyro_call import (
     PyrolyzeWrap,
     PyrolyzeComponentWrap,
@@ -132,7 +131,6 @@ __all__ = [
     "DirectiveSlotContext",
     "DM",
     "DirtyStateContext",
-    "Drip",
     "DuplicateKeyError",
     "DuplicateMountAdvertisementError",
     "EventHandlerSlotContext",

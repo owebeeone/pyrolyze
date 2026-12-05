@@ -57,3 +57,30 @@ def test_resource_handlers_only_classify() -> None:
 
 def test_use_effect_request_has_no_phase() -> None:
     assert [field.name for field in dataclasses.fields(UseEffectRequest)] == ["effect_fn", "deps"]
+
+
+# CRUFT-9: the runtime's Drip is an internal, trimmed copy.
+
+
+def test_drip_is_not_exported_from_runtime() -> None:
+    assert "Drip" not in runtime.__all__
+    assert not hasattr(runtime, "Drip")
+
+
+def test_internal_drip_keeps_only_the_used_operations() -> None:
+    from pyrolyze.runtime.drip import Drip
+
+    for retired in ("subscribe", "subscribe_async", "next_threadsafe", "unsubscribe_all"):
+        assert not hasattr(Drip, retired)
+
+    drip: Drip[object] = Drip(initial=1, elide_policy="equality")
+    seen: list[object] = []
+    unsubscribe = drip.subscribe_priority(seen.append)
+    drip.next(1)
+    drip.next(2)
+    unsubscribe()
+    drip.next(3)
+
+    assert seen == [1, 2]
+    assert drip.get() == 3
+    assert not drip.has_subscribers()
