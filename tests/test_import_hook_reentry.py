@@ -8,6 +8,10 @@ through the hook, which reads ``tokenize``'s own source, which imports
 versions only get away with it because something has always loaded ``tokenize``
 first.
 
+The finder now reads only the first lines of a module as bytes, but loading a
+marked module still decodes its source, so the check imports one: decoding
+pulls ``tokenize`` in through the hook while the hook is busy.
+
 The check runs in a fresh interpreter with ``tokenize`` dropped from
 ``sys.modules``, which reproduces the 3.15 state on any version. Doing that in
 the test process instead would also re-run other import hooks already installed
@@ -29,6 +33,9 @@ finder = PyRolyzeFinder()
 sys.meta_path.insert(0, finder)
 spec = finder.find_spec("reentry_probe", [sys.argv[1]])
 assert spec is not None, "the #@pyrolyze probe module was not claimed"
+sys.path.insert(0, sys.argv[1])
+import reentry_probe
+assert reentry_probe.VALUE == 1
 assert "tokenize" in sys.modules
 print("ok")
 """

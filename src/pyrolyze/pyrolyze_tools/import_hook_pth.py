@@ -8,7 +8,20 @@ import sysconfig
 from pathlib import Path
 
 PTH_FILENAME = "pyrolyze_import_hook.pth"
-PTH_LINE = "import pyrolyze.import_hook; pyrolyze.import_hook.install_startup_import_hook()\n"
+# ``site`` runs a ``.pth`` line that starts with ``import`` as one statement.
+# The file is not part of the wheel's RECORD, so it outlives ``pip uninstall
+# pyrolyze``; once pyrolyze is gone the line must do nothing rather than print
+# a traceback at every interpreter start-up. Other import errors still surface.
+_PTH_CODE = (
+    "try:\n"
+    "    import pyrolyze.import_hook as hook\n"
+    "except ModuleNotFoundError as error:\n"
+    "    if error.name not in ('pyrolyze', 'pyrolyze.import_hook'):\n"
+    "        raise\n"
+    "else:\n"
+    "    hook.install_startup_import_hook()\n"
+)
+PTH_LINE = f"import sys; exec({_PTH_CODE!r})\n"
 
 
 def _purelib() -> Path:
