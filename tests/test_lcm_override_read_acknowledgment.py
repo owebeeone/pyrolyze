@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import gc
 from typing import Any
 import weakref
@@ -8,10 +9,33 @@ import pytest
 
 from pyrolyze.runtime import context_lifecycle as runtime
 from pyrolyze.runtime.app_context import (
-    AppContextKey, EMPTY_APP_CONTEXT_LOOKUP, OverlayAppContextLookup,
+    APP_CONTEXT_MISSING,
+    AppContextKey,
+    AppContextLookup,
 )
 from pyrolyze.runtime.drip import Drip
 from tests.data.lcm_integration.override_read_acknowledgment import read
+
+
+@dataclass(frozen=True, slots=True)
+class _ParentStreams(AppContextLookup):
+    """Authored app contexts backed by caller-owned drips."""
+
+    drips: dict[AppContextKey[Any], Drip[object]]
+
+    def get(self, key: AppContextKey[Any]) -> Any:
+        drip = self.resolve_drip(key)
+        value = APP_CONTEXT_MISSING if drip is None else drip.get()
+        if value is APP_CONTEXT_MISSING:
+            raise LookupError(f"no authored app context for key {key.debug_name!r}")
+        return value
+
+    def has(self, key: AppContextKey[Any]) -> bool:
+        drip = self.resolve_drip(key)
+        return drip is not None and drip.get() is not APP_CONTEXT_MISSING
+
+    def resolve_drip(self, key: AppContextKey[Any]) -> Drip[object] | None:
+        return self.drips.get(key)
 
 
 def _setup() -> tuple[Any, Any, Any, Any]:
@@ -89,9 +113,7 @@ def test_plain_parent_change_after_read_still_notifies(expression: bool) -> None
     root, key, override_id, reader_id = _setup()
     parent = Drip(initial="old")
     root = runtime.RenderContext(
-        authored_app_context_lookup=OverlayAppContextLookup(
-            EMPTY_APP_CONTEXT_LOOKUP, {key: parent}
-        )
+        authored_app_context_lookup=_ParentStreams({key: parent})
     )
     with root.pass_scope():
         with root.open_app_context_override(override_id, (key,), None) as scope:

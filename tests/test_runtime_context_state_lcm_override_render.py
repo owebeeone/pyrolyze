@@ -1,9 +1,38 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Any
+
 import pytest
 
 from pyrolyze.runtime import context_lifecycle as runtime
-from pyrolyze.runtime.app_context import AppContextKey
+from pyrolyze.runtime.app_context import (
+    APP_CONTEXT_MISSING,
+    AppContextKey,
+    AppContextLookup,
+)
+from pyrolyze.runtime.drip import Drip
+
+
+@dataclass(frozen=True, slots=True)
+class _ParentStreams(AppContextLookup):
+    """Authored app contexts backed by caller-owned drips."""
+
+    drips: dict[AppContextKey[Any], Drip[object]]
+
+    def get(self, key: AppContextKey[Any]) -> Any:
+        drip = self.resolve_drip(key)
+        value = APP_CONTEXT_MISSING if drip is None else drip.get()
+        if value is APP_CONTEXT_MISSING:
+            raise LookupError(f"no authored app context for key {key.debug_name!r}")
+        return value
+
+    def has(self, key: AppContextKey[Any]) -> bool:
+        drip = self.resolve_drip(key)
+        return drip is not None and drip.get() is not APP_CONTEXT_MISSING
+
+    def resolve_drip(self, key: AppContextKey[Any]) -> Drip[object] | None:
+        return self.drips.get(key)
 
 
 def test_failed_override_does_not_notify_accepted_subscribers() -> None:
@@ -30,18 +59,11 @@ def test_failed_override_does_not_notify_accepted_subscribers() -> None:
 
 
 def test_independent_parent_event_survives_failed_candidate() -> None:
-    from pyrolyze.runtime.app_context import (
-        EMPTY_APP_CONTEXT_LOOKUP,
-        OverlayAppContextLookup,
-    )
-    from pyrolyze.runtime.drip import Drip
 
     key = AppContextKey("theme", lambda host: "unused")
     parent = Drip(initial="old")
     root = runtime.RenderContext(
-        authored_app_context_lookup=OverlayAppContextLookup(
-            EMPTY_APP_CONTEXT_LOOKUP, {key: parent}
-        )
+        authored_app_context_lookup=_ParentStreams({key: parent})
     )
     slot_id = runtime.SlotId(runtime.ModuleId("override-proof"), 1)
     with root.pass_scope():
@@ -142,20 +164,13 @@ def test_observer_reentry_cannot_start_another_render() -> None:
 def test_parent_stream_does_not_retain_discarded_render_graph() -> None:
     import gc
     import weakref
-    from pyrolyze.runtime.app_context import (
-        EMPTY_APP_CONTEXT_LOOKUP,
-        OverlayAppContextLookup,
-    )
-    from pyrolyze.runtime.drip import Drip
 
     key = AppContextKey("theme", lambda host: "unused")
     parent = Drip(initial="old")
 
     def render() -> object:
         root = runtime.RenderContext(
-            authored_app_context_lookup=OverlayAppContextLookup(
-                EMPTY_APP_CONTEXT_LOOKUP, {key: parent}
-            )
+            authored_app_context_lookup=_ParentStreams({key: parent})
         )
         with root.pass_scope():
             with root.open_app_context_override(

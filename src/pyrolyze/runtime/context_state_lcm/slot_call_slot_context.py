@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 from yidl_lifecycle.bindings import BindingBase
 
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.slot_call_semantics import SlotCallBinding
 from ._support import _project_dirty_state, _resolve_runtime_site_call, _unwrap
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
@@ -241,7 +242,9 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             value = binding.exposed_value()
             commit_result = SlotCallCommitResult(
                 current_value=value,
-                result_dirty=previous_binding is None or value != previous_value,
+                result_dirty=(
+                    previous_binding is None or values_changed(previous_value, value)
+                ),
                 binding=binding,
                 function_identity=prepared.raw_func,
                 schema=prepared.schema,

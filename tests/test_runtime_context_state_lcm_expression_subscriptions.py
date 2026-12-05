@@ -116,7 +116,7 @@ def test_store_read_replacing_token_cannot_stage_into_replacement() -> None:
 
 
 
-def test_unsubscribe_failure_preserves_publication_and_quarantines_reuse() -> None:
+def test_unsubscribe_failure_is_raised_once_and_keeps_the_root_usable() -> None:
     root = _root()
     error = ValueError("unsubscribe")
 
@@ -136,6 +136,10 @@ def test_unsubscribe_failure_preserves_publication_and_quarantines_reuse() -> No
     completion = root._field_only_completion
     assert completion.last.published is True
     assert completion._cleanup_failure is error
+    # RT-4: the publication is known, so the root is not quarantined.
+    with root.pass_scope():
+        pass
+    assert completion.last.published is True
 
 
 def test_live_store_notification_does_not_retain_render_graph() -> None:

@@ -16,6 +16,7 @@ from pyrolyze.api import (
     validate_mount_selectors,
 )
 
+from .._equality import values_changed
 from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
@@ -751,7 +752,7 @@ def _structured_dirty_projection(
             _structured_dirty_projection(previous=prev_item, current=current_item, initialized=True)
             for prev_item, current_item in zip(previous, current, strict=False)
         )
-    return current != previous
+    return values_changed(previous, current)
 
 
 def _all_dirty_projection(value: Any) -> Any:

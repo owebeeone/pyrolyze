@@ -34,7 +34,7 @@ class _App:
         namespace = load_transformed_namespace(src, module_name=name, globals_dict=self.globals)
         self.ctx = RenderContext()
         self.ctx.set_flush_poster(self.posted.append)
-        panel = namespace["panel"]
+        panel = self.panel = namespace["panel"]
         self.ctx.mount(lambda: panel._pyrolyze_meta._func(self.ctx, dirtyof(), *args))
 
     def pump(self) -> None:
@@ -206,3 +206,43 @@ def test_prod_environment_does_not_change_call_native_checks(monkeypatch: Any) -
     with pytest.raises(TypeError, match="must return UIElement or None"):
         with ctx.pass_scope():
             ctx.call_native(lambda: 42)
+
+
+def test_unmount_with_failing_effect_cleanup_raises_once_and_root_stays_usable() -> None:
+    src = '''
+from pyrolyze.api import pyrolyze, use_effect
+
+@pyrolyze
+def panel():
+    def setup():
+        LOG.append("setup")
+
+        def cleanup():
+            LOG.append("cleanup")
+            if FLAGS["fail"]:
+                raise ValueError("cleanup failed")
+
+        return cleanup
+
+    use_effect(setup, deps=())
+'''
+    log: list[str] = []
+    flags = {"fail": True}
+    app = _App(src, "tests.rr_l20.unmount_cleanup", LOG=log, FLAGS=flags)
+    assert log == ["setup"]
+
+    with pytest.raises(ValueError, match="cleanup failed"):
+        app.ctx.unmount()
+    assert log == ["setup", "cleanup"]
+    # RT-4: the retirement was published, so nothing is latched or rerun.
+    completion = app.ctx._field_only_completion
+    assert completion.last.published is True
+    assert completion._quarantine_cause is None
+    app.ctx.unmount()
+    assert log == ["setup", "cleanup"]
+
+    flags["fail"] = False
+    app.ctx.mount(lambda: app.panel._pyrolyze_meta._func(app.ctx, dirtyof()))
+    assert log == ["setup", "cleanup", "setup"]
+    app.ctx.unmount()
+    assert log == ["setup", "cleanup", "setup", "cleanup"]

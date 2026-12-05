@@ -21,6 +21,7 @@ import weakref
 
 from yidl_lifecycle.bindings_refcount import BindingBase as RefCountedBindingBase
 
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef, SlotCallBinding
 from .resource_ownership import _ResourceOwner
 from .override_lookup import _OverrideDrip, _OverrideRead, _OverrideReadReceipt
@@ -168,6 +169,6 @@ class _SubscriptionBinding(SlotCallBinding):
             else (self.ref.get(), None)
         )
         completion.require_resource_owner()
-        dirty = value != self.value
+        dirty = values_changed(self.value, value)
         completion.require_resource_owner()
         return type(self)(self.resource, self.ref, value, revision, receipt), dirty
