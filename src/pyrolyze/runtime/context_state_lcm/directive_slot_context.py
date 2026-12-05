@@ -5,25 +5,20 @@ from typing import TYPE_CHECKING, Any, Callable
 from pyrolyze.api import MountDirective, SlotSelector
 from ._base import USE_FACTORY, USE_OWNER
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from .lifecycle_adapter import managed, managed_context
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
 
 if TYPE_CHECKING:
-    from .completion_render import _CompletionRenderCompletion
+    from .render_completion import _RenderCompletion
 
 
 @managed_context
 class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
     _selectors: tuple[SlotSelector, ...] = managed(default=(), tx_key=PASS_TX_KEY)
 
-    def _directive_completion(self) -> _CompletionRenderCompletion | None:
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if getattr(completion, "directive_selection_enabled", False)
-            else None
-        )
+    def _directive_completion(self) -> _RenderCompletion | None:
+        return _completion_of(self)
 
     @property
     def _committed_selectors(self) -> tuple[SlotSelector, ...]:

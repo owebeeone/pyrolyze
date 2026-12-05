@@ -24,9 +24,10 @@ from ..slot_call_semantics import ExternalStoreRef
 from ..slot_call_core import runtime_context_param_name
 from ..slot_kinds import ContextKind
 from ..slot_identity import SlotId, SlotIdPath
+from .completion_lookup import _completion_of
 
 if TYPE_CHECKING:
-    from .keyed_loop_render import _KeyedLoopExecution
+    from .render_completion import _KeyedLoopExecution
     from .render_attempt import _LocalRenderScope
 
 
@@ -410,9 +411,7 @@ def _finish_context_pass(
 ) -> None:
     if not commit:
         if cause is not None:
-            from .field_only_render import _field_only_completion
-
-            completion = _field_only_completion(context)
+            completion = _completion_of(context)
             if completion is not None and completion.active is not None:
                 completion.active.fail(cause)
         context.rollback_pass()
@@ -562,10 +561,8 @@ class _MountContainerCallHandle(AbstractContextManager[Any]):
         if self.context_param not in bound_kwargs:
             bound_kwargs[self.context_param] = ContainerCallRuntimeContext(self.slot)
         self._host_context = self.container_fn(*bound_args, **bound_kwargs)
-        from .field_only_render import _field_only_completion
-
-        completion = _field_only_completion(self.slot)
-        if getattr(completion, "container_routing_enabled", False):
+        completion = _completion_of(self.slot)
+        if completion is not None:
             completion.require_container_host(self._host_context)
         host_enter = getattr(self._host_context, "__enter__", None)
         if not callable(host_enter):

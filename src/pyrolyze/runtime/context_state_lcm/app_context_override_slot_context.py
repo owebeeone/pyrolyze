@@ -9,7 +9,7 @@ from pyrolyze.runtime.drip import Drip
 
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of, _note_membership_change
 from .lifecycle_adapter import const, local_store, managed, managed_context
 from .override_lookup import (
     _OverrideSelection,
@@ -164,12 +164,7 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
     )
 
     def _override_completion(self) -> Any:
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if getattr(completion, "override_selection_enabled", False)
-            else None
-        )
+        return _completion_of(self)
 
     @property
     def _committed_values(self) -> tuple[Any, ...]:
@@ -222,10 +217,12 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
             raise RuntimeError("render completion is not configured")
         completion.require_resource_owner()
         self._override = _OverrideSelection()
+        _note_membership_change(self)
         self.children_state = {}
         children = dict(self._parent_state_mgr.children_state)
         if children.get(self._slot_id) is self:
             children.pop(self._slot_id)
+            _note_membership_change(self._parent_state_mgr)
             self._parent_state_mgr.children_state = children
 
 

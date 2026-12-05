@@ -6,7 +6,7 @@ from typing import Any, Callable
 from ._base import USE_OWNER
 from .context_base import PASS_TX_KEY
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from .lifecycle_adapter import managed, managed_context
 
 
@@ -41,7 +41,7 @@ class LeafSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def invoke(
         self, leaf_fn: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         with completion.attempt_scope():
@@ -63,7 +63,7 @@ class LeafSlotContextStateMgr(RerunnableSlotContextStateMgr):
         context_facade: Any = USE_OWNER,
     ) -> Any:
         context_facade = self._resolve_owner_arg(context_facade)
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         execution = completion.attempt_scope()

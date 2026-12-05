@@ -6,7 +6,7 @@ from .lifecycle_adapter import const, local_store, managed_context, transient
 from pyrolyze.runtime.call_site_context import CallSiteContextManager
 from pyrolyze.runtime.slot_call_semantics import PyrolyzeMountAdvertisementBinding
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from ._base import _copy_parent_state_mgr, _copy_slot_id
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 
@@ -47,10 +47,8 @@ class SlotExprSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
     def append_slot_expr_post_commit_callback(self, callback: Callable[[], None]) -> None:
         self.require_active_scope()
-        completion = _field_only_completion(self)
-        if completion is not None and getattr(
-            completion, "directive_selection_enabled", False
-        ):
+        completion = _completion_of(self)
+        if completion is not None:
             completion.enqueue_post_commit(self, callback)
             return
         self._staged_post_commit_callbacks += (callback,)

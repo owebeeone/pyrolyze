@@ -6,7 +6,7 @@ from typing import Any
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from ._support import _SlotCallResult, _structured_dirty_projection
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from .lifecycle_adapter import managed, managed_context
 
 
@@ -35,7 +35,7 @@ class LoopItemSlotContextStateMgr(RerunnableSlotContextStateMgr):
         )
 
     def update_current(self, value: Any) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.require_resource_owner()

@@ -14,7 +14,7 @@ from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementR
 from pyrolyze.runtime.slot_call_semantics import SlotCallBinding
 
 if TYPE_CHECKING:
-    from .mount_render import _MountRenderCompletion
+    from .render_completion import _RenderCompletion
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +25,7 @@ class _MountAdvertisementBinding(SlotCallBinding):
     @classmethod
     def bind(
         cls,
-        completion: _MountRenderCompletion,
+        completion: _RenderCompletion,
         host: Any,
         request: PyrolyzeMountAdvertisementRequest,
     ) -> _MountAdvertisementBinding:

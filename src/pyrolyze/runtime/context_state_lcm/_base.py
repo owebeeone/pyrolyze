@@ -5,6 +5,11 @@ from typing import Any, Self
 from compat_sentinel import sentinel
 
 from pyrolyze.runtime.slot_kinds import ContextKind
+from .completion_lookup import (
+    _completion_of,
+    _construction_completion,
+    _nearest_render_state,
+)
 from .lifecycle_adapter import (
     TransactionManager,
     PASS_TX_KEY,
@@ -95,14 +100,7 @@ class StateMgrBase:
     _site_metadata: tuple[Any, ...] = local_store(default_factory=tuple)
 
     def _pass_state_completion(self) -> Any:
-        from .field_only_render import _field_only_completion
-
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if completion is not None and completion.pass_state_selection_enabled
-            else None
-        )
+        return _completion_of(self)
 
     def _capture_pass_revision(self) -> None:
         completion = self._pass_state_completion()
@@ -151,8 +149,6 @@ class StateMgrBase:
             kwargs.get("render_context_state_mgr"),
             kwargs.get("render_context"),
         )
-        from .field_only_render import _construction_completion, _nearest_render_state
-
         parent_state = kwargs.get("parent_state_mgr")
         render_completion = _construction_completion(render_state)
         parent_completion = _construction_completion(parent_state)

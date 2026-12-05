@@ -1,33 +1,56 @@
-"""Subscription expression proof; effects and mount expressions stay excluded.
+"""Plain-expression evaluation under the outer render decision.
 
-Each call-site binding owns a private wrapper around one explicit resource
-reference. Collection retirement releases it even if a public snapshot survives.
-The completion's opening reference is separate and drains through the existing
-subscription completion path. Notification targets retain only weak graph links.
+The borrowed call-site collection manager stages only; it never completes the
+shared transaction. Each call-site binding that holds an external resource owns
+a private wrapper around one explicit resource reference, so collection
+retirement releases it even if a public snapshot survives. Notification targets
+retain only weak graph links. Mount advertisements are candidate data, not
+external resources: the collection and its managed UI anchors publish together.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 import weakref
 
+from pyrolyze.runtime.call_site_context import (
+    CallSiteContextManager,
+    CallSitePassContext,
+)
+from pyrolyze.runtime.call_site_ownership import _CallSiteCollection
 from pyrolyze.runtime.slot_call_semantics import (
     ExternalStoreHandler,
     SlotCallBinding,
     SlotCallBindingHost,
-    SlotCallSemanticsHandler,
-    SlotValueHandler,
     UseEffectAsyncHandler,
     select_slot_call_handler,
 )
 from pyrolyze.runtime.slot_expr import _SlotExprCallSiteBinding
+from ._support import _ContextSlotExprHost
 from .async_effect_binding import _AsyncEffectBinding
+from .context_base import PASS_TX_KEY
+from .lifecycle_adapter import managed_context, owned, transient
+from .mount_binding import _MountAdvertisementBinding
+from .render_attempt import _RenderAttempt
 from .resource_ownership import _ResourceOwner
-from .render_attempt import _raise_with_cleanup
-from .slot_expr_render import _ExpressionExecution, _SlotExprRenderCompletion
 from .slot_expr_slot_context import SlotExprSlotContextStateMgr
 from .subscription_binding import _SubscriptionBinding
+
+if TYPE_CHECKING:
+    from .render_completion import _RenderCompletion
+
+
+@managed_context
+class RenderCallSitePassContext(CallSitePassContext):
+    contexts: _CallSiteCollection = owned(
+        default_factory=_CallSiteCollection,
+        compare="identity",
+        tx_key=PASS_TX_KEY,
+    )
+    visited: frozenset[Any] = transient(default_factory=frozenset, tx_key=PASS_TX_KEY)
 
 
 @dataclass(eq=False, slots=True, weakref_slot=True)
@@ -55,8 +78,6 @@ class _ExpressionResourceHost:
         ):
             if context is not None and not context.is_closed:
                 context.mark_invoke_dirty()
-        from ._support import _ContextSlotExprHost
-
         _ContextSlotExprHost(state, self.slot_id).queue_slot_call_invalidation()
 
     def mark_slot_call_refresh_only(self) -> None:
@@ -70,8 +91,6 @@ class _ExpressionResourceHost:
         ):
             if context is not None and not context.is_closed:
                 context.mark_invoke_get()
-        from ._support import _ContextSlotExprHost
-
         _ContextSlotExprHost(state, self.slot_id).mark_slot_call_refresh_only()
 
 
@@ -79,7 +98,7 @@ class _ExpressionResourceHost:
 class _ExpressionResourceCallSiteBinding(_SlotExprCallSiteBinding):
     resource_owner: _ResourceOwner
     notification_host: _ExpressionResourceHost | None
-    completion_ref: weakref.ReferenceType[_SubscriptionExprRenderCompletion]
+    completion_ref: weakref.ReferenceType[_RenderCompletion]
 
     def _close(self) -> None:
         completion = self.completion_ref()
@@ -90,8 +109,34 @@ class _ExpressionResourceCallSiteBinding(_SlotExprCallSiteBinding):
 
 
 @dataclass(eq=False, slots=True)
-class _SubscriptionExpressionExecution(_ExpressionExecution):
-    completion: _SubscriptionExprRenderCompletion
+class _ExpressionExecution:
+    completion: _RenderCompletion
+    state: SlotExprSlotContextStateMgr
+    owner: _RenderAttempt
+
+    def require_active(self) -> None:
+        self.owner._require_open()
+        self.owner._require_identity()
+        if self.completion.active is not self.owner or self.completion._completing:
+            raise RuntimeError("original expression render is no longer active")
+
+    @contextmanager
+    def scope(self, manager: CallSiteContextManager) -> Iterator[None]:
+        self.require_active()
+        with self.completion.pass_scope(self.state):
+            if manager is not self.state._call_site_context_manager:
+                self.completion.reject("shared expression uses a different collection")
+            identity = id(self.state)
+            if identity in self.completion._evaluating_states:
+                self.completion.reject(
+                    "recursive expression evaluation is not admitted"
+                )
+            self.completion._evaluating_states.add(identity)
+            try:
+                yield
+            finally:
+                self.completion._evaluating_states.discard(identity)
+                self.completion.remember_collections(self.state)
 
     def bind_result(
         self, host: SlotCallBindingHost, result: Any, previous: SlotCallBinding | None
@@ -119,11 +164,27 @@ class _SubscriptionExpressionExecution(_ExpressionExecution):
         self.require_active()
         return binding
 
+    def finish_evaluation(self) -> None:
+        self.require_active()
+        self.state._call_site_context_manager._prepare_pass()
+        self.require_active()
+        collection = self.state._call_site_context_manager._pass_context.contexts
+        anchors = tuple(
+            context.binding.binding.advertisement
+            for context in collection.contexts.values()
+            if context.binding is not None
+            and type(context.binding.binding) is _MountAdvertisementBinding
+        )
+        self.require_active()
+        self.state.own_ui_state = anchors
+        self.require_active()
+
     def wrap_binding(self, binding: SlotCallBinding) -> _SlotExprCallSiteBinding:
         self.require_active()
         resource = self.completion.resource_for(binding)
         if resource is None:
-            return super(_SubscriptionExpressionExecution, self).wrap_binding(binding)
+            self.require_active()
+            return _SlotExprCallSiteBinding(binding=binding)
         target = (
             binding.resource.host_ref()
             if type(binding) in (_SubscriptionBinding, _AsyncEffectBinding)
@@ -148,61 +209,3 @@ class _SubscriptionExpressionExecution(_ExpressionExecution):
             return None
         selected, dirty = refreshed
         return self.wrap_binding(selected), dirty
-
-
-
-
-@dataclass(eq=False, slots=True)
-class _SubscriptionExprRenderCompletion(_SlotExprRenderCompletion):
-    _expression_resource_bindings: dict[int, _ExpressionResourceCallSiteBinding] = (
-        field(default_factory=dict, init=False)
-    )
-    _notification_hosts: dict[int, _ExpressionResourceHost] = field(
-        default_factory=dict, init=False
-    )
-
-    def require_expression_handler(self, handler: SlotCallSemanticsHandler) -> None:
-        if type(handler) not in (SlotValueHandler, ExternalStoreHandler):
-            self.reject("resource expression results are not admitted")
-
-    def expression_execution(
-        self, state: SlotExprSlotContextStateMgr
-    ) -> _SubscriptionExpressionExecution:
-        execution = super(_SubscriptionExprRenderCompletion, self).expression_execution(
-            state
-        )
-        return _SubscriptionExpressionExecution(self, state, execution.owner)
-
-    def _complete(self, propagating: BaseException | None) -> None:
-        owner = self.active
-        assert owner is not None
-        states = dict(self._expression_states)
-        failure: BaseException | None = None
-        try:
-            super(_SubscriptionExprRenderCompletion, self)._complete(propagating)
-        except BaseException as error:
-            failure = error
-        self._completing = True
-        try:
-            if owner.published is not None:
-                retained = {
-                    id(context.binding)
-                    for state in states.values()
-                    for context in state._call_site_context_manager.iter_current()
-                }
-                for identity, binding in self._expression_resource_bindings.items():
-                    if identity not in retained:
-                        self.release_resource(binding.resource_owner)
-                self._expression_resource_bindings.clear()
-                self._notification_hosts.clear()
-        finally:
-            self._completing = False
-        errors, self._resource_cleanup_errors = self._resource_cleanup_errors, []
-        if errors:
-            if failure is not None:
-                _raise_with_cleanup(failure, errors)
-            if len(errors) == 1:
-                raise errors[0]
-            raise BaseExceptionGroup("expression subscription cleanup failed", errors)
-        if failure is not None:
-            raise failure

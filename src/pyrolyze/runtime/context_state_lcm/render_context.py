@@ -10,7 +10,7 @@ from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 from ._base import USE_OWNER
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, REFRACTOR_RUNTIME, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
 
@@ -27,9 +27,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         **kwargs: Any,
     ) -> None:
         shared_completion = (
-            None if scheduler_root_state_mgr is None else _field_only_completion(scheduler_root_state_mgr)
+            None if scheduler_root_state_mgr is None else _completion_of(scheduler_root_state_mgr)
         )
-        owner_completion = _field_only_completion(owner_slot_state_mgr)
+        owner_completion = _completion_of(owner_slot_state_mgr)
         if owner_completion is not None and (
             shared_completion is not owner_completion
             or scheduler_root_state_mgr is not owner_completion.root
@@ -44,7 +44,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 type(self) is not RenderContext
                 or owner is not self
                 or type(owner_slot_state_mgr) is not ComponentCallSlotContext
-                or _field_only_completion(owner_slot_state_mgr) is not shared_completion
+                or _completion_of(owner_slot_state_mgr) is not shared_completion
                 or owner_slot_state_mgr._parent_state_mgr.children_state.get(
                     owner_slot_state_mgr.current_slot_id()
                 ) is not owner_slot_state_mgr
@@ -91,7 +91,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             shared_completion.note_render_root(self)
 
     def _require_owned_render(self) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner_slot = self._owner_slot_state_mgr
         if (
             completion is not None
@@ -107,7 +107,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self.register_slot_state_mgr(slot)
 
     def register_slot_state_mgr(self, slot_state_mgr: Any) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             owner = completion.active
             assert owner is not None
@@ -117,11 +117,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             owner._require_identity()
             completion.note_render_root(self)
             self._slots_by_id = next_slots
+            completion.note_new_state(slot_state_mgr)
             return
         self._slots_by_id[slot_state_mgr.current_slot_id()] = slot_state_mgr
 
     def unregister_slot(self, slot_id: Any) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             completion.note_render_root(self)
         self._slots_by_id.pop(slot_id, None)
@@ -133,7 +134,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return slot_state_mgr.owner
 
     def clear_registered_slots(self) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             completion.note_render_root(self)
         self._slots_by_id.clear()
@@ -197,7 +198,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             scheduler.remove(boundary)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         with completion.attempt_scope():
@@ -306,7 +307,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
 
     def debug_children_of(self, slot_id: Any = None) -> tuple[Any, ...]:
         if slot_id is None:
-            children = self.current.children_state if _field_only_completion(self) is not None else self.children_state
+            children = self.current.children_state if _completion_of(self) is not None else self.children_state
         else:
             slot = self._published_slot(slot_id)
             if slot is None:
@@ -318,7 +319,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return self._published_slot(slot_id) is not None
 
     def _published_slot(self, slot_id: Any) -> Any | None:
-        if _field_only_completion(self) is None:
+        if _completion_of(self) is None:
             return self.get_registered_slot(slot_id)
 
         def find(parent: ContextBaseStateMgr) -> Any | None:
@@ -338,7 +339,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return tuple(boundary._debug_boundary_id() for boundary in scheduler_root._scheduler.queue)
 
     def debug_mount_advertisements(self) -> tuple[Any, ...]:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             return completion.committed_mount_advertisements(self)
         return tuple(self._mount_advertisements_by_slot.values())
@@ -452,7 +453,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 )
             return
         boundary_state_mgr = slot_state_mgr._render_context_state_mgr
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         note_invalidation = getattr(completion, "note_invalidation", None)
         scheduler_root = boundary_state_mgr._scheduler_root_state_mgr
         was_pending = scheduler_root._scheduler.has_pending_work()
@@ -498,7 +499,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
 
     def enqueue_post_commit(self, callback: Callable[[], None]) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.enqueue_post_commit(self, callback)

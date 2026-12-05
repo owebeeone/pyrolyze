@@ -4,7 +4,7 @@ import os
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of, _note_membership_change
 from .lifecycle_adapter import local_store, managed, managed_context
 from .slot_context import SlotContextStateMgr
 from ._support import _BOUND_METHOD_SELF_MISSING
@@ -31,7 +31,7 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
     def stage_callback(
         self, *, callback: Callable[..., Any], dirty: bool
     ) -> Callable[..., None]:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         if completion.active is None or completion._completing:
@@ -65,7 +65,7 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
         self._callback_key = None
 
     def deactivate(self) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             completion.require_retirement_allowed(self)
         with self._deactivate_write_scope():
@@ -77,6 +77,7 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
             children = dict(parent.children_state)
             if children.get(self._slot_id) is self:
                 children.pop(self._slot_id)
+                _note_membership_change(parent)
                 parent.children_state = children
 
     def _dispatch_callable(self) -> Callable[..., None]:

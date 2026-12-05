@@ -13,7 +13,7 @@ from ._base import USE_FACTORY, USE_OWNER
 from ._support import _project_dirty_state, _resolve_runtime_site_call, _unwrap
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of
 from .lifecycle_adapter import const, local_store, managed, managed_context, owned
 from .mount_binding import _MountAdvertisementBinding
 from pyrolyze.runtime.slot_call_core import (
@@ -98,7 +98,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         host: Any = USE_OWNER,
         runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> Any:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         with completion.attempt_scope():
@@ -173,7 +173,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             binding = self._binding
             if binding is not None:
                 if owner is not None:
-                    completion = _field_only_completion(self)
+                    completion = _completion_of(self)
                     refreshed_selection = completion.refresh_slot_call_selection(
                         binding
                     )
@@ -199,15 +199,16 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 owner._require_open()
                 owner._require_identity()
                 if selection_changed:
-                    completion = _field_only_completion(self)
+                    completion = _completion_of(self)
                     self._binding_owner = completion.resource_owner_for(
                         binding, self._binding_owner
                     )
                     self._invocation = invocation
+                    completion.note_slot_call_selection(self)
                     self.sync_binding_committed_ui()
         except BaseException:
             if owner is not None:
-                completion = _field_only_completion(self)
+                completion = _completion_of(self)
                 completion.discard_unstaged_selection(binding, self)
             raise
         return result
@@ -267,7 +268,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     ) -> dict[str, Any]:
         host = self._resolve_owner_arg(host)
         previous_binding = self._binding
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             handler = completion.require_slot_call_result(result)
             previous_value = (
@@ -368,7 +369,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
     def deactivate(self) -> None:
         binding = self._binding
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.require_retirement_allowed(self)

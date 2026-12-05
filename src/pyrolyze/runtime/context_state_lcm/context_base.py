@@ -12,7 +12,7 @@ from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef
 from pyrolyze.runtime.slot_expr import SlotExpr
 from ._base import StateMgrBase, USE_OWNER, _resolve_render_context_state_mgr_initvar
-from .field_only_render import _field_only_completion
+from .completion_lookup import _completion_of, _note_membership_change
 from ._support import PendingEventHandlerBinding, REFRACTOR_CLASSES, SlotOwnershipError, _AppContextOverrideHandle, _CommittedUiEntry, _ContextSlotExprHost, _DirectiveCallHandle, _RuntimeCallSite, _component_call_key, _native_emission_slot_identity, _resolve_runtime_component_func, _resolve_runtime_site_call, _unwrap, _unwrap_native_value
 
 
@@ -80,19 +80,19 @@ class ContextBaseStateMgr(StateMgrBase):
         return self._render_context_state_mgr
 
     def children_by_slot_id(self) -> dict[Any, Any]:
-        return self.current.children_state if _field_only_completion(self) is not None else self.children_state
+        return self.current.children_state if _completion_of(self) is not None else self.children_state
 
     def iter_children(self) -> tuple[Any, ...]:
         return tuple(child_state_mgr.owner for child_state_mgr in self.children_by_slot_id().values())
 
     def committed_ui(self) -> tuple[Any, ...]:
-        return self.current.ui_state if _field_only_completion(self) is not None else self.ui_state
+        return self.current.ui_state if _completion_of(self) is not None else self.ui_state
 
     def own_committed_ui(self) -> tuple[Any, ...]:
-        return self.current.own_ui_state if _field_only_completion(self) is not None else self.own_ui_state
+        return self.current.own_ui_state if _completion_of(self) is not None else self.own_ui_state
 
     def own_committed_ui_entries(self) -> tuple[Any, ...]:
-        return self.current.own_ui_entries_state if _field_only_completion(self) is not None else self.own_ui_entries_state
+        return self.current.own_ui_entries_state if _completion_of(self) is not None else self.own_ui_entries_state
 
     def parent_context(self) -> Any | None:
         parent_state_mgr = getattr(self, "_parent_state_mgr", None)
@@ -157,7 +157,7 @@ class ContextBaseStateMgr(StateMgrBase):
         return self._context_kind
 
     def pass_scope(self) -> Any:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             return completion.pass_scope(self)
         return self._pass_scope_handle_cls(context=self, activate=not self.is_scope_active())
@@ -167,14 +167,14 @@ class ContextBaseStateMgr(StateMgrBase):
             raise RuntimeError("scope is not active")
 
     def is_scope_active(self) -> bool:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             return completion.active is not None and completion.active.is_scope_active(self)
         return self._transaction_manager.active_transaction_for(PASS_TX_KEY) is not None
 
     @contextmanager
     def publish_write_scope(self) -> Iterator[None]:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is not None:
             self.root_context_state_mgr()._require_owned_render()
             with completion.attempt_scope():
@@ -198,16 +198,18 @@ class ContextBaseStateMgr(StateMgrBase):
     def register_child(self, slot_id: Any, child: Any) -> None:
         next_children = dict(self.children_state)
         next_children[slot_id] = child
+        _note_membership_change(self)
         self.children_state = next_children
 
     def register_child_state_mgr(self, slot_id: Any, child_state_mgr: Any) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner = None if completion is None else completion.active
         next_children = dict(self.children_state)
         next_children[slot_id] = child_state_mgr
         if owner is not None:
             owner._require_open()
             owner._require_identity()
+        _note_membership_change(self)
         self.children_state = next_children
 
     def staged_ui_len(self) -> int:
@@ -215,19 +217,19 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def begin_pass(self) -> None:
         self._has_entered_pass = True
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.begin_pass(self)
 
     def end_pass(self) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.finish_pass(self)
 
     def rollback_pass(self, cause: BaseException | None = None) -> None:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         completion.finish_pass(self, cause or RuntimeError("local render pass aborted"))
@@ -246,7 +248,7 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def _end_field_only_pass(self) -> None:
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         assert completion is not None
         prior = self._field_only_prior_children + tuple(self.current.children_state.items())
         for slot_id, child in prior:
@@ -311,7 +313,7 @@ class ContextBaseStateMgr(StateMgrBase):
         *,
         parent_facade: Any = USE_OWNER,
     ) -> T:
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner = None if completion is None else completion.active
         if completion is not None:
             completion.require_slot_type(slot_type)
@@ -341,6 +343,7 @@ class ContextBaseStateMgr(StateMgrBase):
             # Key hashing/equality can execute user code even after selection.
             owner._require_open()
             owner._require_identity()
+        _note_membership_change(self)
         self.children_state = next_children
         existing._seen_in_pass = True
         existing._capture_pass_revision()
@@ -423,7 +426,7 @@ class ContextBaseStateMgr(StateMgrBase):
         if slot_expr_slot_context_cls is None:
             raise RuntimeError("slot expr slot context class is not configured")
         expr_slot = self.ensure_slot(slot_id, slot_expr_slot_context_cls, parent_facade=slot_context_facade)
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         execution = None if completion is None else completion.expression_execution(expr_slot)
         expression = (
             SlotExpr(value_lambda, dirty_lambda)
@@ -444,7 +447,7 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def omit_resolved_slot(self, slot_id: Any) -> None:
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner = None if completion is None else completion.active
         slot = self.root_context_state_mgr().get_registered_slot(slot_id)
         if slot is not None and slot._parent_state_mgr is not self:
@@ -455,12 +458,13 @@ class ContextBaseStateMgr(StateMgrBase):
             owner._require_open()
             owner._require_identity()
         self.require_active_scope()
+        _note_membership_change(self)
         self.children_state = next_children
 
     def slot_needs_execution(self, slot_id: Any) -> bool:
         # A predicate must not allocate a placeholder or retain an old selection.
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner = None if completion is None else completion.active
         resolved = self.resolve_slot_id(slot_id)
         slot = self.root_context_state_mgr().get_registered_slot(resolved)
@@ -474,7 +478,7 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def retain_slot(self, slot_id: Any, *, parent_facade: Any = USE_OWNER) -> None:
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         owner = None if completion is None else completion.active
         resolved = self.resolve_slot_id(slot_id)
         slot = self.root_context_state_mgr().get_registered_slot(resolved)
@@ -505,7 +509,7 @@ class ContextBaseStateMgr(StateMgrBase):
         parent_facade: Any = USE_OWNER,
     ) -> Any:
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         return completion.keyed_loop(self, slot_id, values, key_fn, parent_facade)
@@ -523,7 +527,7 @@ class ContextBaseStateMgr(StateMgrBase):
         **kwargs: Any,
     ) -> Any:
         self.require_active_scope()
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         if completion is None:
             raise RuntimeError("render completion is not configured")
         return completion.container_call(
@@ -578,7 +582,7 @@ class ContextBaseStateMgr(StateMgrBase):
         component_call_slot_context_cls = REFRACTOR_CLASSES.component_call_slot_context_cls
         if component_call_slot_context_cls is None:
             raise RuntimeError("component call slot context class is not configured")
-        completion = _field_only_completion(self)
+        completion = _completion_of(self)
         execution = nullcontext() if completion is None else completion.attempt_scope()
         with execution:
             owner = None if completion is None else completion.active
@@ -634,9 +638,6 @@ class ContextBaseStateMgr(StateMgrBase):
 
     def event_handler_binding(self, slot_id: Any, *, dirty: bool, callback: Callable[..., Any]) -> Any:
         self.require_active_scope()
-        completion = _field_only_completion(self)
-        if completion is not None:
-            completion.require_event_handler_binding()
         return PendingEventHandlerBinding(
             slot_id=self.resolve_slot_id(slot_id),
             dirty=dirty,

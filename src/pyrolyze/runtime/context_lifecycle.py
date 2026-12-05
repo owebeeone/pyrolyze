@@ -39,8 +39,10 @@ from .context_state_lcm import (
     SlotContextStateMgr,
     SlotExprSlotContextStateMgr,
 )
-from .context_state_lcm.field_only_render import _require_fresh_render_root
-from .context_state_lcm.pass_state_render import _PassStateRenderCompletion
+from .context_state_lcm.render_completion import (
+    _RenderCompletion,
+    _require_fresh_render_root,
+)
 from .pyro_call import RuntimeSiteMetadata
 from .slot_expr import SlotExprLiteralContext
 from .slot_call_semantics import (
@@ -56,11 +58,6 @@ from .slot_call_semantics import (
 )
 from .slot_kinds import ContextKind
 from .slot_identity import ModuleId, ModuleRegistry, SlotId, SlotIdPath, module_registry
-
-
-class _AdoptionRenderCompletion(_PassStateRenderCompletion):
-    __slots__ = ()
-    opaque_containers_enabled = True
 
 
 T = TypeVar("T")
@@ -451,7 +448,7 @@ class RenderContext(ContextBase, RenderContextStateMgr):
         )
         if owner_slot is None and scheduler_root is None:
             _require_fresh_render_root(self)
-            self._field_only_completion = _AdoptionRenderCompletion(self)
+            self._field_only_completion = _RenderCompletion(self)
 
 
     @TESTING_ONLY
