@@ -317,12 +317,6 @@ class MountableEngine:
             raise ValueError(f"unsupported mountable kind {kind!r}")
         return spec
 
-    def _prop_for(self, spec: UiWidgetSpec, name: str) -> UiPropSpec:
-        prop = spec.props.get(name)
-        if prop is None:
-            raise ValueError(f"unsupported prop {name!r} for mountable kind {spec.kind!r}")
-        return prop
-
     def _initial_effective_props(self, spec: UiWidgetSpec, element: UIElement) -> dict[str, Any]:
         effective: dict[str, Any] = {}
         for name, value in element.props.items():
@@ -703,17 +697,6 @@ class MountableEngine:
         old_mount_states: Mapping[tuple[object, ...], MountState] | None,
     ) -> None:
         apply_mount_states(parent, old_states=old_mount_states, new_states=mount_states)
-
-    def _flatten_child_attachments(
-        self,
-        parent_spec: UiWidgetSpec,
-        children: tuple[EmittedNode, ...],
-        *,
-        selectors: tuple[SlotSelector, ...] | None = None,
-    ) -> list[_FlattenedMountAttachment]:
-        natural_inputs = self._build_natural_mount_inputs(children, selectors=selectors)
-        routed_inputs = self._build_mount_advert_dag(parent_spec, natural_inputs)
-        return self._flatten_native_mount_attachments(parent_spec, routed_inputs)
 
     def _build_natural_mount_inputs(
         self,
@@ -1256,18 +1239,6 @@ class MountableEngine:
         if required_params:
             details.append(f"required params: {', '.join(required_params)}")
         return f"{mount_point.name} ({'; '.join(details)})"
-
-    def _format_standard_mount_error(
-        self,
-        parent_spec: UiWidgetSpec,
-        child_spec: UiWidgetSpec,
-        mount_point: MountPointSpec,
-    ) -> str:
-        return (
-            f"Cannot attach child kind {child_spec.kind!r} to parent {parent_spec.kind!r} "
-            f"through default mount point {mount_point.name!r}; it accepts "
-            f"{mount_point.accepted_produced_type.expr}."
-        )
 
     def _resolve_type_ref(self, type_ref: TypeRef) -> type[object] | None:
         expr = type_ref.expr.strip()

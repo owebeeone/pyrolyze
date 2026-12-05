@@ -43,7 +43,6 @@ class EventPayloadPolicy(StrEnum):
 
 class FillPolicy(StrEnum):
     RETAIN_EFFECTIVE = "retain_effective"
-    TOOLKIT_DEFAULT = "toolkit_default"
 
 
 class MountReplayKind(StrEnum):
@@ -56,7 +55,6 @@ class MountMutationPolicy(StrEnum):
     REPLAY_THEN_SYNC = "replay_then_sync"
     SYNC_PREFERRED = "sync_preferred"
     PLACE_ONLY = "place_only"
-    ANCHOR_PRESERVING = "anchor_preserving"
 
 
 class ChildPolicy(StrEnum):

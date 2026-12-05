@@ -108,8 +108,6 @@ class ResolvedMountOps:
     place_before: Callable[[object, object, object | None], None] | None = None
     append: Callable[[object, object], None] | None = None
     detach: Callable[[object, object], None] | None = None
-    capture_snapshot: Callable[[object], object] | None = None
-    restore_snapshot: Callable[[object, object], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
