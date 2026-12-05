@@ -45,9 +45,9 @@ def test_callbacks_drain_system_failures_without_undoing_publication() -> None:
     assert caught.value.exceptions == errors
     assert root.debug_ui()[0].kind == "accepted"
     assert root._field_only_completion.last.published is True
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known publication, so the root stays reusable.
+    with root.pass_scope():
+        pass
 
 
 def test_callback_reentry_cannot_enqueue_or_render() -> None:

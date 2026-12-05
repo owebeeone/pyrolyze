@@ -104,9 +104,9 @@ def test_observer_failure_preserves_publication_and_drains_other_keys() -> None:
         assert scope.committed_values == (2, 2)
         completion = root._field_only_completion
         assert completion.last.published is True
-        with pytest.raises(RuntimeError, match="not ready"):
-            with root.pass_scope():
-                pass
+        # RT-4: known publication, so the root stays reusable.
+        with root.pass_scope():
+            pass
     finally:
         for unsubscribe in unsubs:
             unsubscribe()

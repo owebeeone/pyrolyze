@@ -80,11 +80,13 @@ class _StoreSubscription(RefCountedBindingBase):
         try:
             unsubscribe = ref.subscribe(notify)
             if not callable(unsubscribe):
-                error = TypeError(
+                # An evaluation error like any other: the render rolls back
+                # cleanly, so it is reported once and does not quarantine the
+                # root (RT-4). The store's own registration cannot be undone
+                # here; the closed resource makes its notifications no-ops.
+                raise TypeError(
                     "external store subscribe must return a cleanup callable"
                 )
-                completion.note_resource_cleanup_error(error)
-                raise error
             subscription.unsubscribe = unsubscribe
             completion.require_resource_owner()
             completion.note_new_resource(owner)

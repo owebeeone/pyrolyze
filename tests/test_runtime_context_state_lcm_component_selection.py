@@ -236,6 +236,6 @@ def test_retirement_cleanup_failure_keeps_publication_and_detaches_child() -> No
     assert slot.child_context is None
     completion = root._field_only_completion
     assert completion.last.published is True
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known publication, so the root stays reusable.
+    with root.pass_scope():
+        pass

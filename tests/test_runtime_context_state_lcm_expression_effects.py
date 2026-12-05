@@ -63,9 +63,9 @@ def test_setup_failures_drain_and_preserve_published_values() -> None:
         for manager in managers
     )
     assert root._field_only_completion.last.published is True
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known publication, so the root stays reusable.
+    with root.pass_scope():
+        pass
 
 
 def test_failed_cleanup_blocks_only_its_replacement() -> None:
