@@ -1,0 +1,397 @@
+"""Release-readiness lane L08 regressions for ``compiler/kernels/v3_14/rewrite.py``.
+
+Every case compiles real component source, renders it several times with a
+``RenderContext`` and asserts on the committed UI, so the lowering is checked by
+what it does rather than by its text.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze.runtime import RenderContext, dirtyof
+
+_PRELUDE = """\
+from contextlib import nullcontext
+from typing import Callable
+from pyrolyze.api import ComponentRef, PyrolyzeHandler, UIElement, call_native, keyed, pyrolyze, pyrolyze_slotted
+
+@pyrolyze
+def label(text):
+    call_native(UIElement)(kind="label", props={"text": text})
+"""
+
+Pass = tuple[dict[str, bool], tuple[Any, ...]]
+
+
+def _render_passes(body: str, passes: Sequence[Pass], *, component: str = "comp") -> list[list[str]]:
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case")
+    render = namespace[component]._pyrolyze_meta._func
+    ctx = RenderContext()
+    seen: list[list[str]] = []
+    for dirty, args in passes:
+        render(ctx, dirtyof(**dirty), *args)
+        seen.append([str(node.props["text"]) for node in ctx.committed_ui()])
+    return seen
+
+
+# CMP-1: dirt follows value binding, whatever the binding form.
+
+
+def test_cmp1_if_else_branch_assignment_reaches_the_child() -> None:
+    body = """
+@pyrolyze
+def child(first, last, formal):
+    if formal:
+        text = "Dr. " + last
+    else:
+        text = first
+    label(text)
+
+@pyrolyze
+def comp(first, last, formal):
+    child(first, last, formal)
+"""
+    seen = _render_passes(
+        body,
+        [
+            ({"first": True, "last": True, "formal": True}, ("Ada", "Lovelace", False)),
+            ({"first": True, "last": False, "formal": False}, ("Grace", "Lovelace", False)),
+            ({"first": False, "last": False, "formal": True}, ("Grace", "Lovelace", True)),
+        ],
+    )
+    assert seen == [["Ada"], ["Grace"], ["Dr. Lovelace"]]
+
+
+def test_cmp1_name_assigned_in_one_branch_only_is_not_clean_afterwards() -> None:
+    body = """
+@pyrolyze
+def comp(a, flag):
+    text = "fixed"
+    if flag:
+        text = a
+    label(text)
+"""
+    seen = _render_passes(
+        body,
+        [
+            ({"a": True, "flag": True}, ("one", True)),
+            ({"a": True, "flag": False}, ("two", True)),
+            ({"a": False, "flag": True}, ("two", False)),
+            ({"a": False, "flag": True}, ("two", True)),
+        ],
+    )
+    assert seen == [["one"], ["two"], ["fixed"], ["two"]]
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        (
+            "augmented assignment",
+            """
+@pyrolyze
+def comp(a):
+    total = 0
+    total += a
+    label(total)
+""",
+        ),
+        (
+            "tuple unpacking",
+            """
+@pyrolyze
+def comp(a):
+    pair = (a, a)
+    x, y = pair
+    label(y)
+""",
+        ),
+        (
+            "starred unpacking",
+            """
+@pyrolyze
+def comp(a):
+    first, *rest = [0, a]
+    label(rest[0])
+""",
+        ),
+        (
+            "multi-target assignment",
+            """
+@pyrolyze
+def comp(a):
+    x = y = a
+    label(y)
+""",
+        ),
+        (
+            "walrus in an if test",
+            """
+@pyrolyze
+def comp(a):
+    if (w := a + 1):
+        label(w)
+""",
+        ),
+        (
+            "walrus in an expression statement",
+            """
+@pyrolyze
+def comp(a):
+    print((w := a + 1), end="")
+    label(w)
+""",
+        ),
+        (
+            "with ... as",
+            """
+@pyrolyze
+def comp(a):
+    with nullcontext(a) as v:
+        label(v)
+""",
+        ),
+        (
+            "nested def closure",
+            """
+@pyrolyze
+def comp(a):
+    def fmt():
+        return f"v={a}"
+    label(fmt())
+""",
+        ),
+        (
+            "closure over a name rebound after the def",
+            """
+@pyrolyze
+def comp(a, b):
+    x = b
+    def fmt():
+        return x
+    x = a
+    label(fmt())
+""",
+        ),
+        (
+            "subscript store",
+            """
+@pyrolyze
+def comp(a):
+    box = list((0,))
+    box[0] = a
+    label(box[0])
+""",
+        ),
+        (
+            "attribute store",
+            """
+class Box:
+    value = 0
+
+@pyrolyze
+def comp(a):
+    box = Box()
+    box.value = a
+    label(box.value)
+""",
+        ),
+        (
+            "local import shadowed later",
+            """
+@pyrolyze
+def comp(a):
+    from math import floor as f
+    f = a
+    label(f)
+""",
+        ),
+    ],
+)
+def test_cmp1_binding_forms_track_dirt(name: str, body: str) -> None:
+    del name
+    if "def comp(a, b)" in body:
+        passes: list[Pass] = [({"a": True, "b": True}, (1, 0)), ({"a": True, "b": False}, (2, 0))]
+    else:
+        passes = [({"a": True}, (1,)), ({"a": True}, (2,))]
+    seen = _render_passes(body, passes)
+    assert seen[0] != seen[1], seen
+
+
+def test_cmp1_star_args_child_call_sees_new_values() -> None:
+    body = """
+@pyrolyze
+def two(x, y):
+    label(f"{x}-{y}")
+
+@pyrolyze
+def comp(a, b):
+    rest = tuple([])
+    two(*rest, a, b)
+"""
+    seen = _render_passes(
+        body,
+        [
+            ({"a": True, "b": True}, ("a1", "b1")),
+            ({"a": False, "b": True}, ("a1", "b2")),
+        ],
+    )
+    assert seen == [["a1-b1"], ["a1-b2"]]
+
+
+def test_cmp1_double_star_kwargs_child_call_sees_new_values() -> None:
+    body = """
+@pyrolyze
+def two(x, y):
+    label(f"{x}-{y}")
+
+@pyrolyze
+def comp(a, b):
+    kw = {"y": a}
+    two(b, **kw)
+"""
+    seen = _render_passes(
+        body,
+        [
+            ({"a": True, "b": True}, ("a1", "b1")),
+            ({"a": True, "b": False}, ("a2", "b1")),
+        ],
+    )
+    assert seen == [["b1-a1"], ["b1-a2"]]
+
+
+def test_cmp1_double_star_kwargs_container_sees_new_values() -> None:
+    body = """
+@pyrolyze
+def boxed(title):
+    call_native(UIElement)(kind="label", props={"text": title})
+
+@pyrolyze
+def comp(a):
+    kw = {"title": a}
+    with boxed(**kw):
+        label("inner")
+"""
+    seen = _render_passes(body, [({"a": True}, ("t1",)), ({"a": True}, ("t2",))])
+    assert seen[0] != seen[1], seen
+
+
+def test_cmp1_nested_def_event_handler_rebinds_to_the_new_closure() -> None:
+    body = """
+
+log = []
+
+@pyrolyze
+def button(text, on_press: PyrolyzeHandler[[], None]):
+    call_native(UIElement)(kind="label", props={"text": text, "on_press": on_press})
+
+@pyrolyze
+def comp(a):
+    def on_press():
+        log.append(a)
+    button("go", on_press)
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_handler")
+    render = namespace["comp"]._pyrolyze_meta._func
+    ctx = RenderContext()
+    render(ctx, dirtyof(a=True), "first")
+    (node,) = ctx.committed_ui()
+    node.props["on_press"]()
+    render(ctx, dirtyof(a=True), "second")
+    (node,) = ctx.committed_ui()
+    node.props["on_press"]()
+    assert namespace["log"] == ["first", "second"]
+
+
+def test_cmp1_unknown_locals_after_keyed_loop_are_dirty() -> None:
+    body = """
+@pyrolyze
+def comp(items, a):
+    last = "none"
+    for item in keyed(items, key=lambda value: value):
+        last = item
+        label(item)
+    label(f"{last}:{a}")
+"""
+    seen = _render_passes(
+        body,
+        [
+            ({"items": True, "a": True}, (("x",), "a1")),
+            ({"items": True, "a": False}, (("x", "y"), "a1")),
+        ],
+    )
+    assert seen[1][-1] == "y:a1"
+
+
+_FORWARDING_BODY = """
+
+seen_calls = []
+
+def record(**kwargs):
+    seen_calls.append(kwargs)
+
+@pyrolyze
+def forward_kw(func: ComponentRef[...], **kwargs):
+    func(**kwargs)
+
+@pyrolyze
+def forward_pos(func: ComponentRef[...], *args):
+    func(*args)
+
+@pyrolyze
+def forward_plain(func: Callable[..., None], **kwargs):
+    func(**kwargs)
+
+@pyrolyze
+def comp(a, b):
+    forward_kw(label, text=a)
+    forward_pos(label, b)
+    forward_plain(record, value=a)
+"""
+
+
+def test_cmp1_forwarded_kwargs_and_args_reach_the_child() -> None:
+    namespace = load_transformed_namespace(_PRELUDE + _FORWARDING_BODY, module_name="rr_l08_case_forwarding")
+    render = namespace["comp"]._pyrolyze_meta._func
+    ctx = RenderContext()
+    seen: list[list[str]] = []
+    for dirty, args in [
+        ({"a": True, "b": True}, ("a1", "b1")),
+        ({"a": True, "b": False}, ("a2", "b1")),
+        ({"a": False, "b": True}, ("a2", "b2")),
+    ]:
+        render(ctx, dirtyof(**dirty), *args)
+        seen.append([str(node.props["text"]) for node in ctx.committed_ui()])
+    assert seen == [["a1", "b1"], ["a2", "b1"], ["a2", "b2"]]
+    assert namespace["seen_calls"][:2] == [{"value": "a1"}, {"value": "a2"}]
+
+
+def test_cmp1_double_star_kwargs_reach_a_component_with_event_handlers() -> None:
+    body = """
+log = []
+
+@pyrolyze
+def button(text, on_press: PyrolyzeHandler[[], None] = None):
+    call_native(UIElement)(kind="label", props={"text": text, "on_press": on_press})
+
+@pyrolyze
+def comp(a):
+    kw = dict(text=a)
+    button(on_press=lambda: log.append(a), **kw)
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_event_kw")
+    render = namespace["comp"]._pyrolyze_meta._func
+    ctx = RenderContext()
+    texts = []
+    for value in ("first", "second"):
+        render(ctx, dirtyof(a=True), value)
+        (node,) = ctx.committed_ui()
+        texts.append(node.props["text"])
+        node.props["on_press"]()
+    assert texts == ["first", "second"]
+    assert namespace["log"] == ["first", "second"]
