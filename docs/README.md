@@ -28,10 +28,9 @@ It is organized by reader and task:
   - goldens, versioned test runs, AST kernels, tracing
 - [reference/Glossary.md](reference/Glossary.md)
   - stable terms and quick lookup
-- [reference/Lifecycle_And_Freezable.md](reference/Lifecycle_And_Freezable.md)
-  - declarative state lifecycle
-  - frozen/mutable model pairing
-  - transaction keys, bindings, and rollback patterns
+- [yidl-lifecycle documentation](https://github.com/owebeeone/yidl-lifecycle/blob/main/docs/GettingStarted.md)
+  - declarative state lifecycle, transaction keys, bindings, and rollback
+    patterns now live in the `yidl-lifecycle` package
 
 Recommended reading order:
 

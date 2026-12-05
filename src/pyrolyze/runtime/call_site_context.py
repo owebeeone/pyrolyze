@@ -5,7 +5,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from enum import IntEnum
 from typing import Any, Generic, Hashable, Iterable, Mapping, Self, TypeVar
 
-from pyrolyze.lifecycle import BindingBase
+from yidl_lifecycle.bindings_refcount import BindingBase
 from yidl_lifecycle.lifecycle import lifecycle as managed_context
 from yidl_lifecycle.lifecycle import owned, transient
 from yidl_lifecycle.transaction_yidl import DEFAULT_TRANSACTION, LifecycleTransaction, TransactionManager

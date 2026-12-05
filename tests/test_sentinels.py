@@ -12,7 +12,6 @@ import pytest
     ("module_name", "attribute"),
     [
         ("pyrolyze.api", "MISSING"),
-        ("pyrolyze.lifecycle", "_SENTINEL"),
         ("pyrolyze.runtime.app_context", "_APP_CONTEXT_MISSING"),
         ("pyrolyze.runtime.context_state_lcm._base", "USE_OWNER"),
         ("pyrolyze.runtime.context_state_lcm._base", "USE_FACTORY"),
