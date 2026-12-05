@@ -142,10 +142,11 @@ class MountCallShape:
     """How a single-child mount point's apply method takes its arguments.
 
     ``child_first``: the mounted child is the first positional argument
-    (``setCornerWidget(w, corner)``); otherwise it follows the keyed values
-    (``set_cell_widget(row, column, widget)``). Keyed values are always passed
-    positionally, in parameter order. ``keyword_values``: the non-keyed values
-    are passed by keyword; otherwise positionally after the keyed values.
+    (``setCornerWidget(w, corner)``); otherwise it directly follows the keyed
+    values (``QFormLayout.setWidget(row, role, widget)``). Keyed values are
+    always passed positionally, in parameter order. ``keyword_values``: the
+    non-keyed values are passed by keyword; otherwise positionally, in parameter
+    order, after the keyed values and the child.
     """
 
     child_first: bool = True
@@ -168,8 +169,9 @@ class MountPointSpec:
     prefer_sync: bool = False
     mutation_policy: MountMutationPolicy = MountMutationPolicy.REPLAY_THEN_SYNC
     small_delta_threshold: int | None = 8
-    # ``None``: derive the shape from the apply method's signature when it has
-    # one, else use the child-first, all-positional shape of PySide6 builtins.
+    # ``None``: derive the shape at resolve time from the apply method's
+    # signature (or the toolkit's signature registry for builtins); resolving
+    # fails if no single shape can be read.
     apply_call_shape: MountCallShape | None = None
 
     def instance_key(self, values: dict[str, Any]) -> tuple[object, ...]:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
-from inspect import Parameter, signature
+from inspect import Parameter, Signature, signature
 from typing import Any, Callable, Generic, Literal, Mapping, Sequence, TypeVar
 
 from frozendict import frozendict
@@ -268,23 +269,89 @@ def _require_declared_mount_methods(parent_type: type[object], mount_point: Moun
 
 
 def _derive_apply_call_shape(parent_type: type[object], mount_point: MountPointSpec) -> MountCallShape:
-    """Read the apply method's call shape from its signature.
+    """Read the apply method's call shape from its signature, once.
 
-    The child is the first positional parameter that is not a mount parameter.
-    Without a usable signature (PySide6 builtins) the child comes first and every
-    value is positional, which is how the Qt catalog's apply methods are shaped.
-    A ``*args`` method takes the keyed values first, then the child, with the
-    other values by keyword.
+    A mount point without parameters calls ``method(child)`` and needs no
+    signature. Otherwise the signatures come from ``inspect.signature`` and, for
+    signature-less builtins, from the toolkit's own registry (PySide6's
+    ``shibokensupport.signature``, which lists every overload). Overloads naming
+    every mount parameter are preferred. In each, the child is the first
+    positional parameter that is not a mount parameter; it must come first or
+    directly after the keyed parameters. A ``*args`` method takes the keyed
+    values first, then the child, with the other values by keyword.
+
+    Raises ``TypeError`` when no signature can be read or the overloads do not
+    agree on one shape; record ``MountPointSpec.apply_call_shape`` for such a
+    method. There is no trial-and-error fallback at call time.
     """
 
+    if not mount_point.params:
+        return MountCallShape()
     method_name = mount_point.apply_method_name
     assert method_name is not None
-    try:
-        parameters = tuple(signature(getattr(parent_type, method_name)).parameters.values())
-    except (TypeError, ValueError):
-        return MountCallShape(child_first=True, keyword_values=False)
-    parameters = tuple(parameter for parameter in parameters if parameter.name != "self")
+    signatures = _method_signatures(getattr(parent_type, method_name))
+    where = (
+        f"{parent_type.__module__}.{parent_type.__qualname__}: mount point "
+        f"{mount_point.name!r} apply method {method_name!r}"
+    )
+    if not signatures:
+        raise TypeError(
+            f"{where} has no readable signature, so its call shape is unknown; "
+            "record MountPointSpec.apply_call_shape"
+        )
     mount_param_names = {param.name for param in mount_point.params}
+    covering = [
+        candidate
+        for candidate in signatures
+        if mount_param_names <= {parameter.name for parameter in candidate.parameters.values()}
+    ]
+    shapes = {
+        shape
+        for candidate in (covering or signatures)
+        if (shape := _call_shape_from_signature(candidate, mount_point)) is not None
+    }
+    if len(shapes) == 1:
+        return next(iter(shapes))
+    problem = "has no supported call shape" if not shapes else "has overloads with different call shapes"
+    raise TypeError(
+        f"{where} {problem} (signatures: {', '.join(str(candidate) for candidate in signatures)}); "
+        "record MountPointSpec.apply_call_shape"
+    )
+
+
+def _method_signatures(method: object) -> tuple[Signature, ...]:
+    """Every signature known for ``method``: its own, then the toolkit's registry.
+
+    PySide6 builtins carry no ``__signature__``; shiboken keeps their overloads
+    in ``shibokensupport.signature``, which is consulted only if the toolkit has
+    already been imported.
+    """
+
+    found: list[Signature] = []
+    try:
+        found.append(signature(method))
+    except (TypeError, ValueError):
+        pass
+    registry = sys.modules.get("shibokensupport.signature")
+    get_signature = getattr(registry, "get_signature", None)
+    if callable(get_signature):
+        try:
+            extra = get_signature(method)
+        except Exception:  # the registry is best-effort introspection
+            extra = None
+        if isinstance(extra, Signature):
+            found.append(extra)
+        elif isinstance(extra, (list, tuple)):
+            found.extend(item for item in extra if isinstance(item, Signature))
+    return tuple(found)
+
+
+def _call_shape_from_signature(method_signature: Signature, mount_point: MountPointSpec) -> MountCallShape | None:
+    parameters = tuple(
+        parameter for parameter in method_signature.parameters.values() if parameter.name != "self"
+    )
+    mount_param_names = {param.name for param in mount_point.params}
+    keyed_names = [param.name for param in mount_point.params if param.keyed]
     positional = [
         parameter
         for parameter in parameters
@@ -308,8 +375,15 @@ def _derive_apply_call_shape(parent_type: type[object], mount_point: MountPointS
     if child_index is None:
         if any(parameter.kind is Parameter.VAR_POSITIONAL for parameter in parameters):
             return MountCallShape(child_first=False, keyword_values=True)
-        return MountCallShape(child_first=True, keyword_values=False)
-    return MountCallShape(child_first=child_index == 0, keyword_values=keyword_values)
+        return None
+    if child_index == 0:
+        following = [parameter.name for parameter in positional[1 : 1 + len(keyed_names)]]
+        if following != keyed_names:
+            return None
+        return MountCallShape(child_first=True, keyword_values=keyword_values)
+    if [parameter.name for parameter in positional[:child_index]] != keyed_names:
+        return None
+    return MountCallShape(child_first=False, keyword_values=keyword_values)
 
 
 def choose_mount_applier(
@@ -617,10 +691,10 @@ def _apply_single_mount(
     value = None if not state.objects else state.objects[0].value
     keyed, named = _mount_call_args(state)
     if call_shape.keyword_values:
-        positional, keywords = keyed, named
+        trailing, keywords = (), named
     else:
-        positional, keywords = (*keyed, *named.values()), {}
-    args = (value, *positional) if call_shape.child_first else (*positional, value)
+        trailing, keywords = tuple(named.values()), {}
+    args = (value, *keyed, *trailing) if call_shape.child_first else (*keyed, value, *trailing)
     getattr(parent, method_name)(*args, **keywords)
 
 
@@ -832,10 +906,20 @@ def _ordered_fallback_method_names(mount_point: MountPointSpec) -> tuple[str | N
 
 
 def _single_mount_detach_method_name(mount_point: MountPointSpec) -> str | None:
+    """The Qt layout detach that frees a single-child cell, when the spec has none.
+
+    The resolver uses the name only if the parent type has it. Keyed (cell)
+    ``setWidget`` / ``setLayout`` mounts, as on ``QFormLayout``, refuse an
+    occupied cell, so they detach with ``removeWidget`` / ``removeItem``.
+    Unkeyed ``setWidget`` / ``setLayout`` (``QScrollArea``, ``QWidget``) keep no
+    detach op: ``QComboBox.removeItem`` and ``QToolBox.removeItem`` take an index.
+    """
+
     apply_name = mount_point.apply_method_name
-    if apply_name == "addWidget":
+    keyed = any(param.keyed for param in mount_point.params)
+    if apply_name == "addWidget" or (keyed and apply_name == "setWidget"):
         return "removeWidget"
-    if apply_name == "addLayout":
+    if apply_name == "addLayout" or (keyed and apply_name == "setLayout"):
         return "removeItem"
     return None
 
