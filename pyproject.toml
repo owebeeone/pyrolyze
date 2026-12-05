@@ -44,7 +44,6 @@ test = [
 ]
 
 [project.scripts]
-pyrolyze-install-import-hook = "pyrolyze.compiler.import_hook_cli:main"
 pyrolyze-import-hook-pth = "pyrolyze.pyrolyze_tools.import_hook_pth:main_cli"
 
 [project.entry-points.pytest11]
@@ -79,12 +78,6 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 src = ["src"]
-
-[tool.ruff.lint]
-# PEP 257: module docstring immediately after ``__future__`` imports; imports follow. Ruff E402 otherwise fires on every import.
-
-[tool.ruff.lint.per-file-ignores]
-"src/pyrolyze/lifecycle.py" = ["E402"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
