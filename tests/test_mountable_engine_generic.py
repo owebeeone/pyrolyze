@@ -709,3 +709,73 @@ def test_mountable_engine_reuses_child_when_selector_changes_mount_bucket() -> N
     assert node.child_nodes[0].mountable is original_child
     assert [child.name for child in host.widget_children] == ["File"]
     assert host.menu_children == []
+
+
+class _FakeClickable:
+    """Minimal mountable with one event and no props."""
+
+
+def test_mountable_engine_public_event_binding_accessors() -> None:
+    """Backends that defer native events or disconnect signals themselves use
+    ``current_event_callback`` / ``forget_events`` instead of engine internals."""
+
+    spec = UiWidgetSpec(
+        kind="FakeClickable",
+        mounted_type_name="tests.test_mountable_engine_generic._FakeClickable",
+        constructor_params=frozendict(),
+        props=frozendict(),
+        methods=frozendict(),
+        child_policy=ChildPolicy.NONE,
+        events=frozendict(
+            {
+                "on_click": UiEventSpec(
+                    name="on_click",
+                    signal_name="clicked",
+                    payload_policy=EventPayloadPolicy.NONE,
+                ),
+            }
+        ),
+        mount_points=frozendict(),
+        default_child_mount_point_name=None,
+        default_attach_mount_point_names=(),
+    )
+    connected: list[object] = []
+
+    def connect_event(mountable: object, _spec: UiEventSpec, _dispatch: Callable[..., None]) -> None:
+        connected.append(mountable)
+
+    engine = MountableEngine({"FakeClickable": spec}, connect_event_signal=connect_event)
+
+    def first() -> None:
+        return None
+
+    def second() -> None:
+        return None
+
+    def mount(handler: Callable[[], None]) -> Any:
+        return engine.mount(
+            UIElement(kind="FakeClickable", props={"on_click": handler}),
+            slot_id=("root", "clickable", 1),
+            call_site_id=902,
+        )
+
+    node = mount(first)
+    widget = node.mountable
+    assert engine.has_event_bindings()
+    assert engine.current_event_callback(widget, "on_click") is first
+    assert engine.current_event_callback(widget, "no_such_event") is None
+    assert engine.current_event_callback(_FakeClickable(), "on_click") is None
+
+    engine.update(node, UIElement(kind="FakeClickable", props={"on_click": second}))
+    assert engine.current_event_callback(widget, "on_click") is second
+    assert connected == [widget]  # updating a handler does not reconnect
+
+    engine.forget_events(widget)
+    assert engine.current_event_callback(widget, "on_click") is None
+    assert not engine.has_event_bindings()
+
+    other = mount(first).mountable
+    assert connected == [widget, other]
+    engine.forget_events()
+    assert engine.current_event_callback(other, "on_click") is None
+    assert not engine.has_event_bindings()

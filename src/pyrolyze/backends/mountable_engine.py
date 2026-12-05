@@ -482,6 +482,42 @@ class MountableEngine:
                 effective_props.update(backfilled)
             self._apply_method(mountable, method, args)
 
+    def current_event_callback(
+        self,
+        mountable: object,
+        event_name: str,
+    ) -> Callable[..., None] | None:
+        """Return the handler bound to ``event_name`` on ``mountable`` now.
+
+        For backends whose ``_event_dispatcher`` defers delivery: resolve the
+        handler when the event is delivered, not when it was connected. Returns
+        ``None`` once ``mountable`` was disposed, replaced or forgotten.
+        """
+
+        if self._event_mountables.get(id(mountable)) is not mountable:
+            return None
+        return self._event_callbacks.get(id(mountable), {}).get(event_name)
+
+    def forget_events(self, mountable: object | None = None) -> None:
+        """Drop the event bookkeeping of ``mountable``, or of every mountable.
+
+        Backends call this when they disconnect native signals themselves, so a
+        later mount of the same object connects its events again.
+        """
+
+        if mountable is not None:
+            self._forget_mountable_events(mountable)
+            return
+        self._event_mountables.clear()
+        self._event_callbacks.clear()
+        self._event_widget_specs.clear()
+        self._connected_events.clear()
+
+    def has_event_bindings(self) -> bool:
+        """Return whether any mountable still has event bookkeeping."""
+
+        return bool(self._event_mountables or self._event_callbacks or self._connected_events)
+
     def _apply_mount_events(
         self,
         mountable: object,
