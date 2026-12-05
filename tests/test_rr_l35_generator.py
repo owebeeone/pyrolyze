@@ -61,8 +61,12 @@ def test_environment_is_recorded_but_not_part_of_the_identity() -> None:
 
 
 def test_generation_environment_records_the_tk_binding() -> None:
-    pytest.importorskip("tkinter")
-    assert set(generation_environment("tkinter")) == {"python", "tk"}
+    tkinter = pytest.importorskip("tkinter")
+    try:
+        environment = generation_environment("tkinter")
+    except tkinter.TclError as exc:  # as the Tk backend tests: a broken Tcl install skips
+        pytest.skip(f"Tcl interpreter unavailable: {exc}")
+    assert set(environment) == {"python", "tk"}
 
 
 def test_generation_environment_records_the_pyside6_binding() -> None:
