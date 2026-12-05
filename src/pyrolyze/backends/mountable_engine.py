@@ -103,9 +103,16 @@ class MountableEngine:
         self._capture_placement = capture_placement
         self._restore_placement = restore_placement
         self._dispose_mountable = dispose_mountable
+        # Event bookkeeping is keyed by ``id(mountable)``; ``_event_mountables``
+        # holds the mountable itself, so an id is never reused while it has
+        # entries, and every lookup checks that the id still names that object.
         self._event_callbacks: dict[int, dict[str, Callable[..., None] | None]] = {}
         self._event_widget_specs: dict[int, UiWidgetSpec] = {}
         self._connected_events: set[tuple[int, str]] = set()
+        self._event_mountables: dict[int, object] = {}
+        # One frame per ``_mount_children`` call: mountables replaced in place
+        # whose disposal waits until that parent has re-applied its mount states.
+        self._deferred_disposals: list[list[object]] = []
 
     def mount(
         self,
@@ -239,8 +246,16 @@ class MountableEngine:
         node: MountedMountableNode,
         replacement: MountedMountableNode,
     ) -> None:
+        """Swap ``replacement``'s mountable and subtree into ``node``.
+
+        The old children were not reused by the replacement, so their subtrees
+        are disposed. The old mountable is disposed only after the parent has
+        re-applied its mount states (which still name it), or at once when
+        ``node`` is a root.
+        """
+
         old_mountable = node.mountable
-        old_event_names = tuple(node.spec.events)
+        old_children = node.child_nodes
         placement = (
             None if self._capture_placement is None else self._capture_placement(old_mountable)
         )
@@ -250,14 +265,16 @@ class MountableEngine:
         node.mountable = replacement.mountable
         node.effective_props = replacement.effective_props
         node.child_nodes = replacement.child_nodes
+        node.mount_states = replacement.mount_states
         if self._restore_placement is not None:
             self._restore_placement(node.mountable, placement)
-        if self._dispose_mountable is not None:
+        for child in old_children:
+            self._dispose_node_subtree(child)
+        self._forget_mountable_events(old_mountable)
+        if self._deferred_disposals:
+            self._deferred_disposals[-1].append(old_mountable)
+        elif self._dispose_mountable is not None:
             self._dispose_mountable(old_mountable)
-        self._event_callbacks.pop(id(old_mountable), None)
-        self._event_widget_specs.pop(id(old_mountable), None)
-        for event_name in old_event_names:
-            self._connected_events.discard((id(old_mountable), event_name))
 
     def _spec_for(self, kind: str) -> UiWidgetSpec:
         spec = self._mountable_specs.get(kind)
@@ -444,6 +461,9 @@ class MountableEngine:
     ) -> None:
         if not spec.events:
             return
+        if self._event_mountables.get(id(mountable)) is not mountable:
+            self._forget_event_id(id(mountable))
+            self._event_mountables[id(mountable)] = mountable
         callbacks = self._event_callbacks.setdefault(id(mountable), {})
         for event_name, event_spec in spec.events.items():
             callback = effective_props.get(event_name)
@@ -474,6 +494,8 @@ class MountableEngine:
         event_spec: UiEventSpec,
     ) -> Callable[..., None]:
         def dispatch(*args: Any) -> None:
+            if self._event_mountables.get(id(mountable)) is not mountable:
+                return
             callback = self._event_callbacks.get(id(mountable), {}).get(event_spec.name)
             if callback is None:
                 return
@@ -572,6 +594,29 @@ class MountableEngine:
     ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
         if not children and not old_mount_states and not old_child_nodes:
             return [], {}
+        self._deferred_disposals.append([])
+        try:
+            return self._mount_children_in_frame(
+                parent,
+                spec,
+                children,
+                parent_slot_id=parent_slot_id,
+                old_child_nodes=old_child_nodes,
+                old_mount_states=old_mount_states,
+            )
+        finally:
+            self._dispose_deferred(self._deferred_disposals.pop())
+
+    def _mount_children_in_frame(
+        self,
+        parent: object,
+        spec: UiWidgetSpec,
+        children: tuple[EmittedNode, ...],
+        *,
+        parent_slot_id: Any | None,
+        old_child_nodes: list[MountedMountableNode] | None,
+        old_mount_states: Mapping[tuple[object, ...], MountState] | None,
+    ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
         natural_inputs = self._build_natural_mount_inputs(children)
         routed_inputs = self._build_mount_advert_dag(spec, natural_inputs)
         flattened_children = self._flatten_native_mount_attachments(spec, routed_inputs)
@@ -906,11 +951,29 @@ class MountableEngine:
         for child in node.child_nodes:
             self._dispose_node_subtree(child)
         mountable = node.mountable
-        self._event_callbacks.pop(id(mountable), None)
-        self._event_widget_specs.pop(id(mountable), None)
-        for event_name in node.spec.events:
-            self._connected_events.discard((id(mountable), event_name))
+        self._forget_mountable_events(mountable)
         if self._dispose_mountable is not None:
+            self._dispose_mountable(mountable)
+
+    def _forget_mountable_events(self, mountable: object) -> None:
+        """Drop the event bookkeeping of ``mountable``."""
+
+        key = id(mountable)
+        if self._event_mountables.get(key, mountable) is not mountable:
+            return  # the id now names a live object that registered after it
+        self._forget_event_id(key)
+
+    def _forget_event_id(self, key: int) -> None:
+        self._event_mountables.pop(key, None)
+        callbacks = self._event_callbacks.pop(key, None) or {}
+        spec = self._event_widget_specs.pop(key, None)
+        for event_name in (*callbacks, *(() if spec is None else spec.events)):
+            self._connected_events.discard((key, event_name))
+
+    def _dispose_deferred(self, mountables: list[object]) -> None:
+        if self._dispose_mountable is None:
+            return
+        for mountable in mountables:
             self._dispose_mountable(mountable)
 
     def _build_mount_states(

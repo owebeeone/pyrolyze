@@ -261,3 +261,87 @@ def test_eng1_tk_grid_app_example_second_frame_fills_and_expands() -> None:
     finally:
         ctx.close_app_contexts()
         host.close()
+
+
+# ===================================================================== ENG-3
+
+
+def test_eng3_tk_create_only_remount_inside_grid_cell(tk: Any, tk_root: Any) -> None:
+    import tkinter
+
+    variable = tkinter.StringVar(tk_root, "a")
+
+    def tree(value: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            M("grid", E("tkinter_OptionMenu", "om", variable=variable, value=value), row=0, column=0),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("a"))
+    first = node.widget.grid_slaves()[0]
+    tk.update(node, tree("b"))
+    (menu,) = node.widget.grid_slaves()
+    assert menu is not first
+    assert not first.winfo_exists()
+    assert (int(menu.grid_info()["row"]), int(menu.grid_info()["column"])) == (0, 0)
+
+
+def test_eng3_tk_container_replaced_in_place_then_identical_rerender(tk: Any, tk_root: Any) -> None:
+    def tree(kind: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            E(kind, "panel", M("grid", _tk_label("x"), row=0, column=0)),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("tkinter_Frame"))
+    tk.update(node, tree("tkinter_LabelFrame"))
+    tk.update(node, tree("tkinter_LabelFrame"))
+    (panel,) = node.widget.pack_slaves()
+    assert panel.winfo_class() == "Labelframe"
+    assert [str(label.cget("text")) for label in panel.grid_slaves()] == ["x"]
+
+
+def test_eng3_qt_container_flips_keep_clicks_and_callbacks(qt: Any, qapp: Any) -> None:
+    clicks: list[str] = []
+    names = ("a", "b", "c", "d")
+
+    def tree(kind: str) -> UIElement:
+        return E(
+            "QWidget",
+            "root",
+            E(
+                "QVBoxLayout",
+                "outer",
+                E(
+                    kind,
+                    "box",
+                    E(
+                        "QVBoxLayout",
+                        "inner",
+                        *(
+                            E("QPushButton", name, text=name, on_clicked=lambda _checked=False, n=name: clicks.append(n))
+                            for name in names
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    node = qt.mount(tree("QGroupBox"))
+    flips = 60
+    for index in range(flips):
+        qt.update(node, tree("QFrame" if index % 2 == 0 else "QGroupBox"))
+        qapp.processEvents()
+        box = node.widget.layout().itemAt(0).widget()
+        buttons = [box.layout().itemAt(i).widget() for i in range(box.layout().count())]
+        assert [button.text() for button in buttons] == list(names)
+        for button in buttons:
+            button.click()
+    assert len(clicks) == flips * len(names)
+    engine = qt._engine
+    assert len(engine._event_callbacks) == len(names)
+    assert len(engine._connected_events) == len(names)
