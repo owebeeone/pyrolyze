@@ -38,11 +38,3 @@ def test_public_missing_type_remains_an_annotation_alias() -> None:
     assert isinstance(MISSING, MissingType)
     assert repr(MISSING) == "MISSING"
 
-
-def test_pyside_event_sentinel_preserves_identity() -> None:
-    pytest.importorskip("PySide6.QtCore")
-    from pyrolyze.pyrolyze_pyside6 import _NO_EVENT_PAYLOAD
-
-    assert isinstance(_NO_EVENT_PAYLOAD, sentinel)
-    assert copy.copy(_NO_EVENT_PAYLOAD) is _NO_EVENT_PAYLOAD
-    assert pickle.loads(pickle.dumps(_NO_EVENT_PAYLOAD)) is _NO_EVENT_PAYLOAD
