@@ -1,4 +1,4 @@
-﻿"""Import-hook integration for PyRolyze source transformation."""
+"""Import-hook integration for PyRolyze source transformation."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from .importer import (
     PersistentArtifactCache,
     compute_source_fingerprint,
     read_source_head,
-    should_transform,
     source_head_has_pyrolyze_marker,
     write_bytes_atomic,
 )
@@ -40,12 +39,6 @@ _CACHE_DIR_ENV = "PYROLYZE_CACHE_DIR"
 _INSTALLED_FINDER: "PyRolyzeFinder | None" = None
 # Compilers whose code the hook builds itself from the kernel's lowered AST.
 _KERNEL_COMPILERS: frozenset[Callable[..., Any]] = frozenset({compile_source, compile_source_with_env})
-
-
-def _raw_source_has_pyrolyze_marker(source: str) -> bool:
-    """Match the ``#@pyrolyze`` eligibility rule on decoded source."""
-
-    return should_transform(module_name="", file_path="", source_text=source)
 
 
 class _PyRolyzeLoader(importlib.abc.SourceLoader):
@@ -145,7 +138,7 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         return compile(transformed_source, path, "exec", dont_inherit=True)
 
     def _code_for_source(self, source_bytes: bytes, *, transformer_fingerprint: str) -> Any:
-        bytecode_path = _hook_bytecode_path(self._path)
+        bytecode_path = hook_bytecode_path(self._path)
         key = _bytecode_key(
             source_bytes,
             module_name=self._fullname,
@@ -415,9 +408,6 @@ def hook_bytecode_path(source_path: str) -> str | None:
     return f"{stem}{_HOOK_BYTECODE_SUFFIX}{suffix}"
 
 
-_hook_bytecode_path = hook_bytecode_path
-
-
 def _bytecode_key(source_bytes: bytes, *, module_name: str, transformer_fingerprint: str) -> bytes:
     digest = hashlib.sha256()
     digest.update(f"{module_name}\0{transformer_fingerprint}\0".encode("utf-8"))
@@ -563,15 +553,6 @@ def _read_spec_source_head(spec: importlib.machinery.ModuleSpec) -> list[bytes] 
         return None
 
 
-
-def _get_code_from_loader(loader: importlib.abc.Loader, fullname: str) -> Any:
-    if hasattr(loader, "get_code"):
-        code = loader.get_code(fullname)  # type: ignore[call-arg]
-        if code is not None:
-            return code
-    raise ImportError(f"Unable to load module code for '{fullname}' via delegated loader.")
-
-
 def _invoke_compiler(
     compiler_fn: Callable[..., Any],
     source: str,
@@ -595,23 +576,13 @@ def install_startup_import_hook() -> None:
     _install_finder()
 
 
-def uninstall_startup_import_hook() -> None:
-    """Remove the source-transform startup hook used by ``#@pyrolyze`` modules."""
-
-    uninstall_import_hook()
-
-
-PyrolyzeLoader = _PyRolyzeLoader
 PyrolyzeMetaPathFinder = PyRolyzeFinder
 
 
 __all__ = [
-    "PyrolyzeLoader",
     "PyrolyzeMetaPathFinder",
     "PyRolyzeFinder",
-    "_raw_source_has_pyrolyze_marker",
     "install_import_hook",
     "install_startup_import_hook",
     "uninstall_import_hook",
-    "uninstall_startup_import_hook",
 ]
