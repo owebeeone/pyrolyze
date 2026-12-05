@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if removed ``pyrolyze.backends.common`` paths reappear (Phase 6.3).
+"""Fail if the deleted ``pyrolyze.backends.common`` package is imported again.
 
 Uses AST so docstrings and comments are not false positives. Run from the
 ``pyrolyze`` repository root::

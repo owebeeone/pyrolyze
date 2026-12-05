@@ -8,15 +8,11 @@ clear which UI-interface families currently exist in the repository.
 
 ## Short answer
 
-The common UI-interface name in this repository is:
+There is no shared "common" UI-interface class: the semantic v1 helpers
+(`section`, `row`, `button`, ...) are plain functions in `pyrolyze.ui`.
 
-- `CoreUiLibrary`
+Today there are four relevant UI-interface or backend-library families:
 
-Today there are five relevant UI-interface or backend-library families:
-
-- `CoreUiLibrary`
-  - shared semantic/common surface
-  - shipped under `src/pyrolyze/backends/common/`
 - `PySide6UiLibrary`
   - generated native PySide6 surface
   - shipped under `src/pyrolyze/backends/pyside6/`
@@ -43,7 +39,6 @@ Schema types:
 
 Shipped backend UI interfaces:
 
-- [src/pyrolyze/backends/common/generated_library.py](../../src/pyrolyze/backends/common/generated_library.py)
 - [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
 - [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
 - [src/pyrolyze/backends/dearpygui/generated_library.py](../../src/pyrolyze/backends/dearpygui/generated_library.py)
@@ -85,7 +80,7 @@ The intended meaning is:
 
 - `UiInterface.name`
   - human-readable library/interface name
-  - examples: `CoreUiLibrary`, `PySide6UiLibrary`
+  - examples: `PySide6UiLibrary`, `TkinterUiLibrary`
 - `UiInterface.owner`
   - the class that owns the interface
   - usually set by `@ui_interface`
@@ -96,7 +91,7 @@ The intended meaning is:
 
 - `UiInterfaceEntry.public_name`
   - the public authored name
-  - examples: `button`, `CQPushButton`
+  - examples: `CQPushButton`, `CButton`
 - `UiInterfaceEntry.kind`
   - the emitted/native kind string that downstream runtime and backend code
     resolve
@@ -112,33 +107,13 @@ The result is a class that provides:
 - `UI_INTERFACE`
   - structured manifest for compiler/runtime use
 - public component methods or functions
-  - examples: `CoreUiLibrary.button`, `PySide6UiLibrary.CQPushButton`
+  - examples: `PySide6UiLibrary.CQPushButton`, `TkinterUiLibrary.CButton`
 
 Those public callables are the authored entry points, while `UI_INTERFACE`
 provides the explicit schema that tools and runtime code can inspect.
 
 
 ## Current interface families
-
-### `CoreUiLibrary`
-
-Location:
-
-- [src/pyrolyze/backends/common/generated_library.py](../../src/pyrolyze/backends/common/generated_library.py)
-
-Purpose:
-
-- provide the common semantic/frozen surface:
-  - `section`
-  - `row`
-  - `badge`
-  - `button`
-  - `text_field`
-  - `toggle`
-  - `select_field`
-
-This is the “common one” now living under `backends/`.
-
 
 ### `PySide6UiLibrary`
 
@@ -207,7 +182,7 @@ Current locations:
 
 So the repository currently has:
 
-- shipped backend trees under `src/pyrolyze/backends/` for common, PySide6,
+- shipped backend trees under `src/pyrolyze/backends/` for PySide6,
   tkinter, and DearPyGui (the latter with an optional runtime dependency)
 - one testing-only UI interface (`Hydo`) for fake-platform verification
 
@@ -289,7 +264,7 @@ Current regression coverage:
 
 - [tests/test_generated_backend_libraries.py](../../tests/test_generated_backend_libraries.py)
 
-That test verifies that `CoreUiLibrary`, `PySide6UiLibrary`, and
+That test verifies that `PySide6UiLibrary` and
 `TkinterUiLibrary` import cleanly and expose real `UiInterface` manifests.
 
 DearPyGui is covered separately (for example
