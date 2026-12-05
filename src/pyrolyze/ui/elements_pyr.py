@@ -12,8 +12,6 @@ from __future__ import annotations
 # - Imported helper detection currently relies on runtime metadata
 #   (`_pyrolyze_meta`) being present at import time.
 #
-# For author-style reference syntax, see `elements.py` in this same package.
-#
 
 from pyrolyze.api import (
     CallFromNonPyrolyzeContext,

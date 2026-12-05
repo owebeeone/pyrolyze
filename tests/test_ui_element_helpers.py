@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from pyrolyze.compiler import emit_transformed_source, load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof
 
@@ -21,16 +19,6 @@ def test_ui_element_helpers_export_component_refs_for_core_kinds() -> None:
     for helper in helpers:
         assert hasattr(helper, "_pyrolyze_meta"), helper.__name__
         assert helper.__module__ == "pyrolyze.ui.elements_pyr"
-
-
-def test_ui_element_source_mirror_is_regular_pyrolyze_syntax() -> None:
-    from pyrolyze import ui
-
-    source_path = Path(ui.__file__).with_name("elements.py")
-    source = source_path.read_text(encoding="utf-8")
-
-    assert "@pyrolyze" in source
-    assert "def section(" in source
 
 
 def test_compiler_lowers_imported_ui_helpers_and_runtime_emits_expected_tree() -> None:
