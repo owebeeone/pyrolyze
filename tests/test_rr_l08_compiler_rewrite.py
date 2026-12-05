@@ -495,3 +495,40 @@ def comp(a):
     render(ctx, dirtyof(a=True), 1)
     render(ctx, dirtyof(a=True), 2)
     assert [node.props["text"] for node in ctx.committed_ui()] == [21]
+
+
+# CMP-8: positional-only parameters keep their defaults.
+
+
+def test_cmp8_positional_only_parameters_render() -> None:
+    body = """
+@pyrolyze
+def child(a="A", /, b="B", *args, c, d="D", **kw):
+    label(f"{a}{b}{c}{d}{len(args)}{len(kw)}")
+
+@pyrolyze
+def comp(x):
+    child(c=x)
+    child(x, c="c")
+    child(x, x, 1, 2, c="c", d=x, e=3)
+"""
+    seen = _render_passes(body, [({"x": True}, ("1",)), ({"x": True}, ("2",))])
+    assert seen == [["AB1D00", "1BcD00", "11c121"], ["AB2D00", "2BcD00", "22c221"]]
+
+
+def test_cmp8_positional_only_receiver_of_a_method_component() -> None:
+    body = """
+class View:
+    @pyrolyze
+    def row(self, text="T", /):
+        label(text)
+
+@pyrolyze
+def comp(x):
+    pass
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_posonly_method")
+    view_cls = namespace["View"]
+    ctx = RenderContext()
+    view_cls.row._pyrolyze_meta._func(view_cls(), ctx, dirtyof(text=True), "hi")
+    assert [node.props["text"] for node in ctx.committed_ui()] == ["hi"]

@@ -213,11 +213,16 @@ def _is_packed_native_factory(
 
 
 def _function_parameter_names(function: ast.FunctionDef, *, qual_prefix: str) -> tuple[str, ...]:
-    args = list(function.args.args)
-    if _method_kind(function, qual_prefix=qual_prefix) in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*function.args.posonlyargs, *args, *function.args.kwonlyargs]
-    return tuple(argument.arg for argument in source_args)
+    return tuple(argument.arg for argument in _source_parameters(function, qual_prefix=qual_prefix))
+
+
+def _source_parameters(function: ast.FunctionDef, *, qual_prefix: str) -> list[ast.arg]:
+    """Named parameters a caller supplies: the method receiver is dropped
+    from whichever positional list holds it."""
+    positional = [*function.args.posonlyargs, *function.args.args]
+    if _method_kind(function, qual_prefix=qual_prefix) in {"instance", "class"} and positional:
+        positional = positional[1:]
+    return [*positional, *function.args.kwonlyargs]
 
 
 def _next_call_site_id(shared: _LoweringShared) -> int:
@@ -1821,12 +1826,15 @@ def _param_dirty_keywords(
     dirty_keywords: list[ast.keyword] = []
     covered: set[str] = set()
     spread_dirt: list[ast.expr] = []
+    # Surplus positionals go to ``*args``; they must not land on a
+    # keyword-only name that is also passed by keyword.
+    keyword_names = {keyword.arg for keyword in call.keywords if keyword.arg is not None}
     for index, arg in enumerate(call.args):
         arg_dirt = _dirty_expr_for_value(arg, state.dirty_by_name, state.local_names)
         if spread_dirt or isinstance(arg, ast.Starred):
             spread_dirt.append(arg_dirt)
             continue
-        if index < len(param_names):
+        if index < len(param_names) and param_names[index] not in keyword_names:
             covered.add(param_names[index])
             dirty_keywords.append(ast.keyword(arg=param_names[index], value=arg_dirt))
     for keyword in call.keywords:
@@ -2014,17 +2022,23 @@ def _private_args_for_component(
             kwarg=ast.arg(arg="kwds"),
             defaults=[],
         )
-        if method_kind in {"instance", "class"} and original.args.args:
-            args.args = [copy.deepcopy(original.args.args[0]), ctx_arg, dirty_arg]
+        positional = [*original.args.posonlyargs, *original.args.args]
+        if method_kind in {"instance", "class"} and positional:
+            args.args = [copy.deepcopy(positional[0]), ctx_arg, dirty_arg]
         else:
             args.args = [ctx_arg, dirty_arg]
         return args
 
     args = copy.deepcopy(original.args)
-    if method_kind in {"instance", "class"} and args.args:
-        args.args = [args.args[0], ctx_arg, dirty_arg, *args.args[1:]]
+    # Insert after the receiver, at the head of whichever positional list
+    # holds it. Defaults align from the end, so they stay on their names.
+    has_receiver = method_kind in {"instance", "class"} and bool(args.posonlyargs or args.args)
+    if args.posonlyargs:
+        head = args.posonlyargs[:1] if has_receiver else []
+        args.posonlyargs = [*head, ctx_arg, dirty_arg, *args.posonlyargs[len(head):]]
     else:
-        args.args = [ctx_arg, dirty_arg, *args.args]
+        head = args.args[:1] if has_receiver else []
+        args.args = [*head, ctx_arg, dirty_arg, *args.args[len(head):]]
     return args
 
 
@@ -2096,14 +2110,9 @@ def _initial_dirty_map(
     *,
     qual_prefix: str,
 ) -> dict[str, ast.expr]:
-    method_kind = _method_kind(component, qual_prefix=qual_prefix)
-    args = list(component.args.args)
-    if method_kind in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*component.args.posonlyargs, *args, *component.args.kwonlyargs]
     return {
         argument.arg: _dm_bind_attr(argument.arg)
-        for argument in source_args
+        for argument in _source_parameters(component, qual_prefix=qual_prefix)
     }
 
 
@@ -2156,12 +2165,7 @@ def _runtime_global_name(name: str) -> ast.Subscript:
 
 def _component_parameter_names(component: ComponentTransformPlan) -> tuple[str, ...]:
     qual_prefix = component.public_name.rpartition(".")[0]
-    node = component.node
-    args = list(node.args.args)
-    if _method_kind(node, qual_prefix=qual_prefix) in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*node.args.posonlyargs, *args, *node.args.kwonlyargs]
-    return tuple(argument.arg for argument in source_args)
+    return _function_parameter_names(component.node, qual_prefix=qual_prefix)
 
 
 def _parameter_callable_kinds(component: ast.FunctionDef) -> dict[str, str]:
@@ -2536,16 +2540,11 @@ def _scope_bound_names(statements: list[ast.stmt]) -> list[str]:
 
 def _component_local_names(component: ast.FunctionDef, *, qual_prefix: str) -> frozenset[str]:
     arguments = component.args
-    positional = list(arguments.args)
-    if _method_kind(component, qual_prefix=qual_prefix) in {"instance", "class"} and positional:
-        # The receiver is the component's identity, not a reactive input.
-        positional = positional[1:]
+    # The receiver is the component's identity, not a reactive input.
     names = {
         argument.arg
         for argument in [
-            *arguments.posonlyargs,
-            *positional,
-            *arguments.kwonlyargs,
+            *_source_parameters(component, qual_prefix=qual_prefix),
             *([arguments.vararg] if arguments.vararg is not None else []),
             *([arguments.kwarg] if arguments.kwarg is not None else []),
         ]
