@@ -51,6 +51,21 @@ class AppContextStore:
         self._creation_order.append(key)
         return created
 
+    def provide(self, key: AppContextKey[T], value: T) -> T:
+        """Store ``value`` for ``key`` instead of calling the key's factory.
+
+        The value joins the creation order, so ``close_all()`` passes it to
+        ``key.close`` like a created value. Raises ``RuntimeError`` if the
+        store is closed and ``ValueError`` if ``key`` already has a value.
+        """
+        if self._closed:
+            raise RuntimeError("app context store is closed")
+        if key in self._values:
+            raise ValueError(f"app context key {key.debug_name!r} already has a value")
+        self._values[key] = value
+        self._creation_order.append(key)
+        return value
+
     def has(self, key: AppContextKey[Any]) -> bool:
         return key in self._values
 

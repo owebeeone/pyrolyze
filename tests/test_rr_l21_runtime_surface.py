@@ -98,3 +98,42 @@ def test_runtime_context_exports_only_its_declared_names() -> None:
         assert leaked not in public
     assert not hasattr(context, "__PYROLYZE_CONTEXT_IMPLEMENTATION__")
     assert context.PlainCallRuntimeContext is context.SlotRuntimeContext
+
+
+# AppContextStore.provide: a public way to supply a key's value.
+
+
+def test_app_context_store_provide_supplies_value_without_factory() -> None:
+    from pyrolyze.runtime import AppContextKey, AppContextStore
+
+    closed: list[str] = []
+
+    def factory(_host: object | None) -> str:
+        raise AssertionError("factory must not run for a provided value")
+
+    first = AppContextKey("first", factory=lambda _host: "made", close=lambda v: closed.append(v))
+    provided = AppContextKey("provided", factory=factory, close=lambda v: closed.append(v))
+    store = AppContextStore()
+
+    assert store.get(first) == "made"
+    assert store.provide(provided, "given") == "given"
+    assert store.has(provided)
+    assert store.get(provided) == "given"
+
+    store.close_all()
+    assert closed == ["given", "made"]
+
+
+def test_app_context_store_provide_rejects_existing_value_and_closed_store() -> None:
+    from pyrolyze.runtime import AppContextKey, AppContextStore
+
+    key = AppContextKey("key", factory=lambda _host: "made")
+    store = AppContextStore()
+    store.get(key)
+    with pytest.raises(ValueError, match="already has a value"):
+        store.provide(key, "other")
+    assert store.get(key) == "made"
+
+    store.close_all()
+    with pytest.raises(RuntimeError, match="closed"):
+        store.provide(AppContextKey("late", factory=lambda _host: None), 1)
