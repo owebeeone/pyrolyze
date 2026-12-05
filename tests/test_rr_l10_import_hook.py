@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -187,3 +188,126 @@ def test_cmp4_traceback_points_at_authored_line(run_probe) -> None:
             print(traceback.extract_tb(exc.__traceback__)[-1].lineno)
     """
     assert _assert_ok(run_probe(probe)).strip() == "8"
+
+
+# --- CMP-12: cache writes are atomic and a damaged cache never breaks an import
+
+
+class _SourceDelegate:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def get_source(self, fullname: str) -> str:
+        del fullname
+        return self._path.read_text(encoding="utf-8")
+
+
+def _load_with_hook(path: Path, compiler_fn) -> ModuleType:
+    from pyrolyze import import_hook
+    from pyrolyze.importer import BytecodeCache
+
+    loader = import_hook._PyRolyzeLoader(
+        fullname=path.stem,
+        path=str(path),
+        delegate=_SourceDelegate(path),  # type: ignore[arg-type]
+        compiler_fn=compiler_fn,
+        cache=BytecodeCache(),
+    )
+    module = ModuleType(path.stem)
+    module.__file__ = str(path)
+    loader.exec_module(module)
+    return module
+
+
+def _text_compiler(calls: list[str]):
+    def compiler(src: str, *, module_name: str, filename: str) -> SimpleNamespace:
+        del filename
+        calls.append(module_name)
+        return SimpleNamespace(transformed_source=src.replace("VALUE = 1", "VALUE = 42"))
+
+    return compiler
+
+
+def _hook_bytecode_files(path: Path) -> list[Path]:
+    return sorted((path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"))
+
+
+def test_cmp12_truncated_bytecode_body_is_recompiled(monkeypatch, tmp_path: Path) -> None:
+    from pyrolyze import import_hook
+
+    monkeypatch.setattr(import_hook.kernel_loader, "active_transformer_fingerprint", lambda: "stable")
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    path = tmp_path / "cmp12_truncated.py"
+    path.write_text("#@pyrolyze\nVALUE = 1\nOTHER = 'x' * 3\n", encoding="utf-8")
+    calls: list[str] = []
+
+    assert _load_with_hook(path, _text_compiler(calls)).VALUE == 42
+    (pyc,) = _hook_bytecode_files(path)
+    data = pyc.read_bytes()
+    # A racing reader or a killed writer: the header is intact, the body is short.
+    pyc.write_bytes(data[: len(data) - 8])
+
+    assert _load_with_hook(path, _text_compiler(calls)).VALUE == 42
+    assert calls == ["cmp12_truncated", "cmp12_truncated"]
+    # The damaged file was replaced, so the next import is warm again.
+    assert _load_with_hook(path, _text_compiler(calls)).VALUE == 42
+    assert len(calls) == 2
+
+
+def test_cmp12_bytecode_is_written_through_a_temporary_file(monkeypatch, tmp_path: Path) -> None:
+    from pyrolyze import import_hook
+
+    monkeypatch.setattr(import_hook.kernel_loader, "active_transformer_fingerprint", lambda: "stable")
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    replaced: list[tuple[str, str]] = []
+    real_replace = os.replace
+
+    def spy_replace(src, dst) -> None:
+        replaced.append((os.fspath(src), os.fspath(dst)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy_replace)
+    path = tmp_path / "cmp12_atomic.py"
+    path.write_text("#@pyrolyze\nVALUE = 1\n", encoding="utf-8")
+
+    _load_with_hook(path, _text_compiler([]))
+
+    (pyc,) = _hook_bytecode_files(path)
+    assert [Path(dst) for _, dst in replaced] == [pyc]
+    assert list(pyc.parent.glob("*.tmp")) == []
+
+
+def test_cmp12_persistent_cache_put_is_atomic_and_tolerates_os_errors(tmp_path: Path) -> None:
+    from pyrolyze.importer import PersistentArtifactCache
+
+    cache = PersistentArtifactCache(cache_dir=tmp_path / "cache")
+    cache.put(module_name="m", cache_key="k", payload={"a": 1})
+    assert cache.get(module_name="m", cache_key="k") == {"a": 1}
+    assert [p.suffix for p in (tmp_path / "cache").iterdir()] == [".pyrolyze-cache"]
+
+    # The directory disappears (cleanup job, read-only volume): no exception.
+    for entry in (tmp_path / "cache").iterdir():
+        entry.unlink()
+    (tmp_path / "cache").rmdir()
+    (tmp_path / "cache").write_text("now a file", encoding="utf-8")
+    cache.put(module_name="m", cache_key="k", payload={"a": 2})
+    assert cache.get(module_name="m", cache_key="k") is None
+
+
+def test_cmp12_unwritable_cache_dir_does_not_break_import_pyrolyze(run_probe, tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where the cache directory should go", encoding="utf-8")
+    _write(run_probe.mods / "cmp12_cached.py", "#@pyrolyze\nVALUE = 7\n")
+    probe = """
+        import pyrolyze
+        import cmp12_cached
+        print(cmp12_cached.VALUE)
+    """
+    proc = run_probe(
+        probe,
+        extra_env={
+            "PYROLYZE_ENABLE_CACHE": "1",
+            "PYROLYZE_CACHE_DIR": str(blocker / "cache"),
+        },
+    )
+    assert _assert_ok(proc).strip() == "7"

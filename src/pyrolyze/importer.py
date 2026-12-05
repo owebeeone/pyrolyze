@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import pickle
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,29 @@ def compute_source_fingerprint(
 ) -> str:
     payload = f"{python_magic}|{mtime}|{transformer_fingerprint}|{source}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+
+def write_bytes_atomic(path: str | os.PathLike[str], data: bytes) -> None:
+    """Write ``data`` to ``path`` so readers see the old file or the whole new one.
+
+    A plain write lets a concurrent reader (pytest-xdist, two app launches) or a
+    killed writer leave a file with a valid header and a short body.
+    """
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(temporary, "wb") as stream:
+            stream.write(data)
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 
@@ -73,8 +98,11 @@ class PersistentArtifactCache:
             "cache_key": cache_key,
             "payload": payload,
         }
-        with cache_path.open("wb") as fh:
-            pickle.dump(record, fh)
+        try:
+            write_bytes_atomic(cache_path, pickle.dumps(record))
+        except OSError:
+            # The cache is an optimisation; a failed write only costs a recompile.
+            return
 
     def get(self, *, module_name: str, cache_key: str) -> Any | None:
         cache_path = self._module_cache_path(module_name)
@@ -111,4 +139,5 @@ __all__ = [
     "PersistentArtifactCache",
     "compute_source_fingerprint",
     "should_transform",
+    "write_bytes_atomic",
 ]

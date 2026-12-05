@@ -21,7 +21,13 @@ from .compiler import (
     lower_plan_to_ast,
 )
 from .compiler.debug import _DUMP_TRANSFORMED_PY_ENV
-from .importer import BytecodeCache, PersistentArtifactCache, compute_source_fingerprint, should_transform
+from .importer import (
+    BytecodeCache,
+    PersistentArtifactCache,
+    compute_source_fingerprint,
+    should_transform,
+    write_bytes_atomic,
+)
 
 
 _ENABLE_IMPORT_HOOK_ENV = "PYROLYZE_ENABLE_IMPORT_HOOK"
@@ -56,6 +62,8 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         self._cache = cache
         self._prepared_artifact: Any | None = None
         self._prepared_transformer_fingerprint: str | None = None
+        self._source_compiled = False
+        self._ignore_bytecode = False
 
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> Any:
         if hasattr(self._delegate, "create_module"):
@@ -67,7 +75,25 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         return self._path
 
     def get_data(self, path: str) -> bytes:
+        if self._ignore_bytecode and path != self._path:
+            raise OSError(f"ignoring unreadable bytecode {path!r}")
         return Path(path).read_bytes()
+
+    def get_code(self, fullname: str) -> Any:
+        self._source_compiled = False
+        try:
+            return super().get_code(fullname)
+        except (EOFError, ValueError, TypeError):
+            # The header checked out but the body did not unmarshal (a short
+            # write or a racing writer). Compile from source; that also
+            # rewrites the damaged file.
+            if self._source_compiled:
+                raise
+        self._ignore_bytecode = True
+        try:
+            return super().get_code(fullname)
+        finally:
+            self._ignore_bytecode = False
 
     def path_stats(self, path: str) -> dict[str, Any]:
         stat = os.stat(path)
@@ -84,9 +110,7 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
 
     def set_data(self, path: str, data: bytes) -> None:
         try:
-            target = Path(path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            write_bytes_atomic(path, data)
         except OSError:
             return
 
@@ -100,6 +124,7 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
     ) -> Any:
         # Python 3.15's SourceLoader.get_code also passes the module name.
         del fullname, _optimize
+        self._source_compiled = True
         source = importlib.util.decode_source(data)
         transformer_fingerprint = self._prepared_transformer_fingerprint
         lowers_in_kernel = self._compiler_fn in _KERNEL_COMPILERS
@@ -300,7 +325,11 @@ def _install_finder(
         effective_cache = cache
         if effective_cache is None and _is_truthy(os.getenv(_ENABLE_CACHE_ENV, "")):
             cache_dir = os.getenv(_CACHE_DIR_ENV, ".pyrolyze_cache")
-            effective_cache = PersistentArtifactCache(cache_dir=cache_dir)
+            try:
+                effective_cache = PersistentArtifactCache(cache_dir=cache_dir)
+            except OSError:
+                # An unwritable cache location must not break ``import pyrolyze``.
+                effective_cache = None
 
         _INSTALLED_FINDER = PyRolyzeFinder(
             compiler_fn=compiler_fn,
