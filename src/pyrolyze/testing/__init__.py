@@ -1,4 +1,10 @@
-"""Reusable testing helpers and fake toolkits for PyRolyze tests."""
+"""Reusable testing helpers and fake toolkits for PyRolyze tests.
+
+Provisional API: ``pyrolyze.testing`` and its submodules ship in the wheel so
+backend packages can reuse them in their own tests, but they are not part of
+PyRolyze's stable public API. They may change or be removed in any release
+without a deprecation period.
+"""
 
 from .hydo import (
     HYDO_MOUNTABLE_SPECS,

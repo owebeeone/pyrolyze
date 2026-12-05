@@ -6,18 +6,18 @@ from pyrolyze.api import UIElement
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof
 from pyrolyze.runtime.context import ContextBase
-from pyrolyze_testsupport import pyrolize_test_native
+from tests.testsupport import pyrolyze_test_native
 from pyrolyze.visitor import capture_context_graph, compare_context_graphs
 
 
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def section(ctx: ContextBase, title: str) -> None:
     ctx.call_native(UIElement, kind="section", props={"title": title})
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def badge(ctx: ContextBase, text: str) -> None:
     ctx.call_native(UIElement, kind="badge", props={"text": text})
 

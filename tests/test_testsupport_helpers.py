@@ -3,13 +3,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 import inspect
 
-from pyrolyze_testsupport import pyrolize_test_native, pyrolize_test_wrap
+from tests.testsupport import pyrolyze_test_native, pyrolyze_test_wrap
 
 
-def test_pyrolize_test_wrap_preserves_public_signature_and_attaches_runtime_metadata() -> None:
+def test_pyrolyze_test_wrap_preserves_public_signature_and_attaches_runtime_metadata() -> None:
     calls: list[tuple[object, ...]] = []
 
-    @pyrolize_test_wrap
+    @pyrolyze_test_wrap
     def badge(text: str, *, tone: str = "info") -> None:
         calls.append((text, tone))
 
@@ -27,7 +27,7 @@ def test_pyrolize_test_wrap_preserves_public_signature_and_attaches_runtime_meta
     assert calls == [("Hello", "warn"), ("Direct", "info")]
 
 
-def test_pyrolize_test_native_preserves_signature_and_forwards_runtime_context() -> None:
+def test_pyrolyze_test_native_preserves_signature_and_forwards_runtime_context() -> None:
     calls: list[tuple[object, ...]] = []
 
     class _FakeCtx:
@@ -35,7 +35,7 @@ def test_pyrolize_test_native_preserves_signature_and_forwards_runtime_context()
         def pass_scope(self):
             yield self
 
-    @pyrolize_test_native
+    @pyrolyze_test_native
     def badge(ctx: object, text: str, *, tone: str = "info") -> None:
         calls.append((ctx, text, tone))
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pyrolyze.api import MountSelector, PyrolyzeMountAdvertisement, UIElement, advertise_mount
 from pyrolyze.runtime import ModuleRegistry, RenderContext, SlotId, dirtyof
 from pyrolyze.runtime.context import ContextBase
-from pyrolyze_testsupport import pyrolize_test_native
+from tests.testsupport import pyrolyze_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 
 
@@ -17,7 +17,7 @@ _SECOND_TEXT_SLOT = SlotId(_MODULE_ID, 4, line_no=13)
 _SECOND_ADVERT_SLOT = SlotId(_MODULE_ID, 5, line_no=14)
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_section(ctx: ContextBase, title: str) -> None:
     ctx.call_native(
         UIElement,
@@ -25,7 +25,7 @@ def _pyr_section(ctx: ContextBase, title: str) -> None:
         props={"title": title},
     )
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_text(ctx: ContextBase, value: str) -> None:
     ctx.call_native(
         UIElement,

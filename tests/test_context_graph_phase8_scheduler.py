@@ -18,7 +18,7 @@ from pyrolyze.runtime.context import (
     dirtyof,
 )
 from pyrolyze.runtime.trace import TraceChannel, TraceRecord, configure_trace, reset_trace
-from pyrolyze_testsupport import pyrolize_test_native
+from tests.testsupport import pyrolyze_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 
 
@@ -68,7 +68,7 @@ class _AsyncHandle:
         self.cancelled = True
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_button(ctx: ContextBase, label: str, *, on_press: object) -> None:
     ctx.call_native(
         UIElement,

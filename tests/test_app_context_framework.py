@@ -17,7 +17,7 @@ from pyrolyze.runtime import (
     dirtyof,
 )
 from pyrolyze.runtime.context import ContextBase
-from pyrolyze_testsupport import pyrolize_test_native
+from tests.testsupport import pyrolyze_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 
 
@@ -152,7 +152,7 @@ def test_plain_native_and_child_component_contexts_share_app_context() -> None:
     def snapshot(*, __pyrolyze_ctx: SlotRuntimeContext) -> tuple[str, ...]:
         return tuple(__pyrolyze_ctx.get_app_context(key).values)
 
-    @pyrolize_test_native
+    @pyrolyze_test_native
     def mark_native(ctx: ContextBase, value: str) -> None:
         ctx.get_app_context(key).values.append(f"native:{value}")
 

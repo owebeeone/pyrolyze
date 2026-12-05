@@ -14,7 +14,7 @@ from pyrolyze.api import (
 F = TypeVar("F", bound=Callable[..., None])
 
 
-def pyrolize_test_wrap(fn: F) -> ComponentRef[Any]:
+def pyrolyze_test_wrap(fn: F) -> ComponentRef[Any]:
     """Wrap a plain test helper as a minimal ComponentRef-like callable.
 
     The decorated callable keeps the original public signature for compiler
@@ -34,7 +34,7 @@ def pyrolize_test_wrap(fn: F) -> ComponentRef[Any]:
     )
 
 
-def pyrolize_test_native(fn: F) -> ComponentRef[Any]:
+def pyrolyze_test_native(fn: F) -> ComponentRef[Any]:
     """Wrap a ctx-taking test helper as a minimal intrinsic native callable.
 
     The original helper must accept the current runtime context as its first
@@ -55,4 +55,4 @@ def pyrolize_test_native(fn: F) -> ComponentRef[Any]:
     )
 
 
-__all__ = ["pyrolize_test_wrap", "pyrolize_test_native"]
+__all__ = ["pyrolyze_test_wrap", "pyrolyze_test_native"]

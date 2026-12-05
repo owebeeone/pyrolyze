@@ -5,7 +5,7 @@ __pyr_slot_1 = __pyr_SlotId(__pyr_module_id, 1, line_no=16, is_top_level=True)
 __pyr_slot_2 = __pyr_SlotId(__pyr_module_id, 2, line_no=16, is_top_level=True)
 __pyr_slot_3 = __pyr_SlotId(__pyr_module_id, 3, line_no=18, is_top_level=True)
 from pyrolyze.api import pyrolyze
-from pyrolyze_testsupport.imported_annotations import imported_child, imported_upper
+from tests.testsupport.imported_annotations import imported_child, imported_upper
 log: list[tuple[object, ...]] = []
 
 def record(value: str) -> None:

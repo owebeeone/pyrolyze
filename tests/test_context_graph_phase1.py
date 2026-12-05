@@ -10,7 +10,7 @@ from pyrolyze.runtime.context import (
     SlotOwnershipError,
     dirtyof,
 )
-from pyrolyze_testsupport import pyrolize_test_wrap
+from tests.testsupport import pyrolyze_test_wrap
 
 
 module_registry = ModuleRegistry()
@@ -159,7 +159,7 @@ def test_child_visitation_must_use_the_owning_container_context() -> None:
 
     with pytest.raises(SlotOwnershipError):
         with ctx.pass_scope():
-            ctx.component_call(badge_slot, pyrolize_test_wrap(lambda: None), dirty_state=dirtyof())
+            ctx.component_call(badge_slot, pyrolyze_test_wrap(lambda: None), dirty_state=dirtyof())
 
 
 def test_skipped_clean_subtree_preserves_event_handler_slots() -> None:

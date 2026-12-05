@@ -1,7 +1,7 @@
 #@pyrolyte
 #@pyrolyze
 from pyrolyze.api import pyrolyze
-from pyrolyze_testsupport.imported_annotations import imported_child, imported_upper
+from tests.testsupport.imported_annotations import imported_child, imported_upper
 
 
 log: list[tuple[object, ...]] = []

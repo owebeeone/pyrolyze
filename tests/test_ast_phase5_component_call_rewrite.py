@@ -4,7 +4,7 @@ import pytest
 
 from pyrolyze.compiler import emit_transformed_source, load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof
-from pyrolyze_testsupport import imported_annotations as imported_support
+from tests.testsupport import imported_annotations as imported_support
 
 
 def test_phase5_lowers_direct_component_calls_to_component_call() -> None:
@@ -60,7 +60,7 @@ def parent_panel(text):
 def test_phase5_lowers_imported_annotated_functions_correctly() -> None:
     source = """
 from pyrolyze.api import pyrolyze
-from pyrolyze_testsupport.imported_annotations import imported_child, imported_upper
+from tests.testsupport.imported_annotations import imported_child, imported_upper
 
 log = []
 
@@ -218,7 +218,7 @@ def panel(name: str) -> None:
 def test_phase5_lowers_imported_component_event_params_from_runtime_annotations() -> None:
     source = """
 from pyrolyze.api import pyrolyze
-from pyrolyze_testsupport.imported_annotations import imported_button
+from tests.testsupport.imported_annotations import imported_button
 
 log = []
 

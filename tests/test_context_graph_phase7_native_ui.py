@@ -13,7 +13,7 @@ from pyrolyze.runtime.context import (
     SlotId,
     dirtyof,
 )
-from pyrolyze_testsupport import pyrolize_test_native
+from tests.testsupport import pyrolyze_test_native
 
 
 module_registry = ModuleRegistry()
@@ -25,7 +25,7 @@ _BAD_SLOT = SlotId(_MODULE_ID, 5, line_no=14)
 _DOUBLE_SECTION_SLOT = SlotId(_MODULE_ID, 6, line_no=15)
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_badge(ctx: ContextBase, text: str, *, tone: str) -> None:
     ctx.call_native(
         UIElement,
@@ -34,7 +34,7 @@ def _pyr_badge(ctx: ContextBase, text: str, *, tone: str) -> None:
     )
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_button(
     ctx: ContextBase,
     label: str,
@@ -53,7 +53,7 @@ def _pyr_button(
     )
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_section(
     ctx: ContextBase,
     title: str,
@@ -67,12 +67,12 @@ def _pyr_section(
     )
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_none(ctx: ContextBase) -> None:
     ctx.call_native(lambda: None)
 
 
-@pyrolize_test_native
+@pyrolyze_test_native
 def _pyr_invalid(ctx: ContextBase) -> None:
     ctx.call_native(lambda: "not-a-ui-element")
 

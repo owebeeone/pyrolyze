@@ -82,7 +82,7 @@ def panel():
 def test_imported_return_typed_mount_advert_helper_is_detected_without_slotted_decorator() -> None:
     source = """
 from pyrolyze.api import UIElement, call_native, pyrolyze
-from pyrolyze_testsupport.imported_annotations import imported_advert_request, reset_logs, LOG
+from tests.testsupport.imported_annotations import imported_advert_request, reset_logs, LOG
 
 @pyrolyze
 def section():
