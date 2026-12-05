@@ -23,9 +23,6 @@ class SlotCallBindingHost(ABC):
         request: PyrolyzeMountAdvertisementRequest,
     ) -> PyrolyzeMountAdvertisement: ...
 
-    @abstractmethod
-    def withdraw_slot_call_mount_advertisement(self) -> None: ...
-
 
 class AsyncEffectHandle(ABC):
     @abstractmethod
@@ -161,22 +158,3 @@ def select_slot_call_handler(result: object) -> SlotCallSemanticsHandler:
         raise TypeError(f"slot-call result matched {len(matches)} handlers instead of exactly one")
     return matches[0]
 
-
-# Retired standalone bindings. Nothing constructs these any more; the names
-# remain only because ``context_lifecycle.py`` and the lcm slot contexts still
-# import them (re-export and ``isinstance`` checks). Delete them once those
-# imports are gone.
-class ExternalStoreBinding(SlotCallBinding):
-    __slots__ = ()
-
-
-class UseEffectBinding(SlotCallBinding):
-    __slots__ = ()
-
-
-class UseEffectAsyncBinding(SlotCallBinding):
-    __slots__ = ()
-
-
-class PyrolyzeMountAdvertisementBinding(SlotCallBinding):
-    __slots__ = ()

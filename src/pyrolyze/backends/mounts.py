@@ -1083,12 +1083,17 @@ def _replay_mount_ops(
             continue
         if op.kind == "place":
             if op.ref is not None and op.index is not None:
+                was_placed = any(existing.node_id == op.ref.node_id for existing in current)
                 current = [existing for existing in current if existing.node_id != op.ref.node_id]
                 index = max(0, min(op.index, len(current)))
                 values = mount_values_for(mount_state, op.ref)
                 if resolved.place_before is not None:
                     anchor = current[index].value if index < len(current) else None
                     resolved.place_before(parent, op.ref.value, anchor, values=values)
+                elif not was_placed and index == len(current) and resolved.append is not None:
+                    # A new child at the end. Tk 8.6's Notebook.insert rejects an
+                    # index equal to the tab count, so use the append method.
+                    resolved.append(parent, op.ref.value, values=values)
                 elif resolved.place is not None:
                     resolved.place(parent, op.ref.value, index, values=values)
                 current.insert(index, op.ref)
@@ -1117,7 +1122,9 @@ def _full_rebuild_ordered_mount(
         for ref in new_state.objects:
             resolved.place_before(parent, ref.value, None, values=mount_values_for(new_state, ref))
         return
-    if resolved.append is not None and resolved.place is None:
+    # Every child is placed at the end of an emptied parent: append when the
+    # mount point can (Tk 8.6's Notebook.insert rejects index == tab count).
+    if resolved.append is not None:
         for ref in new_state.objects:
             resolved.append(parent, ref.value, values=mount_values_for(new_state, ref))
         return

@@ -13,7 +13,6 @@ from pyrolyze.runtime.context import SlotId, SlotIdPath
 
 NodeRole = Literal["leaf", "container", "input", "root"]
 ChildPolicy = Literal["none", "ordered", "single"]
-BackendId = Literal["pyside6", "tkinter"]
 UiPropDiffMode = Literal["equality", "identity", "always_dirty"]
 
 
@@ -508,7 +507,6 @@ _RECONCILER_NAMES = frozenset(
         "reconcile_children",
         "reconcile_owner",
         "remount_owner_region",
-        "_can_reuse_node",
     }
 )
 
@@ -525,7 +523,6 @@ def __getattr__(name: str) -> Any:
 
 if TYPE_CHECKING:
     from pyrolyze.runtime.mount_reconciler import (
-        _can_reuse_node as _can_reuse_node,
         mount_subtree as mount_subtree,
         reconcile_children as reconcile_children,
         reconcile_owner as reconcile_owner,
@@ -534,7 +531,6 @@ if TYPE_CHECKING:
 
 
 __all__ = [
-    "BackendId",
     "ChildPolicy",
     "FROZEN_V1_REGISTRY",
     "NodeRole",

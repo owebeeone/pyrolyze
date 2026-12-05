@@ -245,9 +245,6 @@ class _RenderCompletion:
     # Read by an integration golden that pins the absence of separate
     # invalidation bookkeeping; notifications are tracked by revisions.
     _invalidated_states: ClassVar[MappingProxyType[int, Any]] = MappingProxyType({})
-    # Read only by tests/test_runtime_context_switch.py, which lane L21 retires
-    # with the context selector (CRUFT-5); delete together with that file.
-    pass_state_selection_enabled: ClassVar[bool] = True
 
     root: RenderContextStateMgr
     active: _RenderAttempt | None = field(default=None, init=False)

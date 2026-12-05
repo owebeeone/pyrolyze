@@ -218,11 +218,6 @@ def _resolve_intrinsic_cast_call(
     return current_func, current_args, current_kwargs
 
 
-# Runtime plumbing, not author API: ``runtime/pyro_call.py`` still imports this
-# name; new runtime code imports ``_resolve_intrinsic_cast_call``.
-resolve_intrinsic_component_cast_call = _resolve_intrinsic_cast_call
-
-
 @pyrolyze_intrinsic_ref
 def mount(
     *selectors: SlotSelector,
@@ -412,12 +407,6 @@ def call_native(factory: Callable[P, UIElement | None]) -> Callable[P, None]:
         )
 
     return cast(Callable[P, None], emit)
-
-
-# Not part of the supported surface: the shipped registries reject kind
-# "Label". Kept only for the compiler golden sources that import it.
-def Label(*, text: str) -> UIElement:
-    return UIElement(kind="Label", props={"text": text})
 
 
 type PyrolyzeHandler[**P, T] = Annotated[Callable[P, T], PyrolyzeEventParam()]

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-__PYROLYZE_CONTEXT_IMPLEMENTATION__ = "lcm"
-
 from typing import Any, Callable, TypeVar
 
 from pyrolyze.api import (
@@ -43,14 +41,10 @@ from .context_state_lcm.render_completion import (
 from .pyro_call import RuntimeSiteMetadata
 from .slot_expr import SlotExprLiteralContext
 from .slot_call_semantics import (
-    ExternalStoreBinding,
     ExternalStoreRef,
-    PyrolyzeMountAdvertisementBinding,
     SlotCallBinding,
     SlotValueBinding,
-    UseEffectAsyncBinding,
     UseEffectAsyncRequest,
-    UseEffectBinding,
     UseEffectRequest,
 )
 from .slot_kinds import ContextKind
@@ -472,7 +466,6 @@ __all__ = [
     "DuplicateKeyError",
     "DuplicateMountAdvertisementError",
     "EventHandlerSlotContext",
-    "ExternalStoreBinding",
     "ExternalStoreRef",
     "KeyedLoopSlotContext",
     "LeafSlotContext",
@@ -480,7 +473,6 @@ __all__ = [
     "ModuleId",
     "ModuleRegistry",
     "MountAdvertisementContextError",
-    "PyrolyzeMountAdvertisementBinding",
     "RenderContext",
     "RerunnableSlotContext",
     "SlotCallSlotContext",
@@ -491,9 +483,7 @@ __all__ = [
     "SlotOwnershipError",
     "SlotRuntimeContext",
     "SlotValueBinding",
-    "UseEffectAsyncBinding",
     "UseEffectAsyncRequest",
-    "UseEffectBinding",
     "UseEffectRequest",
     "dirtyof",
     "dirtyof_values",

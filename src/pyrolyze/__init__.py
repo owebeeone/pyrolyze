@@ -7,7 +7,6 @@ _bootstrap_compiler_import_hook()
 from .api import pyrolyze
 from .compiler import (
     CompileArtifact,
-    ComponentFactory,
     CompileMetadata,
     CompileWarning,
     HookRecord,
@@ -19,7 +18,6 @@ from .compiler import (
 
 __all__ = [
     "CompileArtifact",
-    "ComponentFactory",
     "CompileMetadata",
     "CompileWarning",
     "HookRecord",

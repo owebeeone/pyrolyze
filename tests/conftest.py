@@ -22,7 +22,6 @@ def _missing(*modules: str) -> list[str]:
 # Modules that import a backend at load time cannot be collected without it.
 _BACKEND_MODULES: dict[str, tuple[str, ...]] = {
     "backends/tkinter/test_tkinter_widget_engine.py": (TK,),
-    "test_examples_grid_app.py": (TK,),
     "test_generate_semantic_library_tool.py": (QT6,),
     "unified/test_phase5_behavior_smoke.py": (QT6, TK, DEARPYGUI),
     "unified/test_phase5_emitter_matrix.py": (QT6, TK, DEARPYGUI),
