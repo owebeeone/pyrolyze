@@ -188,11 +188,6 @@ class _SlotExprSlotCallHost:
             self.advertisement = self.delegate.publish_slot_call_mount_advertisement(request)
         return self.advertisement
 
-    def withdraw_slot_call_mount_advertisement(self) -> None:
-        if self.delegate is not None:
-            self.delegate.withdraw_slot_call_mount_advertisement()
-        self.advertisement = None
-
 
 @dataclass(slots=True, eq=False)
 class _SlotExprCallSiteBinding(CallSiteBindingBase):
@@ -311,12 +306,6 @@ class SlotExpr:
     host_factory: Callable[[Any], SlotCallBindingHost] | None = None
     call_site_context_manager: CallSiteContextManager = field(default_factory=CallSiteContextManager)
     runtime_locals_provider: Callable[[Any], dict[str, Any]] | None = None
-    # ``committed_ui_sync`` and ``lifecycle_slot_ctx`` are no longer read: the
-    # render completion (``execution``) owns commit, rollback and post-commit
-    # work. They stay settable until the lcm slot-expression factory stops
-    # applying them.
-    committed_ui_sync: Callable[[], None] | None = None
-    lifecycle_slot_ctx: Any | None = None
     execution: SlotExprExecution | None = None
     _pass_id: int = 0
     _pass_active: bool = False
@@ -391,14 +380,6 @@ class SlotExpr:
 
     def apply_runtime_locals_provider(self, provider: Callable[[Any], dict[str, Any]]) -> SlotExpr:
         self.runtime_locals_provider = provider
-        return self
-
-    def apply_committed_ui_sync(self, sync: Callable[[], None]) -> SlotExpr:
-        self.committed_ui_sync = sync
-        return self
-
-    def apply_lifecycle_slot_context(self, slot_ctx: Any) -> SlotExpr:
-        self.lifecycle_slot_ctx = slot_ctx
         return self
 
     def evaluate(self, *names: str) -> Any:

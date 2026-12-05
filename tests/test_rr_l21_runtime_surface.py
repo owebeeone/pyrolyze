@@ -42,8 +42,13 @@ def test_slot_expr_requires_a_render_completion() -> None:
     ],
 )
 def test_standalone_bindings_are_not_exported(name: str) -> None:
+    import pyrolyze.runtime.context_lifecycle as context_lifecycle
+    import pyrolyze.runtime.slot_call_semantics as slot_call_semantics
+
     assert name not in runtime.__all__
     assert not hasattr(runtime, name)
+    assert not hasattr(context_lifecycle, name)
+    assert not hasattr(slot_call_semantics, name)
 
 
 def test_resource_handlers_only_classify() -> None:
@@ -97,6 +102,9 @@ def test_runtime_context_exports_only_its_declared_names() -> None:
     for leaked in ("Any", "Callable", "TypeVar", "T", "TESTING_ONLY", "RenderContextStateMgr"):
         assert leaked not in public
     assert not hasattr(context, "__PYROLYZE_CONTEXT_IMPLEMENTATION__")
+    import pyrolyze.runtime.context_lifecycle as context_lifecycle
+
+    assert not hasattr(context_lifecycle, "__PYROLYZE_CONTEXT_IMPLEMENTATION__")
     assert context.PlainCallRuntimeContext is context.SlotRuntimeContext
 
 
@@ -212,6 +220,7 @@ def test_app_context_module_does_not_export_the_overlay_lookup() -> None:
     import pyrolyze.runtime.app_context as app_context
 
     assert "OverlayAppContextLookup" not in app_context.__all__
+    assert not hasattr(app_context, "OverlayAppContextLookup")
 
 
 def test_package_docstring_drops_prototype_wording() -> None:

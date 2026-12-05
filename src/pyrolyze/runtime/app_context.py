@@ -110,35 +110,6 @@ class EmptyAppContextLookup(AppContextLookup):
         return None
 
 
-# No runtime user: only two lcm override tests build one as a parent lookup.
-# Not exported; move it under tests/ once those tests stop importing it here.
-@dataclass(frozen=True, slots=True)
-class OverlayAppContextLookup(AppContextLookup):
-    parent: AppContextLookup
-    drips: dict[AppContextKey[Any], Drip[object]]
-
-    def get(self, key: AppContextKey[T]) -> T:
-        drip = self.resolve_drip(key)
-        if drip is None:
-            raise LookupError(f"no authored app context for key {key.debug_name!r}")
-        resolved = drip.get()
-        if resolved is _APP_CONTEXT_MISSING:
-            raise LookupError(f"no authored app context for key {key.debug_name!r}")
-        return cast(T, resolved)
-
-    def has(self, key: AppContextKey[Any]) -> bool:
-        drip = self.resolve_drip(key)
-        if drip is None:
-            return False
-        return drip.get() is not _APP_CONTEXT_MISSING
-
-    def resolve_drip(self, key: AppContextKey[Any]) -> Drip[object] | None:
-        local = self.drips.get(key)
-        if local is not None:
-            return local
-        return self.parent.resolve_drip(key)
-
-
 @dataclass(slots=True)
 class GenerationTracker:
     committed_generation_id: int = 0

@@ -286,16 +286,8 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def mark_slot_call_refresh_only(self) -> None:
         self.queue_slot_call_invalidation()
 
-    def enqueue_slot_call_post_commit(self, callback: Callable[[], None]) -> None:
-        self._render_context_state_mgr.enqueue_post_commit(callback)
-
     def publish_slot_call_mount_advertisement(self, request: Any) -> Any:
         return self._render_context_state_mgr.publish_mount_advertisement(self, request)
-
-    def withdraw_slot_call_mount_advertisement(self) -> None:
-        # Advertisements are graph data published with the render; leaving
-        # the graph withdraws them.
-        return None
 
     def _mark_binding_dirty(self) -> None:
         self.queue_slot_call_invalidation()
