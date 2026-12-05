@@ -3,13 +3,14 @@
 
 Run from the ``pyrolyze`` repository root::
 
-    uv run python scripts/invalidate_import_hook_cache.py module examples/grid_app.py
+    uv run python scripts/invalidate_import_hook_cache.py module examples/grid_app_tkinter.py
     uv run python scripts/invalidate_import_hook_cache.py transformer
-    uv run python scripts/invalidate_import_hook_cache.py all --module examples/grid_app.py
+    uv run python scripts/invalidate_import_hook_cache.py all --module examples/grid_app_tkinter.py
 
 This utility supports three practical cases:
 
-- cold-import one ``#@pyrolyze`` module by removing its sibling ``__pycache__``
+- cold-import one ``#@pyrolyze`` module by removing its cached bytecode (from
+  its ``__pycache__``, or under ``PYTHONPYCACHEPREFIX`` when that is set)
 - invalidate the transformer fingerprint by touching a compiler file
 - remove the optional persistent artifact cache directory
 """
@@ -17,6 +18,7 @@ This utility supports three practical cases:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import sys
@@ -46,10 +48,11 @@ def _resolve_repo_path(raw_path: str) -> Path:
 
 def remove_module_pycache(module_path: Path) -> list[InvalidateResult]:
     results: list[InvalidateResult] = []
-    pycache_dir = module_path.parent / "__pycache__"
+    # cache_from_source honours sys.pycache_prefix (PYTHONPYCACHEPREFIX).
+    pycache_dir = Path(importlib.util.cache_from_source(str(module_path))).parent
     if not pycache_dir.is_dir():
         results.append(
-            InvalidateResult("skip", pycache_dir, "no sibling __pycache__ directory"),
+            InvalidateResult("skip", pycache_dir, "no bytecode cache directory"),
         )
         return results
 

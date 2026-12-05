@@ -17,7 +17,8 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
-def test_remove_module_pycache_only_removes_matching_entries(tmp_path: Path) -> None:
+def test_remove_module_pycache_only_removes_matching_entries(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "pycache_prefix", None)
     module_path = tmp_path / "demo.py"
     module_path.write_text("VALUE = 1\n", encoding="utf-8")
 
@@ -26,6 +27,25 @@ def test_remove_module_pycache_only_removes_matching_entries(tmp_path: Path) -> 
     victim = pycache / "demo.cpython-312.pyc"
     survivor = pycache / "other.cpython-312.pyc"
     victim.write_bytes(b"pyc")
+    survivor.write_bytes(b"pyc")
+
+    results = MODULE.remove_module_pycache(module_path)
+
+    assert not victim.exists()
+    assert survivor.exists()
+    assert any(result.action == "remove" and result.path == victim for result in results)
+
+
+def test_remove_module_pycache_honours_the_pycache_prefix(tmp_path: Path, monkeypatch) -> None:
+    source_dir = tmp_path / "src"
+    source_dir.mkdir()
+    module_path = source_dir / "demo.py"
+    module_path.write_text("VALUE = 1\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "pycache_prefix", str(tmp_path / "prefix"))
+    victim = Path(importlib.util.cache_from_source(str(module_path)))
+    victim.parent.mkdir(parents=True)
+    victim.write_bytes(b"pyc")
+    survivor = victim.parent / "other.pyc"
     survivor.write_bytes(b"pyc")
 
     results = MODULE.remove_module_pycache(module_path)
