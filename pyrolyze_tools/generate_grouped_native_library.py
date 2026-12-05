@@ -29,9 +29,23 @@ def generate_grouped_library_sources(
     families: Mapping[str, str],
     maximum_kinds: int,
     accepted_source: str | None = None,
+    pinned_kinds: Mapping[str, str] | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Families are explicit public-name assignments; names are catalog-wide."""
+    """Families are explicit public-name assignments; names are catalog-wide.
+
+    ``pinned_kinds`` maps public names to the kind an accepted catalog already
+    published, so dropping a colliding class elsewhere never renames a kind.
+    ``environment`` is recorded in the inventory only; it is not part of the
+    generation identity.
+    """
     kind_names = _assign_kind_names(root_module_name, widgets)
+    if pinned_kinds:
+        kind_names = {
+            key: pinned_kinds.get(widget.public_name, kind_names[key])
+            for widget in widgets
+            for key in [(widget.module_name, widget.class_name)]
+        }
     by_kind: dict[str, DiscoveredWidgetClass] = {}
     public_names: set[str] = set()
     for widget in widgets:
@@ -154,7 +168,7 @@ def generate_grouped_library_sources(
             )
     index.extend(["})", ""])
     sources["index.py"] = "\n".join(index)
-    sources["inventory.json"] = generation_inventory_source(sources)
+    sources["inventory.json"] = generation_inventory_source(sources, environment=environment)
     return sources
 
 
@@ -166,11 +180,13 @@ def write_grouped_library(
     maximum_kinds: int,
     output_dir: Path,
     accepted_source: str | None = None,
+    pinned_kinds: Mapping[str, str] | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> tuple[Path, ...]:
     """Create a new staging package, never replace an existing output tree."""
     sources = generate_grouped_library_sources(
         root_module_name, widgets, families=families, maximum_kinds=maximum_kinds,
-        accepted_source=accepted_source,
+        accepted_source=accepted_source, pinned_kinds=pinned_kinds, environment=environment,
     )
     output_dir.mkdir(parents=True, exist_ok=False)
     paths: list[Path] = []

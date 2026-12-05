@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import importlib
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,17 @@ from collections.abc import Sequence
 from pyrolyze_tools.generate_grouped_native_library import write_grouped_library
 from pyrolyze_tools.generate_semantic_library import apply_learnings, discover_widget_classes, load_learnings
 from pyrolyze_tools.generated_library_publication import GenerationPublication
+
+
+def generation_environment(root_module: str) -> dict[str, str]:
+    """Versions of the interpreter and toolkit that produced a generation."""
+    environment = {"python": platform.python_version()}
+    module = importlib.import_module(root_module)
+    if root_module == "tkinter":
+        environment["tk"] = str(module.Tcl().eval("info patchlevel"))
+    elif isinstance(getattr(module, "__version__", None), str):
+        environment[root_module] = module.__version__
+    return environment
 
 
 def main(argv: Sequence[str] | None = None, *, root_module: str,
@@ -60,10 +73,12 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
         from pyrolyze_tools.preserve_native_catalog import catalog_source_from_groups
 
         accepted_source = catalog_source_from_groups(catalog)
+    pinned_kinds = None
     if accepted_source is not None:
-        from pyrolyze_tools.preserve_native_catalog import catalog_public_names
+        from pyrolyze_tools.preserve_native_catalog import catalog_kind_names, catalog_public_names
 
         names = catalog_public_names(accepted_source)
+        pinned_kinds = catalog_kind_names(accepted_source)
         widgets = [widget for widget in widgets if widget.public_name in names]
         if {widget.public_name for widget in widgets} != names:
             raise ValueError("discovery cannot represent the accepted catalog")
@@ -75,5 +90,6 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
     }
     write_grouped_library(root_module, widgets, families=families,
                           maximum_kinds=args.maximum_kinds, output_dir=args.staging_dir,
-                          accepted_source=accepted_source)
+                          accepted_source=accepted_source, pinned_kinds=pinned_kinds,
+                          environment=generation_environment(root_module))
     return 0

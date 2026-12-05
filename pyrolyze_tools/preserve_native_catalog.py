@@ -27,6 +27,16 @@ def catalog_public_names(source: str) -> set[str]:
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")}
 
 
+def catalog_kind_names(source: str) -> dict[str, str]:
+    """Map each public name to its accepted kind, read from ``UI_INTERFACE``."""
+    kinds: dict[str, str] = {}
+    for node in ast.walk(_library(ast.parse(source))):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "UiInterfaceEntry":
+            fields = {keyword.arg: ast.literal_eval(keyword.value) for keyword in node.keywords}
+            kinds[fields["public_name"]] = fields["kind"]
+    return kinds
+
+
 def _segment(lines: list[bytes], node: ast.expr) -> str:
     if node.end_lineno is None or node.end_col_offset is None:
         raise ValueError("catalog expression has no source boundary")

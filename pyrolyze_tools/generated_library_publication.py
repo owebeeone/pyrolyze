@@ -15,14 +15,18 @@ from pathlib import Path, PurePosixPath
 import shutil
 
 
-def generation_inventory_source(sources: Mapping[str, str]) -> str:
+def generation_inventory_source(sources: Mapping[str, str], *,
+                                environment: Mapping[str, str] | None = None) -> str:
+    """``environment`` (for example the generating Python and toolkit versions) is informational."""
     index = ast.parse(sources["index.py"])
     generation = _generation_stamp(index)
-    inventory = {
+    inventory: dict[str, object] = {
         "schema_revision": 1,
         "generation": generation,
         "files": {name: sha256(source.encode("utf-8")).hexdigest() for name, source in sorted(sources.items())},
     }
+    if environment:
+        inventory["generated_with"] = dict(sorted(environment.items()))
     return json.dumps(inventory, sort_keys=True, indent=2) + "\n"
 
 
