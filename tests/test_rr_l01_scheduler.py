@@ -7,7 +7,7 @@ import gc
 from typing import Any
 
 from pyrolyze.compiler import load_transformed_namespace
-from pyrolyze.runtime import RenderContext, dirtyof
+from pyrolyze.runtime import ExternalStoreRef, RenderContext, dirtyof
 
 
 class _Harness:
@@ -198,3 +198,108 @@ def test_flushed_invalidations_are_not_retained() -> None:
 
     assert harness.flush_errors == []
     assert live_proxies() <= baseline
+
+
+class _Store:
+    def __init__(self, log: list[str]) -> None:
+        self.value = "v0"
+        self.listeners: list[Callable[[], None]] = []
+        self._log = log
+
+    def ref(self) -> ExternalStoreRef[str]:
+        return ExternalStoreRef(identity="store", subscribe=self.subscribe, get=lambda: self.value)
+
+    def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._log.append("sub")
+        self.listeners.append(listener)
+
+        def unsubscribe() -> None:
+            self._log.append("unsub")
+            self.listeners.remove(listener)
+
+        return unsubscribe
+
+
+_RT13_SRC = '''
+from pyrolyze.api import pyrolyze, use_effect, use_grip, use_state, use_unmount
+
+@pyrolyze
+def leaf(name):
+    n, set_n = use_state(0)
+    SETTERS[name] = set_n
+    def setup():
+        LOG.append(name + " effect setup")
+        return lambda: LOG.append(name + " effect cleanup")
+    use_effect(setup, deps=())
+    use_unmount(lambda: LOG.append(name + " use_unmount"))
+
+@pyrolyze
+def panel():
+    value = use_grip(STORE_REF)
+    n, set_n = use_state(0)
+    SETTERS["root"] = set_n
+    SEEN.append((value, n))
+    leaf("a")
+    leaf("b")
+'''
+
+
+def _rt13_harness(module_name: str) -> tuple[_Harness, list[str], _Store]:
+    log: list[str] = []
+    store = _Store(log)
+    harness = _Harness(_RT13_SRC, module_name, LOG=log, STORE_REF=store.ref())
+    return harness, log, store
+
+
+def test_root_unmount_runs_cleanups_and_unsubscribes_without_gc() -> None:
+    harness, log, store = _rt13_harness("tests.rr_l01.rt13_unmount")
+    assert sorted(log) == ["a effect setup", "b effect setup", "sub"]
+    log.clear()
+
+    gc.disable()
+    try:
+        harness.ctx.unmount()
+        assert sorted(log) == [
+            "a effect cleanup",
+            "a use_unmount",
+            "b effect cleanup",
+            "b use_unmount",
+            "unsub",
+        ]
+    finally:
+        gc.enable()
+    assert store.listeners == []
+    assert harness.ctx.committed_ui() == ()
+
+
+def test_root_unmount_is_idempotent_and_drops_later_updates() -> None:
+    harness, log, store = _rt13_harness("tests.rr_l01.rt13_after_unmount")
+    set_a = harness.setters["a"]
+    harness.ctx.unmount()
+    log.clear()
+    harness.seen.clear()
+
+    harness.ctx.unmount()
+    set_a(5)
+    harness.setters["root"](5)
+    harness.pump()
+
+    assert log == []
+    assert harness.posted == []
+    assert harness.flush_errors == []
+    assert harness.seen == []
+    assert harness.ctx.debug_pending_boundaries() == ()
+
+
+def test_root_unmount_cancels_pending_flush_work() -> None:
+    harness, log, store = _rt13_harness("tests.rr_l01.rt13_pending")
+    harness.setters["a"](1)
+    assert len(harness.posted) == 1
+    harness.seen.clear()
+
+    harness.ctx.unmount()
+    harness.pump()
+
+    assert harness.flush_errors == []
+    assert harness.seen == []
+    assert harness.ctx.debug_pending_boundaries() == ()

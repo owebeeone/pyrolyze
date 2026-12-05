@@ -66,6 +66,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._mount_advertisements_by_slot: dict[Any, Any] = {}
         self._owner_slot_state_mgr = owner_slot_state_mgr
         self._mounted_callback: Callable[[], None] | None = None
+        # Set by unmount() on a root; cleared by the next mount().
+        self._unmounted = False
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._flush_posted = False
         self._flush_running = False
@@ -142,6 +144,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if callback is None:
             raise RuntimeError("mount callback is required")
         self._mounted_callback = callback
+        self._unmounted = False
         scheduler_root = self._scheduler_root_state_mgr
         scheduler_root._render_thread_id = get_ident()
         # A mount is a render in progress: a flush pumped from inside it (a
@@ -154,6 +157,44 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             scheduler_root._flush_running = was_running
             if not was_running:
                 scheduler_root._post_flush_if_needed(was_pending=False)
+
+    def unmount(self, boundary_facade: Any = USE_OWNER) -> None:
+        """Retire the whole mounted tree now, without waiting for garbage collection.
+
+        Runs one empty render pass through the normal completion path, so every
+        component, effect cleanup, ``use_unmount`` callback and subscription is
+        retired exactly as conditional removal would retire it. Pending flush
+        work is discarded and later invalidations are dropped. Calling it again,
+        or on a root that was never mounted, does nothing. If retirement raises,
+        the tree stays mounted and the error propagates.
+        """
+        if self._owner_slot_state_mgr is not None:
+            raise RuntimeError("only a root render context can be unmounted")
+        boundary_facade = self._resolve_owner_arg(boundary_facade)
+        callback = self._mounted_callback
+        if callback is None:
+            return
+        if self._flush_running:
+            raise RuntimeError("cannot unmount a render context while it is rendering")
+
+        def retire_all() -> None:
+            with self.pass_scope():
+                pass
+
+        self._mounted_callback = retire_all
+        self._flush_running = True
+        try:
+            self._run_boundary(boundary_facade)
+        except BaseException:
+            self._mounted_callback = callback
+            raise
+        finally:
+            self._flush_running = False
+        self._mounted_callback = None
+        self._unmounted = True
+        scheduler = self._scheduler
+        for boundary in (*scheduler.queue, *scheduler.deferred):
+            scheduler.remove(boundary)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
         completion = _field_only_completion(self)
@@ -379,13 +420,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         """Whether this render is still mounted where its owner slot installed it.
 
         Retirement detaches a component's child render (clearing its mount
-        callback) and removes it from the scheduler; work requested for it
-        afterwards, such as a ``use_state`` setter fired by a timer after
-        unmount, has nothing left to render.
+        callback) and removes it from the scheduler, and ``unmount()`` retires
+        a root; work requested afterwards, such as a ``use_state`` setter fired
+        by a timer after unmount, has nothing left to render.
         """
         owner_slot = self._owner_slot_state_mgr
         if owner_slot is None:
-            return True
+            return not self._unmounted
         return self._mounted_callback is not None and owner_slot._child_context_state_mgr is self
 
     @staticmethod

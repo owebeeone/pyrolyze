@@ -417,6 +417,10 @@ class RenderContext(ContextBase, RenderContextStateMgr):
     def mount(self, callback: Callable[[], None]) -> None:
         RenderContextStateMgr.mount(self, self, callback)
 
+    def unmount(self) -> None:
+        """Retire the mounted tree: run its cleanups and unsubscribe now."""
+        RenderContextStateMgr.unmount(self, self)
+
     def walk_context_graph(self, listener: object) -> None:
         RenderContextStateMgr.walk_context_graph(self, self, listener)
 
