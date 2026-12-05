@@ -960,10 +960,19 @@ def _render_widget_props(package_name: str, widget: DiscoveredWidgetClass) -> li
             if learning is not None and learning.mode is not None
             else MethodMode.CREATE_UPDATE
         )
+        if len(source_props) != len(method.parameters):
+            raise ValueError(
+                f"{widget.class_name}.{method.name} maps {len(method.parameters)} parameters "
+                f"to source props {source_props!r}"
+            )
+        # The engine admits a source prop only when it is declared, so every
+        # method source prop gets a setter-less UiPropSpec (QT-1).
         for index, name in enumerate(source_props):
             prop_learning = widget.prop_learnings.get(name)
             if prop_learning is not None and prop_learning.public is False:
-                continue
+                raise ValueError(
+                    f"{widget.class_name}.{method.name} source prop {name!r} is hidden by a prop learning"
+                )
             if name in prop_names:
                 continue
             parameter = method.parameters[index]

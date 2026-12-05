@@ -18,6 +18,7 @@ from pyrolyze_tools.generate_semantic_library import (
     _render_signature_lines,
 )
 from pyrolyze_tools.native_library_grouping import group_widget_kinds
+from pyrolyze_tools.preserve_native_catalog import require_method_source_props
 from pyrolyze_tools.generated_library_publication import generation_inventory_source, validate_generation
 
 
@@ -115,6 +116,7 @@ def generate_grouped_library_sources(
         from pyrolyze_tools.preserve_native_catalog import preserve_catalog
 
         sources = preserve_catalog(sources, accepted_source)
+    require_method_source_props(sources)
     configuration = {
         "root_module": root_module_name,
         "maximum_kinds": maximum_kinds,

@@ -26,6 +26,11 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
     accepted = parser.add_mutually_exclusive_group()
     accepted.add_argument("--accepted-source", type=Path)
     accepted.add_argument("--accepted-catalog", type=Path)
+    parser.add_argument(
+        "--regenerate", action="store_true",
+        help="Keep the accepted catalog's public names but emit specs and callables afresh "
+             "instead of preserving the accepted text.",
+    )
     args = parser.parse_args(argv)
     if args.recover:
         if args.promote_to is None:
@@ -43,6 +48,8 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
             catalog = args.accepted_catalog or args.promote_to
             if catalog.exists():
                 worker.extend(["--accepted-catalog", str(catalog)])
+        if args.regenerate:
+            worker.append("--regenerate")
         subprocess.run(worker, check=True)
         GenerationPublication(args.promote_to).publish(args.staging_dir)
         return 0
@@ -60,6 +67,8 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
         widgets = [widget for widget in widgets if widget.public_name in names]
         if {widget.public_name for widget in widgets} != names:
             raise ValueError("discovery cannot represent the accepted catalog")
+        if args.regenerate:
+            accepted_source = None
     families = {
         widget.public_name: "layouts" if widget.class_name.endswith("Layout") else widget.module_name
         for widget in widgets
