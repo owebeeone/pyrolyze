@@ -163,3 +163,66 @@ def test_public_entry_points_behave_identically() -> None:
     assert public_log == backend_log
     assert public_live == backend_live == []
 
+
+# --- RT-17 -------------------------------------------------------------------
+
+
+def test_failed_create_binding_does_not_leak_bindings_across_retries() -> None:
+    backend = _Backend()
+    root = _root_binding(backend)
+    owner = UiOwnerCommitState(owner_id="owner")
+    runtime.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
+
+    next_specs = (_badge(1), _badge(3), _badge(2), _badge(4))
+    backend.fail_for = {2}
+    backend.fail_budget = 1
+    with pytest.raises(RuntimeError, match="failed for 2"):
+        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+    assert backend.live_indices() == [1]
+    assert _tree_indices(owner.mounted_nodes) == [1]
+
+    for _ in range(2):
+        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+        assert backend.live_indices() == _tree_indices(owner.mounted_nodes) == [1, 2, 3, 4]
+        assert [n.spec.node_id.region_index for n in root.attached] == [1, 3, 2, 4]
+
+
+def test_failed_nested_create_disposes_partially_mounted_subtree() -> None:
+    backend = _Backend()
+    root = _root_binding(backend)
+    owner = UiOwnerCommitState(owner_id="owner")
+    runtime.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
+
+    next_specs = (_badge(1), _section(2, _badge(3), _badge(4), _badge(5)))
+    backend.fail_for = {5}
+    backend.fail_budget = 1
+    with pytest.raises(RuntimeError, match="failed for 5"):
+        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+    assert backend.live_indices() == [1]
+
+    runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+    assert backend.live_indices() == _tree_indices(owner.mounted_nodes) == [1, 2, 3, 4, 5]
+
+
+def test_failed_reconcile_disposes_replacement_nodes_and_keeps_previous_nodes() -> None:
+    @dataclass
+    class _NoReuseBackend(_Backend):
+        def can_reuse(self, current: UiNode, next_spec: UiNodeSpec) -> bool:
+            return False
+
+    backend = _NoReuseBackend()
+    root = _root_binding(backend)
+    owner = UiOwnerCommitState(owner_id="owner")
+    runtime.reconcile_owner(owner, (_badge(1), _badge(2)), backend=backend, parent_binding=root)
+    previous = list(owner.mounted_nodes)
+
+    backend.fail_for = {2}
+    backend.fail_budget = 1
+    with pytest.raises(RuntimeError, match="failed for 2"):
+        runtime.reconcile_owner(
+            owner, (_badge(1, text="n"), _badge(2, text="n")), backend=backend, parent_binding=root
+        )
+    assert owner.mounted_nodes == previous
+    assert not any(node.binding.disposed for node in previous)  # type: ignore[attr-defined]
+    assert backend.live_indices() == [1, 2]
+    assert len([b for b in backend.bindings if not b.disposed]) == 2
