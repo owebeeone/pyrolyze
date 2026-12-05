@@ -285,6 +285,25 @@ def _apply_mount_point_learnings(
                     ),
                 )
             )
+        # A learning may declare a mount parameter discovery cannot see (for
+        # example a ``**kw`` tab option); it is passed by keyword.
+        discovered_names = {parameter.name for parameter in mount_point.params}
+        for name, param_learning in learning.param_learnings.items():
+            if name in discovered_names:
+                continue
+            if param_learning.keyed is True:
+                keyed_param_names.add(name)
+            updated_params.append(
+                DiscoveredParameter(
+                    name=name,
+                    kind=inspect.Parameter.KEYWORD_ONLY,
+                    annotation_source=(
+                        param_learning.annotation.expr if param_learning.annotation is not None else "Any"
+                    ),
+                    default_source=param_learning.default_repr or "None",
+                    coerced_expression=name,
+                )
+            )
         resolved.append(
             replace(
                 mount_point,
