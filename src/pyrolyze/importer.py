@@ -1,4 +1,4 @@
-﻿"""Import-discovery and cache helpers for transformed module artifacts."""
+"""Import-discovery and cache helpers for transformed module artifacts."""
 
 from __future__ import annotations
 

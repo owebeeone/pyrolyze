@@ -501,7 +501,7 @@ def panel():
 
     with pytest.raises(
         PyRolyzeCompileError,
-        match="slot-bearing expressions do not support walrus operators or comprehensions in Phase C",
+        match="PyRolyze does not support walrus operators or comprehensions in slot-bearing expressions",
     ):
         emit_transformed_source(
             source,

@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
-from pyrolyze.compiler import import_hook
+from pyrolyze.importer import should_transform
 
 
 def test_pyrolyze_marker_only_first_two_lines() -> None:
-    assert import_hook._raw_source_has_pyrolyze_marker("#@pyrolyze\nimport m\n")
-    assert not import_hook._raw_source_has_pyrolyze_marker(
-        "import m\nimport n\n#@pyrolyze\n",
+    assert should_transform(module_name="m", file_path="m.py", source_text="#@pyrolyze\nimport m\n")
+    assert not should_transform(
+        module_name="m",
+        file_path="m.py",
+        source_text="import m\nimport n\n#@pyrolyze\n",
     )
 
 
 def test_install_registers_at_most_once() -> None:
     import sys
 
-    from pyrolyze.compiler.import_hook import PyrolyzeMetaPathFinder, install, uninstall
+    from pyrolyze.import_hook import PyRolyzeFinder, install_startup_import_hook, uninstall_import_hook
 
-    uninstall()
-    install()
-    assert sum(1 for f in sys.meta_path if isinstance(f, PyrolyzeMetaPathFinder)) == 1
-    install()
-    assert sum(1 for f in sys.meta_path if isinstance(f, PyrolyzeMetaPathFinder)) == 1
+    uninstall_import_hook()
+    install_startup_import_hook()
+    assert sum(1 for f in sys.meta_path if isinstance(f, PyRolyzeFinder)) == 1
+    install_startup_import_hook()
+    assert sum(1 for f in sys.meta_path if isinstance(f, PyRolyzeFinder)) == 1

@@ -8,15 +8,11 @@ from ...artifacts import (
     CompileWarning,
     ComponentDetection,
     DetectionResult,
-    EventBoundaryInfo,
-    SlottedHelperInfo,
 )
 from ...diagnostics import error_from_node
 
 
-_REACTIVE_DECORATORS = {"pyrolyze", "reactive_component"}
-_SLOTTED_DECORATORS = {"pyrolyze_slotted"}
-_EVENT_HANDLER_TYPES = {"PyrolyzeHandler", "PyrolyteHandler"}
+_REACTIVE_DECORATORS = {"pyrolyze"}
 
 
 _UNSUPPORTED_CALLS = {"exec", "eval"}
@@ -88,18 +84,14 @@ class _ComponentAnalyzer(_ReactiveScopeVisitor):
         module_name: str,
     ) -> None:
         self.module_name = module_name
-        self.has_if = False
-        self.has_for = False
 
     def visit_If(self, node: ast.If) -> Any:
-        self.has_if = True
         for stmt in node.body:
             self.visit(stmt)
         for stmt in node.orelse:
             self.visit(stmt)
 
     def visit_For(self, node: ast.For) -> Any:
-        self.has_for = True
         if not _is_keyed_call(node.iter):
             raise error_from_node(
                 node,
@@ -122,9 +114,7 @@ def detect_module(
     filename: str | None = None,
 ) -> DetectionResult:
     _validate_import_prelude(module_ast, module_name=filename or module_name)
-    reactive_decorator_names, slotted_decorator_names, event_handler_type_names = _collect_source_api_aliases(
-        module_ast
-    )
+    reactive_decorator_names = _collect_reactive_decorator_aliases(module_ast)
     _reject_misplaced_components(
         module_ast,
         path=filename or module_name,
@@ -145,30 +135,7 @@ def detect_module(
                 suggested_fix="rewrite_unsupported_syntax",
             )
 
-    components = tuple(
-        _analyze_component(
-            module_name,
-            component,
-            reactive_decorator_names=reactive_decorator_names,
-            slotted_decorator_names=slotted_decorator_names,
-        )
-        for component in reactive_components
-    )
-    slotted_helpers = tuple(
-        detect_slotted_helpers(
-            module_ast,
-            slotted_decorator_names=slotted_decorator_names,
-        )
-    )
-    event_boundaries = tuple(
-        boundary
-        for component in components
-        for boundary in detect_event_boundaries(
-            component.node,
-            component_name=component.name,
-            event_handler_type_names=event_handler_type_names,
-        )
-    )
+    components = tuple(_analyze_component(module_name, component) for component in reactive_components)
     diagnostics = tuple(
         _collect_component_return_type_warnings(
             module_ast,
@@ -182,58 +149,8 @@ def detect_module(
         filename=filename or module_name,
         module_ast=module_ast,
         components=components,
-        slotted_helpers=slotted_helpers,
-        event_boundaries=event_boundaries,
         diagnostics=diagnostics,
     )
-
-
-def detect_slotted_helpers(
-    module_ast: ast.Module,
-    *,
-    slotted_decorator_names: set[str] | None = None,
-) -> list[SlottedHelperInfo]:
-    slotted_names = slotted_decorator_names or set(_SLOTTED_DECORATORS)
-    helpers: list[SlottedHelperInfo] = []
-    for node in ast.walk(module_ast):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_pyrolyze_slotted(
-            node,
-            slotted_decorator_names=slotted_names,
-        ):
-            helpers.append(
-                SlottedHelperInfo(
-                    name=node.name,
-                    line=getattr(node, "lineno", -1),
-                    column=getattr(node, "col_offset", -1),
-                )
-            )
-    return helpers
-
-
-def detect_event_boundaries(
-    component: ast.FunctionDef | ast.AsyncFunctionDef,
-    *,
-    component_name: str,
-    event_handler_type_names: set[str] | None = None,
-) -> list[EventBoundaryInfo]:
-    boundaries: list[EventBoundaryInfo] = []
-    handler_names = event_handler_type_names or set(_EVENT_HANDLER_TYPES)
-    all_arguments = [
-        *component.args.posonlyargs,
-        *component.args.args,
-        *component.args.kwonlyargs,
-    ]
-    for argument in all_arguments:
-        if _annotation_contains_event_handler(argument.annotation, event_handler_type_names=handler_names):
-            boundaries.append(
-                EventBoundaryInfo(
-                    component_name=component_name,
-                    parameter_name=argument.arg,
-                    line=getattr(argument, "lineno", getattr(component, "lineno", -1)),
-                    column=getattr(argument, "col_offset", getattr(component, "col_offset", -1)),
-                )
-            )
-    return boundaries
 
 
 def _collect_component_return_type_warnings(
@@ -371,9 +288,6 @@ def _find_unsupported_syntax(
 def _analyze_component(
     module_name: str,
     component: tuple[str, ast.FunctionDef | ast.AsyncFunctionDef],
-    *,
-    reactive_decorator_names: set[str],
-    slotted_decorator_names: set[str],
 ) -> ComponentDetection:
     component_name, component_node = component
     analyzer = _ComponentAnalyzer(
@@ -385,8 +299,6 @@ def _analyze_component(
         name=component_name,
         node=component_node,
         hooks=(),
-        has_if=analyzer.has_if,
-        has_for=analyzer.has_for,
     )
 
 
@@ -499,30 +411,8 @@ def _is_reactive_component(
     )
 
 
-def _is_pyrolyze_slotted(
-    node: ast.FunctionDef | ast.AsyncFunctionDef,
-    *,
-    slotted_decorator_names: set[str],
-) -> bool:
-    return any(_decorator_name(decorator) in slotted_decorator_names for decorator in node.decorator_list)
-
 def _is_keyed_call(node: ast.AST) -> bool:
     return isinstance(node, ast.Call) and _call_name(node) == "keyed"
-
-
-def _annotation_contains_event_handler(
-    annotation: ast.AST | None,
-    *,
-    event_handler_type_names: set[str],
-) -> bool:
-    if annotation is None:
-        return False
-    for node in ast.walk(annotation):
-        if isinstance(node, ast.Name) and node.id in event_handler_type_names:
-            return True
-        if isinstance(node, ast.Attribute) and node.attr in _EVENT_HANDLER_TYPES:
-            return True
-    return False
 
 
 def _qualified_name(prefix: str, name: str) -> str:
@@ -539,22 +429,15 @@ def _decorator_name(node: ast.AST) -> str | None:
     return None
 
 
-def _collect_source_api_aliases(module_ast: ast.Module) -> tuple[set[str], set[str], set[str]]:
+def _collect_reactive_decorator_aliases(module_ast: ast.Module) -> set[str]:
     reactive = set(_REACTIVE_DECORATORS)
-    slotted = set(_SLOTTED_DECORATORS)
-    event_handlers = set(_EVENT_HANDLER_TYPES)
     for statement in module_ast.body:
         if not isinstance(statement, ast.ImportFrom) or statement.module != "pyrolyze.api":
             continue
         for alias in statement.names:
-            local_name = alias.asname or alias.name
             if alias.name in _REACTIVE_DECORATORS:
-                reactive.add(local_name)
-            if alias.name in _SLOTTED_DECORATORS:
-                slotted.add(local_name)
-            if alias.name in _EVENT_HANDLER_TYPES:
-                event_handlers.add(local_name)
-    return reactive, slotted, event_handlers
+                reactive.add(alias.asname or alias.name)
+    return reactive
 
 
 def _validate_import_prelude(module_ast: ast.Module, *, module_name: str) -> None:

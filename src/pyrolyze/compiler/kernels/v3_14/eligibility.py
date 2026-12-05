@@ -5,22 +5,6 @@ import ast
 from ...diagnostics import PyRolyzeCompileError
 
 
-def is_pyrolyze_module(source: str, *, module_name: str) -> bool:
-    del module_name
-    marker_window = source.splitlines()[:2]
-    return any(line.strip() == "#@pyrolyze" for line in marker_window)
-
-
-def should_transform_module(
-    source: str,
-    *,
-    module_name: str,
-    file_path: str | None = None,
-) -> bool:
-    del file_path
-    return is_pyrolyze_module(source, module_name=module_name)
-
-
 def parse_module(
     source: str,
     *,

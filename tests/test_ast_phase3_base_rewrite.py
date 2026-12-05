@@ -567,7 +567,7 @@ def conditional_panel(flag, label):
         record(label)
 """
 
-    with pytest.raises(PyRolyzeCompileError, match="Phase 04 does not yet lower this control-flow form"):
+    with pytest.raises(PyRolyzeCompileError, match="PyRolyze does not support this control-flow form in render scope"):
         emit_transformed_source(
             source,
             module_name="example.conditional_panel",

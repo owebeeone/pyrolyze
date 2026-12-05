@@ -57,6 +57,10 @@ def emit_transformed_source(
     flags: TransformFlags | None = None,
 ) -> str:
     plan = analyze_source(source, module_name=module_name, filename=filename, flags=flags)
+    return _emit_plan_source(plan, filename=filename)
+
+
+def _emit_plan_source(plan: ModuleTransformPlan, *, filename: str | None) -> str:
     module_ast = lower_plan_to_ast(plan, filename=filename)
     return load_ast_kernel().emit_source(module_ast)
 
@@ -69,8 +73,7 @@ def build_debug_artifacts_for_source(
     flags: TransformFlags | None = None,
 ) -> Any:
     plan = analyze_source(source, module_name=module_name, filename=filename, flags=flags)
-    transformed_source = emit_transformed_source(source, module_name=module_name, filename=filename, flags=flags)
-    return build_debug_artifacts(plan, transformed_source)
+    return build_debug_artifacts(plan, _emit_plan_source(plan, filename=filename))
 
 
 def load_transformed_namespace(
@@ -108,11 +111,9 @@ def compile_source(
     module propagates to the caller with the source path and line; nothing is
     swallowed and there is no untransformed fallback.
     """
-    flags = flags or TransformFlags()
     plan = analyze_source(source, module_name=module_name, filename=filename, flags=flags)
     artifact = _compile_artifact_from_plan(plan)
-    transformed_source = emit_transformed_source(source, module_name=module_name, filename=filename, flags=flags)
-    debug_artifacts = build_debug_artifacts(plan, transformed_source)
+    debug_artifacts = build_debug_artifacts(plan, _emit_plan_source(plan, filename=filename))
     artifact.source_map = debug_artifacts.source_map
     artifact.transformed_source = debug_artifacts.transformed_source
     artifact.generated_relpath = debug_artifacts.generated_relpath
@@ -148,31 +149,11 @@ def _compile_artifact_from_plan(
         }
         for component in plan.component_plans
     }
-    init_components = [
-        {
-            "name": component.public_name,
-            "kind": component.kind,
-            "mount_ops": [
-                "create_widgets",
-                "bind_static_props",
-                "create_anchors",
-            ],
-        }
-        for component in plan.component_plans
-    ]
-    blocks: list[dict[str, str]] = []
-    if any(component.has_if for component in plan.component_plans):
-        blocks.append({"type": "SwitchBlock", "strategy": "branch_mount_patch_unmount"})
-    if any(component.has_for for component in plan.component_plans):
-        blocks.append({"type": "ForBlock", "reconcile": "keyed"})
-
     metadata = CompileMetadata(
         hooks=[hook for component in plan.component_plans for hook in component.hooks]
     )
     return CompileArtifact(
         metadata=metadata,
-        init_ir={"kind": "InitGraph", "components": init_components},
-        update_ir={"kind": "UpdateGraph", "blocks": blocks},
         components=component_records,
         source_map={
             "module_name": plan.module_name,
@@ -188,7 +169,6 @@ def _compile_artifact_from_plan(
         },
         component_factory=ComponentFactory(module_name=plan.module_name),
         warnings=list(plan.diagnostics),
-        non_reactive=False,
     )
 
 
@@ -205,20 +185,14 @@ def _artifact_to_json_safe(artifact: CompileArtifact) -> dict[str, Any]:
         "metadata": {
             "hooks": [asdict(hook) for hook in artifact.metadata.hooks],
         },
-        "init_ir": artifact.init_ir,
-        "update_ir": artifact.update_ir,
         "components": artifact.components,
         "source_map": artifact.source_map,
         "component_factory": (
-            {
-                "module_name": artifact.component_factory.module_name,
-                "mode": artifact.component_factory.mode,
-            }
+            {"module_name": artifact.component_factory.module_name}
             if isinstance(artifact.component_factory, ComponentFactory)
             else None
         ),
         "warnings": [asdict(warning) for warning in artifact.warnings],
-        "non_reactive": artifact.non_reactive,
         "generated_relpath": artifact.generated_relpath,
     }
 

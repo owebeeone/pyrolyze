@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import linecache
 import os
 from pathlib import Path
 
@@ -88,13 +87,6 @@ def write_debug_artifacts(
         json.dumps(artifacts.to_dict(), indent=2),
         encoding="utf-8",
     )
-
-
-def register_linecache_source(filename: str, source: str) -> None:
-    lines = [line + "\n" for line in source.splitlines()]
-    if source and not source.endswith("\n"):
-        lines[-1] = lines[-1][:-1]
-    linecache.cache[filename] = (len(source), None, lines, filename)
 
 
 def dump_dir() -> Path | None:

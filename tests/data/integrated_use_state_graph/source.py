@@ -3,7 +3,11 @@
 
 from typing import Callable
 
-from pyrolyze.api import Label, call_native, pyrolyze, use_state
+from pyrolyze.api import UIElement, call_native, pyrolyze, use_state
+
+
+def Label(*, text: str) -> UIElement:
+    return UIElement(kind="Label", props={"text": text})
 
 
 captured_setter: Callable[[int | Callable[[int], int]], None] | None = None

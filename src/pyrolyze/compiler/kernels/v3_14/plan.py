@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import re
 
 from ...artifacts import ComponentDetection, ComponentTransformPlan, DetectionResult, ModuleTransformPlan, ProvenanceRecord
@@ -31,22 +30,6 @@ def build_transform_plan(
     )
 
 
-def allocate_slot_ids(component: ComponentTransformPlan) -> dict[str, int]:
-    del component
-    return {}
-
-
-def build_dirty_state_schema(component: ComponentTransformPlan) -> dict[str, str]:
-    parameter_names = [argument.arg for argument in component.node.args.args]
-    return {name: "bool" for name in parameter_names}
-
-
-def infer_result_shape(target: ast.AST) -> object | None:
-    if isinstance(target, ast.Tuple):
-        return ("tuple", len(target.elts))
-    return None
-
-
 def _build_component_plan(component: ComponentDetection) -> ComponentTransformPlan:
     return ComponentTransformPlan(
         public_name=component.name,
@@ -55,8 +38,6 @@ def _build_component_plan(component: ComponentDetection) -> ComponentTransformPl
         hooks=component.hooks,
         kind="method" if "." in component.name else "function",
         source_line=int(getattr(component.node, "lineno", -1)),
-        has_if=component.has_if,
-        has_for=component.has_for,
     )
 
 
