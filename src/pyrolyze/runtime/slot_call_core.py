@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import inspect
+import sys
 from typing import Any, Callable, cast
 
 from compat_sentinel import sentinel
@@ -18,11 +19,69 @@ from .slot_call_semantics import (
 _CALLABLE_CACHE_MISSING = sentinel("_CALLABLE_CACHE_MISSING")
 
 
+_ANNOTATION_UNRESOLVED = sentinel("_ANNOTATION_UNRESOLVED")
+
+
 def _normalize_annotation_name(annotation: Any) -> Any:
     annotation_name = getattr(annotation, "__forward_arg__", annotation)
     if isinstance(annotation_name, str):
         return annotation_name.strip("'\"")
     return annotation_name
+
+
+def _annotation_namespace(func: Callable[..., Any]) -> dict[str, Any]:
+    """Names a string annotation on ``func`` may refer to.
+
+    The public runtime names come first so that annotations whose import is
+    guarded by ``TYPE_CHECKING`` still resolve; the function's own module
+    globals take precedence.
+    """
+    namespace: dict[str, Any] = {}
+    runtime_module = sys.modules.get("pyrolyze.runtime")
+    if runtime_module is not None:
+        namespace.update(vars(runtime_module))
+    target = inspect.unwrap(func)
+    func_globals = getattr(target, "__globals__", None)
+    if isinstance(func_globals, dict):
+        namespace.update(func_globals)
+    return namespace
+
+
+def _resolve_annotation(annotation: Any, namespace: Callable[[], dict[str, Any]]) -> Any:
+    normalized = _normalize_annotation_name(annotation)
+    if not isinstance(normalized, str):
+        return normalized
+    try:
+        return eval(normalized, namespace())  # noqa: S307 - annotations are author code
+    except Exception:
+        return _ANNOTATION_UNRESOLVED
+
+
+def _annotation_matches(
+    annotation: Any,
+    runtime_context_annotation: type[Any],
+    namespace: Callable[[], dict[str, Any]],
+) -> bool:
+    """Match an annotation by the class it resolves to.
+
+    Any public name bound to ``runtime_context_annotation`` matches, so both
+    ``SlotRuntimeContext`` and ``PlainCallRuntimeContext`` work, also as
+    strings under ``from __future__ import annotations``. A string that cannot
+    be resolved falls back to comparing its last dotted name with the names
+    bound to the class.
+    """
+    if annotation is runtime_context_annotation:
+        return True
+    if annotation is inspect.Parameter.empty:
+        return False
+    resolved = _resolve_annotation(annotation, namespace)
+    if resolved is not _ANNOTATION_UNRESOLVED:
+        return resolved is runtime_context_annotation
+    name = str(_normalize_annotation_name(annotation)).rsplit(".", 1)[-1]
+    if name == runtime_context_annotation.__name__:
+        return True
+    runtime_module = sys.modules.get("pyrolyze.runtime")
+    return runtime_module is not None and getattr(runtime_module, name, None) is runtime_context_annotation
 
 
 def _read_callable_annotation_cache(func: Callable[..., Any], attr_name: str) -> object:
@@ -59,10 +118,15 @@ def runtime_context_param_name(
     except (TypeError, ValueError):
         found_name = None
     else:
+        namespace_cache: list[dict[str, Any]] = []
+
+        def namespace() -> dict[str, Any]:
+            if not namespace_cache:
+                namespace_cache.append(_annotation_namespace(func))
+            return namespace_cache[0]
+
         for parameter in signature.parameters.values():
-            annotation = parameter.annotation
-            annotation_name = _normalize_annotation_name(annotation)
-            if annotation is runtime_context_annotation or annotation_name == runtime_context_annotation.__name__:
+            if _annotation_matches(parameter.annotation, runtime_context_annotation, namespace):
                 if found_name is not None:
                     raise TypeError("slot-call runtime context injection supports only one annotated parameter")
                 found_name = parameter.name

@@ -11,5 +11,7 @@ for _name, _value in vars(_impl).items():
 
 __PYROLYZE_CONTEXT_IMPLEMENTATION__ = _impl.__PYROLYZE_CONTEXT_IMPLEMENTATION__
 
-# Compatibility alias until a dedicated plain-call runtime context type lands.
+# Supported public name for the hook runtime context. Runtime-context injection
+# matches annotations by the class they resolve to, so this name and
+# ``SlotRuntimeContext`` are interchangeable.
 PlainCallRuntimeContext = SlotRuntimeContext
