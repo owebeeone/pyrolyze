@@ -80,7 +80,7 @@ def test_independent_invalidation_survives_failed_render() -> None:
             root._enqueue_post_commit(lambda: pytest.fail("discarded callback"))
             raise ValueError("discard")
     assert root._scheduler.has_pending_work()
-    assert root._queued_invalidations == [child]
+    assert root._scheduler.queue == [root]
     assert child._invoke_dirty
 
 

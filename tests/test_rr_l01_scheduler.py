@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import gc
 from typing import Any
-
-import pytest
 
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import RenderContext, dirtyof
@@ -169,3 +168,33 @@ def test_lone_setter_after_unmount_posts_no_flush() -> None:
 
     assert harness.posted == []
     assert harness.ctx.debug_pending_boundaries() == ()
+
+
+_RT10_SRC = '''
+from pyrolyze.api import pyrolyze, use_state
+
+@pyrolyze
+def panel():
+    n, set_n = use_state(0)
+    SETTERS["n"] = set_n
+'''
+
+
+def test_flushed_invalidations_are_not_retained() -> None:
+    from pyrolyze.runtime.context_state_lcm._support import _SlotExprHostSlotProxy
+
+    def live_proxies() -> int:
+        gc.collect()
+        return sum(1 for obj in gc.get_objects() if type(obj) is _SlotExprHostSlotProxy)
+
+    harness = _Harness(_RT10_SRC, "tests.rr_l01.rt10_retention")
+    harness.setters["n"](1)
+    harness.pump()
+    baseline = live_proxies()
+
+    for value in range(2, 202):
+        harness.setters["n"](value)
+        harness.pump()
+
+    assert harness.flush_errors == []
+    assert live_proxies() <= baseline

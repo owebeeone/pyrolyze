@@ -66,7 +66,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._mount_advertisements_by_slot: dict[Any, Any] = {}
         self._owner_slot_state_mgr = owner_slot_state_mgr
         self._mounted_callback: Callable[[], None] | None = None
-        self._queued_invalidations: list[Any] = []
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._flush_posted = False
         self._flush_running = False
@@ -444,8 +443,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 note_invalidation(owner_slot_state_mgr)
 
         boundary_state_mgr._scheduler.request(boundary_state_mgr.owner)
-        if not any(queued is slot_state_mgr for queued in self._queued_invalidations):
-            self._queued_invalidations.append(slot_state_mgr)
         scheduler_root._post_flush_if_needed(was_pending=was_pending)
         if trace_enabled(TraceChannel.INVALIDATION):
             emit_trace(
