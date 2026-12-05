@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "pyrolyze"
-version = "0.1.0rc2"
+version = "0.1.0rc3"
 description = "PyRolyze compiler/runtime reboot"
 readme = "README.md"
 license = "LGPL-2.1-or-later"
