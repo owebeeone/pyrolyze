@@ -26,7 +26,7 @@ load_transformed_namespace('from pyrolyze.backends.tkinter.generated_library imp
                           module_name='sparse_tk_panel')
 loaded = [name for name in sys.modules if name.startswith(prefix)]
 assert len(loaded) == 1, loaded
-assert len(Tk.WIDGET_SPECS) == 105
+assert len(Tk.WIDGET_SPECS) == 40
 assert TkUnifiedNativeLibrary().native_library_type is Tk
 '''
     result = subprocess.run([sys.executable, "-c", source], env=os.environ.copy(),

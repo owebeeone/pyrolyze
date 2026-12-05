@@ -178,7 +178,6 @@ def test_generated_backend_libraries_import() -> None:
     notebook_spec = tkinter_module.TkinterUiLibrary.WIDGET_SPECS["Notebook"]
     panedwindow_spec = tkinter_module.TkinterUiLibrary.WIDGET_SPECS["Panedwindow"]
     raw_panedwindow_kind = tkinter_module.TkinterUiLibrary.UI_INTERFACE.entries["CPanedWindow"].kind
-    tix_panedwindow_kind = tkinter_module.TkinterUiLibrary.UI_INTERFACE.entries["CTixPanedWindow"].kind
     raw_panedwindow_spec = tkinter_module.TkinterUiLibrary.WIDGET_SPECS[raw_panedwindow_kind]
     assert isinstance(notebook_spec, UiWidgetSpec)
     assert isinstance(panedwindow_spec, UiWidgetSpec)
@@ -198,7 +197,7 @@ def test_generated_backend_libraries_import() -> None:
     assert panedwindow_spec.default_child_mount_point_name == "pane"
     assert panedwindow_spec.default_attach_mount_point_names == ("pane",)
 
-    assert raw_panedwindow_kind != tix_panedwindow_kind
+    assert raw_panedwindow_kind == "tkinter_PanedWindow"
     assert tkinter_module.TkinterUiLibrary.UI_INTERFACE.entries["CButton"].kind != tkinter_module.TkinterUiLibrary.UI_INTERFACE.entries["CTtkButton"].kind
     assert "pane" in raw_panedwindow_spec.mount_points
     assert raw_panedwindow_spec.mount_points["pane"].place_method_name is None
