@@ -93,6 +93,11 @@ def detect_module(
     reactive_decorator_names, slotted_decorator_names, event_handler_type_names = _collect_source_api_aliases(
         module_ast
     )
+    _reject_misplaced_components(
+        module_ast,
+        path=filename or module_name,
+        reactive_decorator_names=reactive_decorator_names,
+    )
     reactive_components = _extract_reactive_components(
         module_ast,
         reactive_decorator_names=reactive_decorator_names,
@@ -375,6 +380,77 @@ def _extract_reactive_components(
 
     walk_body(module_ast.body)
     return components
+
+
+_COMPOUND_STATEMENT_KEYWORDS: dict[type[ast.stmt], str] = {
+    ast.If: "if",
+    ast.For: "for",
+    ast.AsyncFor: "async for",
+    ast.While: "while",
+    ast.Try: "try",
+    ast.TryStar: "try",
+    ast.With: "with",
+    ast.AsyncWith: "async with",
+    ast.Match: "match",
+}
+
+
+def _reject_misplaced_components(
+    module_ast: ast.Module,
+    *,
+    path: str,
+    reactive_decorator_names: set[str],
+) -> None:
+    """Reject ``@pyrolyze`` definitions nested in compound statements.
+
+    Components are lowered only when defined directly in a module, class or
+    function body; one under ``if``/``try``/``with``/a loop would otherwise be
+    left untransformed and fail far from its definition.
+    """
+
+    def walk(body: list[ast.stmt], enclosing: str | None) -> None:
+        for statement in body:
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if enclosing is not None and _is_reactive_component(
+                    statement,
+                    reactive_decorator_names=reactive_decorator_names,
+                ):
+                    raise error_from_node(
+                        statement,
+                        code="PYR-E-COMPONENT-PLACEMENT",
+                        message=(
+                            f"@pyrolyze component '{statement.name}' is defined inside an "
+                            f"'{enclosing}' statement; define components directly in a module, "
+                            "class or function body"
+                        ),
+                        module_name=path,
+                        suggested_fix="move_component_out_of_compound_statement",
+                    )
+                walk(statement.body, enclosing)
+                continue
+            if isinstance(statement, ast.ClassDef):
+                walk(statement.body, enclosing)
+                continue
+            keyword = _COMPOUND_STATEMENT_KEYWORDS.get(type(statement))
+            if keyword is None:
+                continue
+            for child_body in _child_statement_lists(statement):
+                walk(child_body, enclosing or keyword)
+
+    walk(module_ast.body, None)
+
+
+def _child_statement_lists(statement: ast.stmt) -> list[list[ast.stmt]]:
+    bodies: list[list[ast.stmt]] = []
+    for _field, value in ast.iter_fields(statement):
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if isinstance(item, (ast.ExceptHandler, ast.match_case)):
+                bodies.append(item.body)
+        if value and isinstance(value[0], ast.stmt):
+            bodies.append(value)
+    return bodies
 
 
 def _is_reactive_component(

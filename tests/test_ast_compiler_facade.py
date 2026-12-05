@@ -133,29 +133,3 @@ def init_component():
     assert source_map_path.exists()
     assert artifact_path.exists()
 
-
-def test_compile_source_raw_fallback_still_writes_debug_artifacts(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    source = """
-from pyrolyze.api import pyrolyze
-
-@pyrolyze
-def unsupported_panel():
-    exec("print('boom')")
-"""
-
-    monkeypatch.setenv("PYROLYZE_DUMP_TRANSFORMED_PY", "1")
-    monkeypatch.setenv("PYROLYZE_DUMP_TRANSFORMED_DIR", str(tmp_path))
-
-    artifact = compile_source(
-        source,
-        module_name="pkg.unsupported_panel",
-        filename="/workspace/pkg/unsupported_panel.py",
-        enable_raw_fallback=True,
-    )
-
-    assert artifact.non_reactive is True
-    assert (tmp_path / "pkg" / "unsupported_panel.py").exists()
-    assert (tmp_path / "pkg" / "unsupported_panel.pyrolyze.artifact.json").exists()

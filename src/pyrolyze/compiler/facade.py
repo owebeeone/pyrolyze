@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
-import os
 from typing import Any
 
 from .artifacts import (
@@ -9,7 +10,6 @@ from .artifacts import (
     CompileMetadata,
     CompileWarning,
     ComponentFactory,
-    DebugArtifacts,
     ModuleTransformPlan,
     TransformFlags,
 )
@@ -27,11 +27,12 @@ def analyze_source(
 ) -> ModuleTransformPlan:
     flags = flags or TransformFlags()
     kernel = load_ast_kernel()
-    module_ast = kernel.parse_module(source, module_name=module_name, filename=filename)
-    detection = kernel.detect_module(module_ast, module_name=module_name, filename=filename)
-    plan = kernel.build_transform_plan(detection, module_name=module_name)
-    kernel.validate_plan(plan)
-    _raise_warnings_as_errors(plan.diagnostics, path=filename or module_name, flags=flags)
+    with _source_location(filename or module_name):
+        module_ast = kernel.parse_module(source, module_name=module_name, filename=filename)
+        detection = kernel.detect_module(module_ast, module_name=module_name, filename=filename)
+        plan = kernel.build_transform_plan(detection, module_name=module_name)
+        kernel.validate_plan(plan)
+        _raise_warnings_as_errors(plan.diagnostics, path=filename or module_name, flags=flags)
     return plan
 
 
@@ -40,11 +41,11 @@ def lower_plan_to_ast(
     *,
     filename: str | None = None,
 ) -> Any:
-    del filename
     kernel = load_ast_kernel()
-    module_ast = kernel.lower_module_plan(plan)
-    kernel.validate_module_ast(module_ast, module_name=plan.module_name)
-    kernel.validate_provenance(plan, module_ast)
+    with _source_location(filename or plan.filename):
+        module_ast = kernel.lower_module_plan(plan)
+        kernel.validate_module_ast(module_ast, module_name=plan.module_name)
+        kernel.validate_provenance(plan, module_ast)
     return module_ast
 
 
@@ -99,49 +100,23 @@ def compile_source(
     *,
     module_name: str,
     filename: str | None = None,
-    env: str = "dev",
-    enable_raw_fallback: bool = False,
     flags: TransformFlags | None = None,
 ) -> CompileArtifact:
+    """Compile ``source`` into a reactive artifact.
+
+    Every :class:`PyRolyzeCompileError` raised while analysing or lowering the
+    module propagates to the caller with the source path and line; nothing is
+    swallowed and there is no untransformed fallback.
+    """
     flags = flags or TransformFlags()
-    if env == "prod" and enable_raw_fallback:
-        raise PyRolyzeCompileError(
-            "Raw fallback is forbidden in production mode",
-            code="PYR-E-RAW-FALLBACK-PROD",
-            path=filename or module_name,
-            suggested_fix="disable_raw_fallback_in_prod",
-        )
-
-    try:
-        plan = analyze_source(source, module_name=module_name, filename=filename, flags=flags)
-    except PyRolyzeCompileError as exc:
-        if exc.code == "PYR-E-UNSUPPORTED-SYNTAX" and enable_raw_fallback and env != "prod":
-            fallback = _build_fallback_artifact(module_name=module_name, filename=filename)
-            debug_artifacts = _build_fallback_debug_artifacts(
-                source,
-                module_name=module_name,
-                filename=filename,
-                fallback=fallback,
-            )
-            _maybe_dump_debug_artifacts(
-                debug_artifacts,
-                compile_artifact=fallback,
-            )
-            return fallback
-        raise
-
+    plan = analyze_source(source, module_name=module_name, filename=filename, flags=flags)
     artifact = _compile_artifact_from_plan(plan)
-    try:
-        transformed_source = emit_transformed_source(source, module_name=module_name, filename=filename, flags=flags)
-    except PyRolyzeCompileError as exc:
-        if not _is_deferred_phase_error(exc.code):
-            raise
-    else:
-        debug_artifacts = build_debug_artifacts(plan, transformed_source)
-        artifact.source_map = debug_artifacts.source_map
-        artifact.transformed_source = debug_artifacts.transformed_source
-        artifact.generated_relpath = debug_artifacts.generated_relpath
-        _maybe_dump_debug_artifacts(debug_artifacts, compile_artifact=artifact)
+    transformed_source = emit_transformed_source(source, module_name=module_name, filename=filename, flags=flags)
+    debug_artifacts = build_debug_artifacts(plan, transformed_source)
+    artifact.source_map = debug_artifacts.source_map
+    artifact.transformed_source = debug_artifacts.transformed_source
+    artifact.generated_relpath = debug_artifacts.generated_relpath
+    _maybe_dump_debug_artifacts(debug_artifacts, compile_artifact=artifact)
     return artifact
 
 
@@ -152,15 +127,11 @@ def compile_source_with_env(
     filename: str | None = None,
     flags: TransformFlags | None = None,
 ) -> CompileArtifact:
-    env_name = str(os.getenv("PYROLYZE_ENV", "dev")).strip().lower() or "dev"
-    raw_flag = str(os.getenv("PYROLYZE_ENABLE_RAW_FALLBACK", "")).strip().lower()
-    enable_raw_fallback = raw_flag in {"1", "true", "yes", "on"}
+    """Compile ``source`` for the import hook; same contract as :func:`compile_source`."""
     return compile_source(
         source,
         module_name=module_name,
         filename=filename,
-        env=env_name,
-        enable_raw_fallback=enable_raw_fallback,
         flags=flags,
     )
 
@@ -221,70 +192,6 @@ def _compile_artifact_from_plan(
     )
 
 
-def _build_fallback_artifact(
-    *,
-    module_name: str,
-    filename: str | None,
-) -> CompileArtifact:
-    generated_relpath = None
-    if filename is not None:
-        from .debug import _generated_relpath  # local import to keep surface small
-
-        generated_relpath = _generated_relpath(module_name, filename).as_posix()
-
-    return CompileArtifact(
-        metadata=CompileMetadata(hooks=[]),
-        init_ir={"kind": "InitGraph", "components": []},
-        update_ir={"kind": "UpdateGraph", "blocks": []},
-        components={},
-        source_map={"module_name": module_name, "version": 1, "mappings": []},
-        component_factory=ComponentFactory(module_name=module_name, mode="raw-fallback"),
-        warnings=[
-            CompileWarning(
-                code="PYR-W-RAW-FALLBACK",
-                message="Compilation fell back to raw module execution.",
-            )
-        ],
-        non_reactive=True,
-        transformed_source=source_placeholder(module_name=module_name),
-        generated_relpath=generated_relpath,
-    )
-
-
-def _build_fallback_debug_artifacts(
-    source: str,
-    *,
-    module_name: str,
-    filename: str | None,
-    fallback: CompileArtifact,
-) -> DebugArtifacts:
-    from .debug import _generated_relpath  # local import to keep surface small
-
-    kernel = load_ast_kernel()
-    module_ast = kernel.parse_module(source, module_name=module_name, filename=filename)
-    source_filename = filename or module_name
-    transformed_source = kernel.emit_source(module_ast)
-    generated_relpath = _generated_relpath(module_name, source_filename).as_posix()
-    fallback.transformed_source = transformed_source
-    fallback.generated_relpath = generated_relpath
-    return DebugArtifacts(
-        version=1,
-        module_name=module_name,
-        source_filename=source_filename,
-        generated_relpath=generated_relpath,
-        transformed_source=transformed_source,
-        provenance=[],
-        source_map={"module_name": module_name, "version": 1, "mappings": []},
-        diagnostics=[
-            {
-                "code": warning.code,
-                "message": warning.message,
-            }
-            for warning in fallback.warnings
-        ],
-    )
-
-
 def _maybe_dump_debug_artifacts(debug_artifacts: Any, *, compile_artifact: CompileArtifact) -> None:
     out_dir = dump_dir()
     if out_dir is None:
@@ -316,14 +223,6 @@ def _artifact_to_json_safe(artifact: CompileArtifact) -> dict[str, Any]:
     }
 
 
-def source_placeholder(*, module_name: str) -> str:
-    return f"# raw fallback for {module_name}\n"
-
-
-def _is_deferred_phase_error(code: str) -> bool:
-    return code.startswith("PYR-E-PHASE") or code == "PYR-E-ASYNC-UNSUPPORTED"
-
-
 def _raise_warnings_as_errors(
     warnings: tuple[CompileWarning, ...],
     *,
@@ -343,3 +242,17 @@ def _raise_warnings_as_errors(
         node_class=warning.node_class,
         suggested_fix="fix_warning_or_disable_warnings_as_errors",
     )
+
+
+@contextmanager
+def _source_location(path: str) -> Iterator[None]:
+    """Attribute every compile error raised inside the block to ``path``.
+
+    Kernel stages build errors from AST nodes and know the line but not always
+    the file (some record a module or component name instead).
+    """
+    try:
+        yield
+    except PyRolyzeCompileError as exc:
+        exc.path = path
+        raise
