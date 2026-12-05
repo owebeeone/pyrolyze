@@ -155,6 +155,7 @@ class SlotCallStateSnapshot:
     last_args: tuple[Any, ...]
     last_kwargs: tuple[tuple[str, Any], ...]
     has_binding: bool
+    reinvoke_every_render: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +204,7 @@ def should_invoke_slot_call(
 ) -> bool:
     return (
         state.invoke_dirty
+        or state.reinvoke_every_render
         or prepared.func_dirty
         or prepared.input_dirty
         or not state.has_binding
@@ -211,6 +213,19 @@ def should_invoke_slot_call(
         or values_changed(state.last_args, prepared.raw_args)
         or values_changed(state.last_kwargs, prepared.kwargs_items)
     )
+
+
+def binding_reinvokes_every_render(binding: object) -> bool:
+    """Whether the call that produced ``binding`` must run on every render.
+
+    An effect request with ``deps=None`` asks to run after every render, so
+    the hook call that builds it cannot be skipped because its arguments
+    (for example the same named effect function) did not change.
+    """
+    from .slot_call_semantics import UseEffectAsyncRequest, UseEffectRequest
+
+    request = getattr(binding, "request", None)
+    return isinstance(request, (UseEffectRequest, UseEffectAsyncRequest)) and request.deps is None
 
 
 def call_with_optional_runtime_context(

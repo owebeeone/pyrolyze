@@ -47,16 +47,19 @@ def use_state(
 def use_memo(
     factory: Callable[[], T],
     *,
-    deps: list[Any] | tuple[Any, ...] = (),
+    deps: list[Any] | tuple[Any, ...],
     __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
 ) -> T:
     """Return ``factory()``, recomputed only when ``deps`` change.
 
-    The value is held by the calling slot for as long as it stays mounted, so
-    it also serves to keep an object alive for the component's lifetime.
-    Dependencies match when each one is identical to, or equal to, its
-    previous value.
+    ``deps`` is required: pass ``()`` to compute the value once for the
+    slot's lifetime. The value is held by the calling slot for as long as it
+    stays mounted, so it also serves to keep an object alive for the
+    component's lifetime. Dependencies match when each one is identical to,
+    or equal to, its previous value.
     """
+    if deps is None:
+        raise TypeError("use_memo() requires deps; pass deps=() to compute the value once")
     if __pyrolyze_ctx is None:
         raise RuntimeError("use_memo() requires a pyrolyze slot runtime context")
 
@@ -80,6 +83,12 @@ def use_effect(
     deps: list[Any] | tuple[Any, ...] | None = None,
     __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
 ) -> UseEffectRequest:
+    """Run ``effect`` after commit.
+
+    With ``deps=None`` (the default) the effect runs after every render. With
+    a sequence of deps it runs on mount and whenever a dependency changes;
+    ``deps=()`` runs it once on mount.
+    """
     from pyrolyze.runtime import UseEffectRequest
 
     return UseEffectRequest(

@@ -18,6 +18,7 @@ from .call_site_context import (
 from .slot_call_core import (
     SlotCallStateSnapshot,
     SlotCallCommitResult,
+    binding_reinvokes_every_render,
     call_with_optional_runtime_context,
     commit_slot_call_invocation,
     prepare_slot_call,
@@ -645,6 +646,9 @@ class SlotCallEvaluator:
                 last_args=self._current_context.last_args.args if self._current_context is not None else (),
                 last_kwargs=self._current_context.last_args.kwargs if self._current_context is not None else (),
                 has_binding=current_binding is not None,
+                reinvoke_every_render=(
+                    current_binding is not None and binding_reinvokes_every_render(current_binding.binding)
+                ),
             ),
             prepared,
         )

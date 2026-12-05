@@ -153,7 +153,7 @@ def test_use_memo_requires_slot_runtime_context() -> None:
     from pyrolyze.hooks import use_memo
 
     try:
-        use_memo(lambda: 1)
+        use_memo(lambda: 1, deps=())
     except RuntimeError as error:
         assert "use_memo() requires a pyrolyze slot runtime context" in str(error)
     else:
