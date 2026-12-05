@@ -1,5 +1,12 @@
 # PySide6 Studio Class Support Plan
 
+> **Status (release readiness):** the Studio example now lives in the
+> `pyrolyze-qt6` repository as `examples/studio/` (`run_studio.py`,
+> `studio_shell.py`, `studio_native.py`, `studio_theme.py`); the imperative
+> `examples/studio_app.py` it was recreated from has been removed. Paths below
+> that name `examples/studio` refer to that repository, and paths that start
+> with `pyrolyze-qt6/` are in that repository.
+
 ## Purpose
 
 This document defines the plan for making the following `PySide6` classes
@@ -29,13 +36,13 @@ This is not just a generation checklist. "Properly support" means:
 ## Short Answer
 
 Most of these classes already exist in the generated
-[PySide6UiLibrary](../src/pyrolyze/backends/pyside6/generated_library.py),
+`pyrolyze-qt6/src/pyrolyze_qt6/generated_library.py`,
 but they are not all "properly supported" for Studio authoring yet.
 
 The biggest remaining gap is not widget breadth. It is root/window structure.
 
 Today, the native host in
-[pyrolyze_native_pyside6.py](../src/pyrolyze/pyrolyze_native_pyside6.py)
+`pyrolyze-qt6/src/pyrolyze_qt6/native_host.py`
 accepts exactly one root `UIElement` and therefore effectively assumes one
 top-level window.
 
@@ -55,19 +62,19 @@ Several of the requested classes are already implemented and in active use
 today:
 
 - the current authored shell in
-  [studio_shell.py](../examples/studio/studio_shell.py)
+  `pyrolyze-qt6/examples/studio/studio_shell.py`
   already uses `QMainWindow`, `QWidget`, `QVBoxLayout`, `QHBoxLayout`,
   `QMenuBar`, `QMenu`, `QAction`, `QLabel`, `QPushButton`, `QTreeView`,
   `QTextEdit`, and `QStatusBar`
 - the native grid example in
-  [grid_app_pyside6.py](../examples/grid_app_pyside6.py)
+  `pyrolyze-qt6/examples/grid_app_pyside6.py`
   proves `QMainWindow`, menu bar, menus, actions, labels, buttons, layouts,
   and explicit mounts end to end
 - backend/native tests already cover menu bar mounting and visibility in
   [test_widget_engine.py](../tests/backends/pyside6/test_widget_engine.py),
-  [test_pyside6_native_host.py](../tests/test_pyside6_native_host.py),
+  `pyrolyze-qt6/tests/test_pyside6_native_host.py`,
   and
-  [test_examples_grid_app_pyside6_native.py](../tests/test_examples_grid_app_pyside6_native.py)
+  `pyrolyze-qt6/tests/test_examples_grid_app_pyside6_native.py`
 
 So the plan below is an analysis of what is already done versus what remains,
 not a greenfield wishlist.
@@ -127,10 +134,10 @@ These are already close to usable for the Studio shell:
 Evidence:
 
 - the current authored shell in
-  [studio_shell.py](../examples/studio/studio_shell.py)
+  `pyrolyze-qt6/examples/studio/studio_shell.py`
   already uses most of them successfully
 - the native grid/menu example in
-  [grid_app_pyside6.py](../examples/grid_app_pyside6.py)
+  `pyrolyze-qt6/examples/grid_app_pyside6.py`
   already exercises `QMainWindow`, `QMenuBar`, `QMenu`, `QAction`, labels,
   buttons, layouts, and the native host
 - the current recreation doc in
@@ -147,7 +154,7 @@ Evidence:
 - `QTreeView`
   - visual widget support exists
   - model attachment currently comes from a native bridge in
-    [studio_native.py](../examples/studio/studio_native.py)
+    `pyrolyze-qt6/examples/studio/studio_native.py`
   - this is acceptable for phase 1, but the bridging story should be made
     explicit and tested
 - `QStatusBar`
@@ -207,8 +214,8 @@ Current state:
 - supports central widget, menu bar, and status bar mounts
 - currently coupled to a single-root host assumption
 - already used successfully by:
-  - [grid_app_pyside6.py](../examples/grid_app_pyside6.py)
-  - [studio_shell.py](../examples/studio/studio_shell.py)
+  - `pyrolyze-qt6/examples/grid_app_pyside6.py`
+  - `pyrolyze-qt6/examples/studio/studio_shell.py`
 
 Required work:
 
@@ -276,9 +283,9 @@ Current state:
 - inline non-native menu bars work
 - menu visibility needed explicit host support and now works
 - already proven by:
-  - [grid_app_pyside6.py](../examples/grid_app_pyside6.py)
-  - [studio_shell.py](../examples/studio/studio_shell.py)
-  - [test_pyside6_native_host.py](../tests/test_pyside6_native_host.py)
+  - `pyrolyze-qt6/examples/grid_app_pyside6.py`
+  - `pyrolyze-qt6/examples/studio/studio_shell.py`
+  - `pyrolyze-qt6/tests/test_pyside6_native_host.py`
 
 Required work:
 
@@ -412,7 +419,7 @@ Tests:
 ### Why We Need `Root`
 
 The current host in
-[pyrolyze_native_pyside6.py](../src/pyrolyze/pyrolyze_native_pyside6.py)
+`pyrolyze-qt6/src/pyrolyze_qt6/native_host.py`
 currently requires exactly one root `UIElement`.
 
 That is too narrow for Studio because we want:

@@ -56,6 +56,13 @@ entered-child failure poisons that render, so no provisional effect can start.
    must unwind its own partial external work; no caller can recover an
    undisclosed handle. There is no invented rollback of performed side effects.
 
+   > **Superseded by RT-4 (release readiness, owner decision D1):** a setup,
+   > cleanup or delivery failure after a known publication outcome no longer
+   > quarantines the root. It is raised once from the flush that ran it and the
+   > root stays usable; only an uncertain publication outcome quarantines, and
+   > the "not ready for reuse" error chains the original failure. See
+   > `docs/user/Hooks_And_State.md`.
+
 ## Verification And Deferred Review
 
 The authored canonical fixture pins successful local exit before outer setup,

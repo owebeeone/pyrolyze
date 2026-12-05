@@ -117,7 +117,7 @@ End-to-end generated mountable engine coverage (if documented as related): `test
 
 ### 3.5 Imported helpers returning advert requests
 
-- Compiler detection of return-typed mount-advert helpers: `tests/test_mount_advert_api.py` (`imported_advert_request` / `pyrolyze_testsupport.imported_annotations`).
+- Compiler detection of return-typed mount-advert helpers: `tests/test_mount_advert_api.py` (`imported_advert_request` / `tests/testsupport/imported_annotations.py`, formerly `pyrolyze_testsupport`).
 
 ---
 

@@ -403,6 +403,13 @@ Phase-1 surface:
 
 Golden lowering target:
 
+> **Current lowering (release readiness):** `mount(...)` is an intrinsic
+> `ComponentRef` and now lowers through `__pyr_ctx.container_call(slot, mount,
+> *selectors, dirty_state=...)`, and slotted calls such as `use_state(...)`
+> through `__pyr_ctx.slot_expr(...)`; `call_plain` and the `open_directive`
+> shape below are historical. See
+> `tests/data/v3_14/goldens/phase4_mount_directive.py`.
+
 ```python
 with __pyr_ctx.open_directive(
     __pyr_SlotId(__pyr_module_id, 2, line_no=3, is_top_level=True),

@@ -1,5 +1,14 @@
 # Import Hook Fix
 
+> **Status (release readiness):** done and superseded by the current code.
+> `pyrolyze.compiler.import_hook` and the `pyrolyze-install-import-hook` alias
+> have been removed; `pyrolyze.import_hook` is the only implementation,
+> installed by `import pyrolyze`, by the pytest plugin and by
+> `pyrolyze-import-hook-pth install`. Transformed bytecode lives in its own
+> `<name>.<tag>.pyrolyze.pyc`. The current design is
+> [../docs/design/Loader_And_Import_Hook.md](../docs/design/Loader_And_Import_Hook.md);
+> the text below is the original plan.
+
 ## Goal
 Make `#@pyrolyze` imports reliable, transitive, and fast, while reducing the number of overlapping import-hook implementations.
 

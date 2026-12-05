@@ -64,6 +64,10 @@ This is too much compiler knowledge. The compiler should only care about source 
 
 ### 2. `mount(...)` detection is name-driven
 
+> **Status (release readiness):** done. The name-driven `_MOUNT_HELPERS` /
+> `mount_helper_names` sets no longer exist; `mount(...)` is recognised as an
+> intrinsic `ComponentRef` like other component calls.
+
 The current pipeline uses:
 
 - `_MOUNT_HELPERS`
@@ -188,6 +192,10 @@ Slot-bearing call detection can continue using existing contract-driven signals:
 - imported helper return contracts
 
 ## Removal Targets
+
+> **Status (release readiness):** done. The name-driven `_MOUNT_HELPERS` /
+> `mount_helper_names` sets no longer exist; `mount(...)` is recognised as an
+> intrinsic `ComponentRef` like other component calls.
 
 The following should be deleted by the end of this plan:
 

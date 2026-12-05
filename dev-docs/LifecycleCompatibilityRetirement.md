@@ -4,6 +4,15 @@ This document supersedes staged rollout instructions for current runtime work.
 Historical design and review records remain evidence of their original scope,
 not instructions to activate a private checkpoint or select an old engine.
 
+> **Update (release readiness, CRUFT-2, RT-9, RT-18):** the per-stage
+> `*_render.py` completion modules this document describes were later collapsed
+> into one completion class, `_RenderCompletion` in
+> `src/pyrolyze/runtime/context_state_lcm/render_completion.py`, with expression
+> execution in `expression_execution.py` and the completion lookup in
+> `completion_lookup.py` (same directory). The `PYROLYZE_ENV` switch is gone;
+> there is one runtime behaviour. Effect and subscription failures follow the
+> RT-4 policy in `docs/user/Hooks_And_State.md`.
+
 ## Runtime Boundary
 
 `runtime.context` directly exports `context_lifecycle`. The retired environment

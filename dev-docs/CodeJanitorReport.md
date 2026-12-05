@@ -1,8 +1,16 @@
-# Code janitor report — py-rolyze
+# Code janitor report — pyrolyze
 
 **Scope:** Read-only review of the `py-rolyze` package (sources, tools, tests, examples). No code was changed for this document.
 
 **Collected signal date:** 2026-03-23 (local workspace snapshot).
+
+> **Status (release readiness):** this is a snapshot. Since then the backends
+> moved to their own packages (`pyrolyze-qt6`, `pyrolyze-tk`,
+> `pyrolyze-dearpygui`), the `pyrolyze_pyside6.py` / `pyrolyze_tkinter.py`
+> shims and their wrapper tests, the grid examples' core copies,
+> `HydoMountableEngine` and `test_hydo_mountable_engine.py` were deleted, and
+> the runtime context code was split under `runtime/context_state_lcm/`. Test
+> and file names below may no longer exist.
 
 ---
 

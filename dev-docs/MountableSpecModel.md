@@ -551,6 +551,13 @@ with mount(sel, corner_widget(corner=Qt.TopLeftCorner)):
 
 Conceptual transformed shape:
 
+> **Current lowering (release readiness):** `mount(...)` is an intrinsic
+> `ComponentRef` and now lowers through `__pyr_ctx.container_call(slot, mount,
+> *selectors, dirty_state=...)`, and slotted calls such as `use_state(...)`
+> through `__pyr_ctx.slot_expr(...)`; `call_plain` and the `open_directive`
+> shape below are historical. See
+> `tests/data/v3_14/goldens/phase4_mount_directive.py`.
+
 ```python
 (__pyr_sel_dirty, __pyr_set_sel_dirty), (sel, set_sel) = __pyr_ctx.call_plain(
     __pyr_SlotId(__pyr_module_id, 1, line_no=1, is_top_level=True),

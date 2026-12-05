@@ -109,6 +109,10 @@ This is how many imported plain-call / slot-backed helpers are detected today.
 
 ### Special helper-name sets
 
+> **Status (release readiness):** done. The name-driven `_MOUNT_HELPERS` /
+> `mount_helper_names` sets no longer exist; `mount(...)` is recognised as an
+> intrinsic `ComponentRef` like other component calls.
+
 Current compiler still uses name-driven sets for:
 
 - `_MOUNT_HELPERS = {"mount"}`

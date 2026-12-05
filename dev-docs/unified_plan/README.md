@@ -31,8 +31,9 @@ design prose—link back to the parent docs.
   codegen or dump changes.
 - **Tests** — mirror `src/pyrolyze/<unified>/...` under `tests/...`; use public
   PyRolyze forms in E2E tests (`pyrolyze/AGENTS.md`).
-- **PyRolyze under pytest** — **pytest11** import hook (`pyrolyze.compiler.import_hook`)
-  for on-disk modules with `#@pyrolyze`; optional `pyrolyze-import-hook-pth install`
+- **PyRolyze under pytest** — **pytest11** plugin installs the import hook
+  (`pyrolyze.import_hook`; `import pyrolyze` also installs it) for on-disk
+  modules with `#@pyrolyze`; optional `pyrolyze-import-hook-pth install`
   for plain `python` in a venv. **Dynamic** snippets still use
   `load_transformed_namespace` (`UnifiedMountBasedNativeApi.md`).
 
