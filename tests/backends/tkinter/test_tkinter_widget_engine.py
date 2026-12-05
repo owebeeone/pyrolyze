@@ -20,7 +20,7 @@ from pyrolyze.backends.model import (
     UiWidgetSpec,
 )
 from pyrolyze_tk.engine import MountedWidgetNode, TkinterWidgetEngine, WidgetNodeKey
-from pyrolyze.pyrolyze_tkinter import _create_tk_root
+from pyrolyze_tk.native_host import _create_tk_root
 
 
 @pytest.fixture(scope="module")
