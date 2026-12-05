@@ -449,3 +449,120 @@ def test_cmp5_transformer_fingerprint_covers_hook_and_package_version(monkeypatc
     second = kernel_loader.active_transformer_fingerprint()
     kernel_loader.invalidate_transformer_fingerprint_cache()
     assert first != second
+
+
+# --- CMP-13: an installed pyrolyze stays out of the way of unrelated code
+
+
+def test_cmp13_unmarked_non_utf8_module_keeps_its_syntax_error(run_probe) -> None:
+    (run_probe.mods / "cmp13_latin1.py").write_bytes(b"VALUE = '\xe9'\n")
+    probe = """
+        {setup}
+        try:
+            import cmp13_latin1
+        except BaseException as exc:
+            print(type(exc).__name__, exc)
+    """
+    without_hook = _assert_ok(run_probe(probe.format(setup="pass")))
+    with_hook = _assert_ok(run_probe(probe.format(setup="import pyrolyze")))
+    assert without_hook.startswith("SyntaxError")
+    assert with_hook == without_hook
+
+
+def test_cmp13_finder_reads_only_the_head_of_unmarked_modules(monkeypatch, tmp_path: Path) -> None:
+    import importlib.machinery
+
+    from pyrolyze.import_hook import PyRolyzeFinder
+
+    (tmp_path / "cmp13_plain.py").write_text("VALUE = 1\n" * 1000, encoding="utf-8")
+    (tmp_path / "cmp13_marked.py").write_text("#@pyrolyze\nVALUE = 1\n", encoding="utf-8")
+
+    def no_get_source(self, fullname: str) -> str:
+        raise AssertionError(f"the finder read and decoded all of {fullname}")
+
+    monkeypatch.setattr(importlib.machinery.SourceFileLoader, "get_source", no_get_source)
+    finder = PyRolyzeFinder()
+    assert finder.find_spec("cmp13_plain", [str(tmp_path)]) is None
+    assert finder.find_spec("cmp13_marked", [str(tmp_path)]) is not None
+
+
+def test_cmp13_install_import_hook_honours_its_arguments() -> None:
+    from pyrolyze import import_hook
+    from pyrolyze.importer import BytecodeCache
+
+    def custom_compiler(source: str, *, module_name: str) -> SimpleNamespace:
+        return SimpleNamespace(transformed_source=source)
+
+    cache = BytecodeCache()
+    try:
+        finder = import_hook.install_import_hook(compiler_fn=custom_compiler, cache=cache)
+        assert finder is not None
+        assert finder._compiler_fn is custom_compiler
+        assert finder._cache is cache
+        assert sys.meta_path[0] is finder
+        assert sum(isinstance(f, import_hook.PyRolyzeFinder) for f in sys.meta_path) == 1
+    finally:
+        import_hook.uninstall_import_hook()
+        import_hook.install_startup_import_hook()
+    assert import_hook.install_import_hook()._compiler_fn is import_hook.compile_source_with_env  # type: ignore[union-attr]
+
+
+def test_cmp13_install_import_hook_installs_without_an_environment_flag(monkeypatch) -> None:
+    from pyrolyze import import_hook
+
+    monkeypatch.delenv("PYROLYZE_ENABLE_IMPORT_HOOK", raising=False)
+    try:
+        import_hook.uninstall_import_hook()
+        assert isinstance(import_hook.install_import_hook(), import_hook.PyRolyzeFinder)
+    finally:
+        import_hook.install_startup_import_hook()
+
+
+def _site_addpackage_probe(site_dir: Path) -> str:
+    return f"""
+        import site, sys
+        site.addpackage({str(site_dir)!r}, "pyrolyze_import_hook.pth", set())
+        print(any(type(f).__name__ == "PyRolyzeFinder" for f in sys.meta_path))
+    """
+
+
+def test_cmp13_pth_line_is_silent_when_pyrolyze_is_gone(tmp_path: Path) -> None:
+    from pyrolyze.pyrolyze_tools.import_hook_pth import PTH_FILENAME, PTH_LINE
+
+    (tmp_path / PTH_FILENAME).write_text(PTH_LINE, encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    # -I -S: neither the repository nor site-packages is importable.
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", textwrap.dedent(_site_addpackage_probe(tmp_path))],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == ""
+    assert proc.stdout.strip() == "False"
+
+
+def test_cmp13_pth_line_installs_the_hook(run_probe, tmp_path: Path) -> None:
+    from pyrolyze.pyrolyze_tools.import_hook_pth import PTH_FILENAME, PTH_LINE
+
+    (tmp_path / PTH_FILENAME).write_text(PTH_LINE, encoding="utf-8")
+    proc = run_probe(_site_addpackage_probe(tmp_path))
+    assert _assert_ok(proc).strip() == "True"
+    assert proc.stderr == ""
+
+
+def test_cmp13_pth_install_and_remove(monkeypatch, tmp_path: Path, capsys) -> None:
+    from pyrolyze.pyrolyze_tools import import_hook_pth
+
+    monkeypatch.setattr(import_hook_pth, "_purelib", lambda: tmp_path / "purelib")
+    monkeypatch.setattr(import_hook_pth, "_require_venv", lambda: None)
+    target = tmp_path / "purelib" / import_hook_pth.PTH_FILENAME
+
+    assert import_hook_pth.main(["install"]) == 0
+    assert target.read_text(encoding="utf-8") == import_hook_pth.PTH_LINE
+    assert import_hook_pth.main(["remove"]) == 0
+    assert not target.exists()
+    assert import_hook_pth.main(["remove"]) == 1
+    capsys.readouterr()

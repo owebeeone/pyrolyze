@@ -27,12 +27,13 @@ from .importer import (
     BytecodeCache,
     PersistentArtifactCache,
     compute_source_fingerprint,
+    read_source_head,
     should_transform,
+    source_head_has_pyrolyze_marker,
     write_bytes_atomic,
 )
 
 
-_ENABLE_IMPORT_HOOK_ENV = "PYROLYZE_ENABLE_IMPORT_HOOK"
 _ENABLE_CACHE_ENV = "PYROLYZE_ENABLE_CACHE"
 _CACHE_DIR_ENV = "PYROLYZE_CACHE_DIR"
 _INSTALLED_FINDER: "PyRolyzeFinder | None" = None
@@ -41,10 +42,9 @@ _KERNEL_COMPILERS: frozenset[Callable[..., Any]] = frozenset({compile_source, co
 
 
 def _raw_source_has_pyrolyze_marker(source: str) -> bool:
-    """Match the first-two-lines ``#@pyrolyze`` eligibility rule."""
+    """Match the ``#@pyrolyze`` eligibility rule on decoded source."""
 
-    marker_window = source.splitlines()[:2]
-    return any(line.strip() == "#@pyrolyze" for line in marker_window)
+    return should_transform(module_name="", file_path="", source_text=source)
 
 
 class _PyRolyzeLoader(importlib.abc.SourceLoader):
@@ -293,15 +293,11 @@ class PyRolyzeFinder(importlib.abc.MetaPathFinder):
         if not spec.origin or not spec.origin.endswith(".py"):
             return None
 
-        source = _get_source_from_loader(spec.loader, fullname)
-        if source is None:
-            return None
-
-        if not should_transform(
-            module_name=fullname,
-            file_path=spec.origin,
-            source_text=source,
-        ):
+        # Every import on sys.path comes through here: look only at the first
+        # lines, as bytes, so unrelated modules are neither read in full nor
+        # decoded (a decode error must stay the interpreter's to report).
+        head = _read_spec_source_head(spec)
+        if head is None or not source_head_has_pyrolyze_marker(head):
             return None
 
         if spec.cached is not None:
@@ -347,23 +343,20 @@ def _install_finder(
 
 def install_import_hook(
     *,
-    compiler_fn: Callable[..., Any] = compile_source_with_env,
+    compiler_fn: Callable[..., Any] | None = None,
     cache: BytecodeCache | PersistentArtifactCache | None = None,
-) -> PyRolyzeFinder | None:
-    """Install a singleton PyRolyze finder when the feature flag is enabled."""
-    global _INSTALLED_FINDER
+) -> PyRolyzeFinder:
+    """Install the singleton PyRolyze finder at ``sys.meta_path[0]`` and return it.
 
-    if _INSTALLED_FINDER is not None:
-        if _INSTALLED_FINDER not in sys.meta_path:
-            sys.meta_path.insert(0, _INSTALLED_FINDER)
-        return _INSTALLED_FINDER
+    ``import pyrolyze`` already installs the default finder, so with no
+    arguments this only makes sure it is first. Passing ``compiler_fn`` or
+    ``cache`` replaces the installed finder with one that uses them.
+    """
 
-    enabled_value = os.getenv(_ENABLE_IMPORT_HOOK_ENV, "")
-    if not _is_truthy(enabled_value):
-        return None
-
+    if compiler_fn is not None or cache is not None:
+        uninstall_import_hook()
     return _install_finder(
-        compiler_fn=compiler_fn,
+        compiler_fn=compiler_fn if compiler_fn is not None else compile_source_with_env,
         cache=cache,
     )
 
@@ -546,10 +539,20 @@ def _safe_mtime(path: str) -> float:
 
 
 
-def _get_source_from_loader(loader: importlib.abc.Loader, fullname: str) -> str | None:
-    if hasattr(loader, "get_source"):
-        return loader.get_source(fullname)  # type: ignore[call-arg]
-    return None
+def _read_spec_source_head(spec: importlib.machinery.ModuleSpec) -> list[bytes] | None:
+    origin = spec.origin
+    if origin is None:
+        return None
+    try:
+        if os.path.isfile(origin):
+            return read_source_head(origin)
+        # A zip member, for one: ask the loader that knows where it lives.
+        get_data = getattr(spec.loader, "get_data", None)
+        if get_data is None:
+            return None
+        return get_data(origin).splitlines(keepends=True)
+    except OSError:
+        return None
 
 
 

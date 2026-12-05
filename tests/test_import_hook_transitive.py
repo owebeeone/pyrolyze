@@ -4,7 +4,11 @@ import importlib
 import sys
 from pathlib import Path
 
-from pyrolyze.import_hook import install_import_hook, uninstall_import_hook
+from pyrolyze.import_hook import (
+    install_import_hook,
+    install_startup_import_hook,
+    uninstall_import_hook,
+)
 from pyrolyze.pyrolyze_tools.import_hook_pth import PTH_LINE
 
 
@@ -36,7 +40,6 @@ def test_import_hook_transforms_transitively_imported_pyrolyze_modules(
     )
 
     monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.setenv("PYROLYZE_ENABLE_IMPORT_HOOK", "1")
 
     uninstall_import_hook()
     sys.modules.pop("demoapp.root", None)
@@ -56,13 +59,14 @@ def test_import_hook_transforms_transitively_imported_pyrolyze_modules(
         assert hasattr(child, "__pyrolyze_artifact__")
     finally:
         uninstall_import_hook()
+        install_startup_import_hook()
         sys.modules.pop("demoapp.root", None)
         sys.modules.pop("demoapp.child", None)
         sys.modules.pop("demoapp", None)
 
 
 def test_pth_bootstrap_uses_public_import_hook_entrypoint() -> None:
-    assert (
-        PTH_LINE
-        == "import pyrolyze.import_hook; pyrolyze.import_hook.install_startup_import_hook()\n"
-    )
+    assert PTH_LINE.startswith("import ")
+    assert PTH_LINE.count("\n") == 1
+    assert "pyrolyze.import_hook" in PTH_LINE
+    assert "install_startup_import_hook()" in PTH_LINE
