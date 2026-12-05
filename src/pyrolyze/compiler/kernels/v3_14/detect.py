@@ -28,7 +28,39 @@ class _UnsupportedSyntax:
     reason: str
 
 
-class _UnsupportedSyntaxFinder(ast.NodeVisitor):
+class _ReactiveScopeVisitor(ast.NodeVisitor):
+    """Visit only code that runs in the component's own reactive scope.
+
+    Bodies of nested functions, lambdas and classes run outside the render
+    pass, so they are skipped. Their decorators, default values, annotations
+    and class bases still evaluate in the component scope and are visited.
+    """
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> Any:
+        self._visit_function_header(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> Any:
+        self._visit_function_header(node)
+
+    def visit_Lambda(self, node: ast.Lambda) -> Any:
+        self._visit_arguments_defaults(node.args)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> Any:
+        for child in (*node.decorator_list, *node.bases, *node.keywords):
+            self.visit(child)
+
+    def _visit_function_header(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self._visit_arguments_defaults(node.args)
+
+    def _visit_arguments_defaults(self, arguments: ast.arguments) -> None:
+        for default in (*arguments.defaults, *arguments.kw_defaults):
+            if default is not None:
+                self.visit(default)
+
+
+class _UnsupportedSyntaxFinder(_ReactiveScopeVisitor):
     def __init__(self) -> None:
         self.first_unsupported: _UnsupportedSyntax | None = None
 
@@ -37,7 +69,7 @@ class _UnsupportedSyntaxFinder(ast.NodeVisitor):
             self.first_unsupported = _UnsupportedSyntax(node=node, reason=reason)
 
     def visit_Call(self, node: ast.Call) -> Any:
-        call_name = _call_name(node)
+        call_name = node.func.id if isinstance(node.func, ast.Name) else None
         if call_name in _UNSUPPORTED_CALLS:
             self._mark(node, f"Unsupported call '{call_name}' in reactive source")
             return
@@ -50,7 +82,7 @@ class _UnsupportedSyntaxFinder(ast.NodeVisitor):
         self._mark(node, "Unsupported 'yield from' in reactive source")
 
 
-class _ComponentAnalyzer(ast.NodeVisitor):
+class _ComponentAnalyzer(_ReactiveScopeVisitor):
     def __init__(
         self,
         module_name: str,
@@ -327,9 +359,12 @@ def _expected_component_ref_annotation(component: ast.FunctionDef | ast.AsyncFun
     return f"ComponentRef[[{', '.join(arg_types)}]]"
 
 
-def _find_unsupported_syntax(module_ast: ast.Module) -> _UnsupportedSyntax | None:
+def _find_unsupported_syntax(
+    component: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> _UnsupportedSyntax | None:
     finder = _UnsupportedSyntaxFinder()
-    finder.visit(module_ast)
+    for statement in component.body:
+        finder.visit(statement)
     return finder.first_unsupported
 
 
