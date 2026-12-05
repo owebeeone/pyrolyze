@@ -240,6 +240,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 boundary = scheduler.pop_next()
                 if boundary is None:
                     break
+                if not boundary._is_installed_boundary():
+                    continue
                 # A boundary that raises is not re-queued: it keeps its dirty
                 # marks and reruns on its next invalidation, so a component
                 # that keeps failing cannot turn the flush into a busy loop.
@@ -374,8 +376,41 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self.run_pending_invalidations()
 
 
+    def _is_installed_boundary(self) -> bool:
+        """Whether this render is still mounted where its owner slot installed it.
+
+        Retirement detaches a component's child render (clearing its mount
+        callback) and removes it from the scheduler; work requested for it
+        afterwards, such as a ``use_state`` setter fired by a timer after
+        unmount, has nothing left to render.
+        """
+        owner_slot = self._owner_slot_state_mgr
+        if owner_slot is None:
+            return True
+        return self._mounted_callback is not None and owner_slot._child_context_state_mgr is self
+
+    @staticmethod
+    def _invalidation_boundary_of(slot_state_mgr: Any) -> Any:
+        current = slot_state_mgr._parent_state_mgr
+        while current is not None:
+            if current.context_kind() in {
+                ContextKind.RENDER_ROOT,
+                ContextKind.COMPONENT_RENDER,
+            }:
+                return current
+            current = current._parent_state_mgr
+        return slot_state_mgr._render_context_state_mgr
+
     def queue_invalidation_from(self, slot: object, *, include_source: bool = True) -> None:
         slot_state_mgr = slot
+        if not self._invalidation_boundary_of(slot_state_mgr)._is_installed_boundary():
+            if trace_enabled(TraceChannel.INVALIDATION):
+                emit_trace(
+                    TraceChannel.INVALIDATION,
+                    "dropped",
+                    source_slot=slot_state_mgr.current_slot_id(),
+                )
+            return
         boundary_state_mgr = slot_state_mgr._render_context_state_mgr
         completion = _field_only_completion(self)
         note_invalidation = getattr(completion, "note_invalidation", None)

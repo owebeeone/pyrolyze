@@ -113,3 +113,59 @@ def test_flush_pumped_from_a_mount_effect_is_not_lost() -> None:
 
     assert harness.flush_errors == []
     assert harness.seen == [0, 1]
+
+
+_RT2_SRC = '''
+from pyrolyze.api import pyrolyze, use_state
+
+@pyrolyze
+def child(name):
+    n, set_n = use_state(0)
+    SETTERS[name] = set_n
+    SEEN.append((name, n))
+
+@pyrolyze
+def panel():
+    show, set_show = use_state(True)
+    SETTERS["show"] = set_show
+    if show:
+        child("a")
+    child("b")
+'''
+
+
+def test_setter_after_unmount_is_ignored() -> None:
+    harness = _Harness(_RT2_SRC, "tests.rr_l01.rt2_stale_setter")
+    set_a = harness.setters["a"]
+    harness.setters["show"](False)
+    harness.pump()
+    assert harness.flush_errors == []
+    harness.seen.clear()
+
+    set_a(5)
+    harness.setters["b"](1)
+    harness.pump()
+
+    assert harness.flush_errors == []
+    assert harness.seen == [("b", 1)]
+
+    posted_counts: list[int] = []
+    for value in (2, 3):
+        harness.setters["b"](value)
+        posted_counts.append(len(harness.posted))
+        harness.pump()
+    assert posted_counts == [1, 1]
+    assert harness.seen[-1] == ("b", 3)
+
+
+def test_lone_setter_after_unmount_posts_no_flush() -> None:
+    harness = _Harness(_RT2_SRC, "tests.rr_l01.rt2_lone_stale_setter")
+    set_a = harness.setters["a"]
+    harness.setters["show"](False)
+    harness.pump()
+    harness.seen.clear()
+
+    set_a(5)
+
+    assert harness.posted == []
+    assert harness.ctx.debug_pending_boundaries() == ()
