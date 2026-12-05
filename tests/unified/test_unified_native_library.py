@@ -7,11 +7,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame
 
 from pyrolyze.api import UIElement
+from pyrolyze_dearpygui.unified import DpgUnifiedNativeLibrary
+from pyrolyze_qt6.unified import QtUnifiedNativeLibrary
+from pyrolyze_tk.unified import TkUnifiedNativeLibrary
 from pyrolyze.unified import (
     PYROLYZE_UNIFIED_BACKEND_ENV,
-    DpgUnifiedNativeLibrary,
-    QtUnifiedNativeLibrary,
-    TkUnifiedNativeLibrary,
     UnifiedNativeLibrary,
     get_unified_native_library,
 )
