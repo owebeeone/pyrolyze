@@ -47,9 +47,12 @@ def test_setup_failures_drain_and_keep_actual_publication() -> None:
     assert events == [1, 2, 3]
     assert all(slot.binding.resource.started for slot in slots)
     assert root._field_only_completion.last.published is True
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4 (D1): known publication, so the failures are reported once and the
+    # root stays reusable.
+    with root.pass_scope():
+        for index in (1, 2, 3):
+            _evaluate(root, UseEffectRequest(lambda i=index: events.append(-i)), index)
+    assert events == [1, 2, 3, -1, -2, -3]
 
 
 def test_failed_cleanup_skips_its_replacement_but_not_independent_effects() -> None:

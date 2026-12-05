@@ -78,7 +78,14 @@ class _FieldOnlyRenderCompletion:
     contexts: list[ContextBaseStateMgr] = field(default_factory=list, init=False)
     render_roots: list[RenderContextStateMgr] = field(default_factory=list, init=False)
     _completing: bool = field(default=False, init=False)
+    # Last error reported by a post-outcome action (effect setup/cleanup, store
+    # subscribe/unsubscribe, post-commit callback, retirement). Diagnostic only:
+    # it is raised once by the completion that observed it and does not block
+    # the next render, because publication/rollback is already known (RT-4, D1).
     _cleanup_failure: BaseException | None = field(default=None, init=False)
+    # Set only when the completion's own finalization (generation, field pass
+    # clearing, registry) failed, so graph state is uncertain. Blocks reuse.
+    _quarantine_cause: BaseException | None = field(default=None, init=False)
     _execution_depth: int = field(default=0, init=False)
     _completion_requested: bool = field(default=False, init=False)
 
@@ -96,8 +103,9 @@ class _FieldOnlyRenderCompletion:
         ):
             self.reject("resource-bearing slot is not admitted by SC2")
 
-    def reject(self, message: str) -> None:
+    def reject(self, message: str, *, cause: BaseException | None = None) -> None:
         error = RuntimeError(message)
+        error.__cause__ = cause
         if self.active is not None:
             self.active.fail(error)
         raise error
@@ -164,10 +172,20 @@ class _FieldOnlyRenderCompletion:
 
         if self._completing:
             self.reject("field-only render completion is in progress")
-        if self._cleanup_failure is not None or (
-            self.last is not None and not self.last.reuse_ready
-        ):
-            self.reject("render completion is not ready for reuse")
+        # Quarantine only when the previous outcome is uncertain: its publication
+        # evidence is missing/incoherent, or completion bookkeeping failed. Errors
+        # from effects, subscriptions and callbacks after a known outcome were
+        # already raised once and leave the root reusable.
+        if self._quarantine_cause is not None:
+            self.reject(
+                "render completion is not ready for reuse",
+                cause=self._quarantine_cause,
+            )
+        if self.last is not None and not self.last.reuse_ready:
+            self.reject(
+                "render completion is not ready for reuse",
+                cause=self.last.first_failure,
+            )
         tracker = self.root.get_app_context(self.root._generation_tracker_key)
         if tracker.active_generation_id is not None:
             self.reject("render generation is already active")
@@ -298,6 +316,7 @@ class _FieldOnlyRenderCompletion:
         owner = self.active
         self._completing = True
         failure: BaseException | None = None
+        delivery_failure: BaseException | None = None
         try:
             owner.finish(propagating)
         except BaseException as error:
@@ -319,9 +338,16 @@ class _FieldOnlyRenderCompletion:
                     for context in self.contexts:
                         context._clear_field_only_pass(published=published)
                     self._reconcile_registry()
-                    self._after_field_publication(published)
+                    try:
+                        self._after_field_publication(published)
+                    except BaseException as error:
+                        # Domain delivery after a known outcome: report once.
+                        delivery_failure = error
+                        self._cleanup_failure = error
             except BaseException as error:
+                # Finalization itself failed; graph state is uncertain.
                 self._cleanup_failure = error
+                self._quarantine_cause = error
                 primary = failure if failure is not None else propagating
                 if primary is not None:
                     _raise_with_cleanup(primary, [error])
@@ -335,6 +361,11 @@ class _FieldOnlyRenderCompletion:
                 self.render_roots = []
                 self._completing = False
                 self._completion_requested = False
+        if delivery_failure is not None:
+            primary = failure if failure is not None else propagating
+            if primary is not None:
+                _raise_with_cleanup(primary, [delivery_failure])
+            raise delivery_failure
         if failure is not None:
             raise failure
 

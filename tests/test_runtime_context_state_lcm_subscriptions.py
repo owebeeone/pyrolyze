@@ -111,7 +111,7 @@ def test_subscription_reentry_cannot_stage_on_replacement_token(step: str) -> No
 
 
 @pytest.mark.parametrize("publish", (False, True))
-def test_subscription_cleanup_failures_drain_and_quarantine(publish: bool) -> None:
+def test_subscription_cleanup_failures_drain_and_keep_root_reusable(publish: bool) -> None:
     root = _root()
     events: list[int] = []
     failures = (ValueError("first cleanup"), RuntimeError("second cleanup"))
@@ -149,9 +149,9 @@ def test_subscription_cleanup_failures_drain_and_quarantine(publish: bool) -> No
         slot.binding.exposed_value() if slot.binding is not None else None
         for slot in slots
     ] == ([11, 12] if publish else [None, None])
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known outcome (published or rolled back), so the root stays reusable.
+    with root.pass_scope():
+        pass
 
 
 

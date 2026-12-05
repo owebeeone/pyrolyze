@@ -44,9 +44,9 @@ def test_start_failure_fences_callback_and_drains_independent_start() -> None:
     assert root._field_only_completion.last.published is True
     callbacks[0]()
     assert posted == []
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known publication, so the root stays reusable.
+    with root.pass_scope():
+        pass
 
 
 def test_cancel_failure_drains_cleanup_and_other_expression_delivery() -> None:

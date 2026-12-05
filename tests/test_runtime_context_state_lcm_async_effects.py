@@ -51,9 +51,9 @@ def test_start_failures_drain_without_undoing_publication() -> None:
     assert root._field_only_completion.last.published is True
     callbacks[0]()
     assert posted == []
-    with pytest.raises(RuntimeError, match="not ready"):
-        with root.pass_scope():
-            pass
+    # RT-4: known publication, so the root stays reusable.
+    with root.pass_scope():
+        pass
 
 
 def test_cancel_failure_does_not_suppress_cleanup_or_other_slots() -> None:
