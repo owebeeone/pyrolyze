@@ -2,207 +2,207 @@
 
 Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](properties.md).
 
-*Generated 2026-03-23T11:00:25Z*
+*Generated 2026-12-05T17:18:12Z*
 
 ## Index
 
 | Kind | Author helper | Mounted type | Child policy |
 |------|---------------|--------------|--------------|
-| [`Dpg2dHistogramSeries`](entities.md#entity-dpg2dhistogramseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_2d_histogram_series` | `ChildPolicy.NONE` |
-| [`Dpg3dSlider`](entities.md#entity-dpg3dslider) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_3d_slider` | `ChildPolicy.NONE` |
-| [`DpgActivatedHandler`](entities.md#entity-dpgactivatedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_activated_handler` | `ChildPolicy.NONE` |
-| [`DpgActiveHandler`](entities.md#entity-dpgactivehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_active_handler` | `ChildPolicy.NONE` |
-| [`DpgAreaSeries`](entities.md#entity-dpgareaseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_area_series` | `ChildPolicy.NONE` |
-| [`DpgAxisTag`](entities.md#entity-dpgaxistag) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_axis_tag` | `ChildPolicy.NONE` |
-| [`DpgBarGroupSeries`](entities.md#entity-dpgbargroupseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_bar_group_series` | `ChildPolicy.NONE` |
-| [`DpgBarSeries`](entities.md#entity-dpgbarseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_bar_series` | `ChildPolicy.NONE` |
-| [`DpgBoolValue`](entities.md#entity-dpgboolvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_bool_value` | `ChildPolicy.NONE` |
-| [`DpgButton`](entities.md#entity-dpgbutton) | `DearPyGuiUiLibrary.C.Button` | `pyrolyze.backends.dearpygui.items.DpgButtonItem` | `ChildPolicy.NONE` |
-| [`DpgCandleSeries`](entities.md#entity-dpgcandleseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_candle_series` | `ChildPolicy.NONE` |
-| [`DpgCharRemap`](entities.md#entity-dpgcharremap) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_char_remap` | `ChildPolicy.NONE` |
-| [`DpgCheckbox`](entities.md#entity-dpgcheckbox) | `DearPyGuiUiLibrary.C.Checkbox` | `pyrolyze.backends.dearpygui.generated_library.M_add_checkbox` | `ChildPolicy.NONE` |
-| [`DpgChild`](entities.md#entity-dpgchild) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_child` | `ChildPolicy.NONE` |
-| [`DpgChildWindow`](entities.md#entity-dpgchildwindow) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_child_window` | `ChildPolicy.NONE` |
-| [`DpgClickedHandler`](entities.md#entity-dpgclickedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_clicked_handler` | `ChildPolicy.NONE` |
-| [`DpgClipper`](entities.md#entity-dpgclipper) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_clipper` | `ChildPolicy.NONE` |
-| [`DpgCollapsingHeader`](entities.md#entity-dpgcollapsingheader) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_collapsing_header` | `ChildPolicy.NONE` |
-| [`DpgColorButton`](entities.md#entity-dpgcolorbutton) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_color_button` | `ChildPolicy.NONE` |
-| [`DpgColorEdit`](entities.md#entity-dpgcoloredit) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_color_edit` | `ChildPolicy.NONE` |
-| [`DpgColorPicker`](entities.md#entity-dpgcolorpicker) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_color_picker` | `ChildPolicy.NONE` |
-| [`DpgColorValue`](entities.md#entity-dpgcolorvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_color_value` | `ChildPolicy.NONE` |
-| [`DpgColormap`](entities.md#entity-dpgcolormap) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_colormap` | `ChildPolicy.NONE` |
-| [`DpgColormapButton`](entities.md#entity-dpgcolormapbutton) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_button` | `ChildPolicy.NONE` |
-| [`DpgColormapRegistry`](entities.md#entity-dpgcolormapregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_registry` | `ChildPolicy.NONE` |
-| [`DpgColormapScale`](entities.md#entity-dpgcolormapscale) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_scale` | `ChildPolicy.NONE` |
-| [`DpgColormapSlider`](entities.md#entity-dpgcolormapslider) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_slider` | `ChildPolicy.NONE` |
-| [`DpgCombo`](entities.md#entity-dpgcombo) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_combo` | `ChildPolicy.NONE` |
-| [`DpgCustomSeries`](entities.md#entity-dpgcustomseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_custom_series` | `ChildPolicy.NONE` |
-| [`DpgDatePicker`](entities.md#entity-dpgdatepicker) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_date_picker` | `ChildPolicy.NONE` |
-| [`DpgDeactivatedAfterEditHandler`](entities.md#entity-dpgdeactivatedafteredithandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_deactivated_after_edit_handler` | `ChildPolicy.NONE` |
-| [`DpgDeactivatedHandler`](entities.md#entity-dpgdeactivatedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_deactivated_handler` | `ChildPolicy.NONE` |
-| [`DpgDigitalSeries`](entities.md#entity-dpgdigitalseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_digital_series` | `ChildPolicy.NONE` |
-| [`DpgDouble4Value`](entities.md#entity-dpgdouble4value) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_double4_value` | `ChildPolicy.NONE` |
-| [`DpgDoubleValue`](entities.md#entity-dpgdoublevalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_double_value` | `ChildPolicy.NONE` |
-| [`DpgDragDouble`](entities.md#entity-dpgdragdouble) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_double` | `ChildPolicy.NONE` |
-| [`DpgDragDoublex`](entities.md#entity-dpgdragdoublex) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_doublex` | `ChildPolicy.NONE` |
-| [`DpgDragFloat`](entities.md#entity-dpgdragfloat) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_float` | `ChildPolicy.NONE` |
-| [`DpgDragFloatx`](entities.md#entity-dpgdragfloatx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_floatx` | `ChildPolicy.NONE` |
-| [`DpgDragInt`](entities.md#entity-dpgdragint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_int` | `ChildPolicy.NONE` |
-| [`DpgDragIntx`](entities.md#entity-dpgdragintx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_intx` | `ChildPolicy.NONE` |
-| [`DpgDragLine`](entities.md#entity-dpgdragline) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_line` | `ChildPolicy.NONE` |
-| [`DpgDragPayload`](entities.md#entity-dpgdragpayload) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_payload` | `ChildPolicy.NONE` |
-| [`DpgDragPoint`](entities.md#entity-dpgdragpoint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_point` | `ChildPolicy.NONE` |
-| [`DpgDragRect`](entities.md#entity-dpgdragrect) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drag_rect` | `ChildPolicy.NONE` |
-| [`DpgDrawArrow`](entities.md#entity-dpgdrawarrow) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_arrow` | `ChildPolicy.NONE` |
-| [`DpgDrawBezierCubic`](entities.md#entity-dpgdrawbeziercubic) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_bezier_cubic` | `ChildPolicy.NONE` |
-| [`DpgDrawBezierQuadratic`](entities.md#entity-dpgdrawbezierquadratic) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_bezier_quadratic` | `ChildPolicy.NONE` |
-| [`DpgDrawCircle`](entities.md#entity-dpgdrawcircle) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_circle` | `ChildPolicy.NONE` |
-| [`DpgDrawEllipse`](entities.md#entity-dpgdrawellipse) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_ellipse` | `ChildPolicy.NONE` |
-| [`DpgDrawImage`](entities.md#entity-dpgdrawimage) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_image` | `ChildPolicy.NONE` |
-| [`DpgDrawImageQuad`](entities.md#entity-dpgdrawimagequad) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_image_quad` | `ChildPolicy.NONE` |
-| [`DpgDrawLayer`](entities.md#entity-dpgdrawlayer) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_draw_layer` | `ChildPolicy.NONE` |
-| [`DpgDrawLayerDrawCmd`](entities.md#entity-dpgdrawlayerdrawcmd) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_layer` | `ChildPolicy.NONE` |
-| [`DpgDrawLine`](entities.md#entity-dpgdrawline) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_line` | `ChildPolicy.NONE` |
-| [`DpgDrawNode`](entities.md#entity-dpgdrawnode) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_draw_node` | `ChildPolicy.NONE` |
-| [`DpgDrawNodeDrawCmd`](entities.md#entity-dpgdrawnodedrawcmd) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_node` | `ChildPolicy.NONE` |
-| [`DpgDrawPolygon`](entities.md#entity-dpgdrawpolygon) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_polygon` | `ChildPolicy.NONE` |
-| [`DpgDrawPolyline`](entities.md#entity-dpgdrawpolyline) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_polyline` | `ChildPolicy.NONE` |
-| [`DpgDrawQuad`](entities.md#entity-dpgdrawquad) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_quad` | `ChildPolicy.NONE` |
-| [`DpgDrawRectangle`](entities.md#entity-dpgdrawrectangle) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_rectangle` | `ChildPolicy.NONE` |
-| [`DpgDrawText`](entities.md#entity-dpgdrawtext) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_text` | `ChildPolicy.NONE` |
-| [`DpgDrawTriangle`](entities.md#entity-dpgdrawtriangle) | — | `pyrolyze.backends.dearpygui.generated_library.M_draw_triangle` | `ChildPolicy.NONE` |
-| [`DpgDrawlist`](entities.md#entity-dpgdrawlist) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_drawlist` | `ChildPolicy.NONE` |
-| [`DpgDummy`](entities.md#entity-dpgdummy) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_dummy` | `ChildPolicy.NONE` |
-| [`DpgDynamicTexture`](entities.md#entity-dpgdynamictexture) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_dynamic_texture` | `ChildPolicy.NONE` |
-| [`DpgEditedHandler`](entities.md#entity-dpgeditedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_edited_handler` | `ChildPolicy.NONE` |
-| [`DpgErrorSeries`](entities.md#entity-dpgerrorseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_error_series` | `ChildPolicy.NONE` |
-| [`DpgFileDialog`](entities.md#entity-dpgfiledialog) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_file_dialog` | `ChildPolicy.NONE` |
-| [`DpgFileExtension`](entities.md#entity-dpgfileextension) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_file_extension` | `ChildPolicy.NONE` |
-| [`DpgFilterSet`](entities.md#entity-dpgfilterset) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_filter_set` | `ChildPolicy.NONE` |
-| [`DpgFloat4Value`](entities.md#entity-dpgfloat4value) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_float4_value` | `ChildPolicy.NONE` |
-| [`DpgFloatValue`](entities.md#entity-dpgfloatvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_float_value` | `ChildPolicy.NONE` |
-| [`DpgFloatVectValue`](entities.md#entity-dpgfloatvectvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_float_vect_value` | `ChildPolicy.NONE` |
-| [`DpgFocusHandler`](entities.md#entity-dpgfocushandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_focus_handler` | `ChildPolicy.NONE` |
-| [`DpgFont`](entities.md#entity-dpgfont) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_font` | `ChildPolicy.NONE` |
-| [`DpgFontChars`](entities.md#entity-dpgfontchars) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_font_chars` | `ChildPolicy.NONE` |
-| [`DpgFontRange`](entities.md#entity-dpgfontrange) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_font_range` | `ChildPolicy.NONE` |
-| [`DpgFontRangeHint`](entities.md#entity-dpgfontrangehint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_font_range_hint` | `ChildPolicy.NONE` |
-| [`DpgFontRegistry`](entities.md#entity-dpgfontregistry) | — | `pyrolyze.backends.dearpygui.items.DpgFontRegistryItem` | `ChildPolicy.ORDERED` |
-| [`DpgGroup`](entities.md#entity-dpggroup) | `DearPyGuiUiLibrary.C.Group` | `pyrolyze.backends.dearpygui.generated_library.M_add_group` | `ChildPolicy.ORDERED` |
-| [`DpgHandlerRegistry`](entities.md#entity-dpghandlerregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_handler_registry` | `ChildPolicy.NONE` |
-| [`DpgHeatSeries`](entities.md#entity-dpgheatseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_heat_series` | `ChildPolicy.NONE` |
-| [`DpgHistogramSeries`](entities.md#entity-dpghistogramseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_histogram_series` | `ChildPolicy.NONE` |
-| [`DpgHlineSeries`](entities.md#entity-dpghlineseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_hline_series` | `ChildPolicy.NONE` |
-| [`DpgHoverHandler`](entities.md#entity-dpghoverhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_hover_handler` | `ChildPolicy.NONE` |
-| [`DpgImage`](entities.md#entity-dpgimage) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_image` | `ChildPolicy.NONE` |
-| [`DpgImageButton`](entities.md#entity-dpgimagebutton) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_image_button` | `ChildPolicy.NONE` |
-| [`DpgImageSeries`](entities.md#entity-dpgimageseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_image_series` | `ChildPolicy.NONE` |
-| [`DpgInfLineSeries`](entities.md#entity-dpginflineseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_inf_line_series` | `ChildPolicy.NONE` |
-| [`DpgInputDouble`](entities.md#entity-dpginputdouble) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_double` | `ChildPolicy.NONE` |
-| [`DpgInputDoublex`](entities.md#entity-dpginputdoublex) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_doublex` | `ChildPolicy.NONE` |
-| [`DpgInputFloat`](entities.md#entity-dpginputfloat) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_float` | `ChildPolicy.NONE` |
-| [`DpgInputFloatx`](entities.md#entity-dpginputfloatx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_floatx` | `ChildPolicy.NONE` |
-| [`DpgInputInt`](entities.md#entity-dpginputint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_int` | `ChildPolicy.NONE` |
-| [`DpgInputIntx`](entities.md#entity-dpginputintx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_input_intx` | `ChildPolicy.NONE` |
-| [`DpgInputText`](entities.md#entity-dpginputtext) | `DearPyGuiUiLibrary.C.InputText` | `pyrolyze.backends.dearpygui.items.DpgInputTextItem` | `ChildPolicy.NONE` |
-| [`DpgInt4Value`](entities.md#entity-dpgint4value) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_int4_value` | `ChildPolicy.NONE` |
-| [`DpgIntValue`](entities.md#entity-dpgintvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_int_value` | `ChildPolicy.NONE` |
-| [`DpgItemActivatedHandler`](entities.md#entity-dpgitemactivatedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_activated_handler` | `ChildPolicy.NONE` |
-| [`DpgItemActiveHandler`](entities.md#entity-dpgitemactivehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_active_handler` | `ChildPolicy.NONE` |
-| [`DpgItemClickedHandler`](entities.md#entity-dpgitemclickedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_clicked_handler` | `ChildPolicy.NONE` |
-| [`DpgItemDeactivatedAfterEditHandler`](entities.md#entity-dpgitemdeactivatedafteredithandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_deactivated_after_edit_handler` | `ChildPolicy.NONE` |
-| [`DpgItemDeactivatedHandler`](entities.md#entity-dpgitemdeactivatedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_deactivated_handler` | `ChildPolicy.NONE` |
-| [`DpgItemDoubleClickedHandler`](entities.md#entity-dpgitemdoubleclickedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_double_clicked_handler` | `ChildPolicy.NONE` |
-| [`DpgItemEditedHandler`](entities.md#entity-dpgitemeditedhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_edited_handler` | `ChildPolicy.NONE` |
-| [`DpgItemFocusHandler`](entities.md#entity-dpgitemfocushandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_focus_handler` | `ChildPolicy.NONE` |
-| [`DpgItemHandlerRegistry`](entities.md#entity-dpgitemhandlerregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_handler_registry` | `ChildPolicy.NONE` |
-| [`DpgItemHoverHandler`](entities.md#entity-dpgitemhoverhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_hover_handler` | `ChildPolicy.NONE` |
-| [`DpgItemResizeHandler`](entities.md#entity-dpgitemresizehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_resize_handler` | `ChildPolicy.NONE` |
-| [`DpgItemScrollHandler`](entities.md#entity-dpgitemscrollhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_scroll_handler` | `ChildPolicy.NONE` |
-| [`DpgItemToggledOpenHandler`](entities.md#entity-dpgitemtoggledopenhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_toggled_open_handler` | `ChildPolicy.NONE` |
-| [`DpgItemVisibleHandler`](entities.md#entity-dpgitemvisiblehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_item_visible_handler` | `ChildPolicy.NONE` |
-| [`DpgKeyDownHandler`](entities.md#entity-dpgkeydownhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_key_down_handler` | `ChildPolicy.NONE` |
-| [`DpgKeyPressHandler`](entities.md#entity-dpgkeypresshandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_key_press_handler` | `ChildPolicy.NONE` |
-| [`DpgKeyReleaseHandler`](entities.md#entity-dpgkeyreleasehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_key_release_handler` | `ChildPolicy.NONE` |
-| [`DpgKnobFloat`](entities.md#entity-dpgknobfloat) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_knob_float` | `ChildPolicy.NONE` |
-| [`DpgLineSeries`](entities.md#entity-dpglineseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_line_series` | `ChildPolicy.NONE` |
-| [`DpgListbox`](entities.md#entity-dpglistbox) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_listbox` | `ChildPolicy.NONE` |
-| [`DpgLoadingIndicator`](entities.md#entity-dpgloadingindicator) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_loading_indicator` | `ChildPolicy.NONE` |
-| [`DpgMenu`](entities.md#entity-dpgmenu) | `DearPyGuiUiLibrary.C.Menu` | `pyrolyze.backends.dearpygui.items.DpgMenuItem` | `ChildPolicy.ORDERED` |
-| [`DpgMenuBar`](entities.md#entity-dpgmenubar) | `DearPyGuiUiLibrary.C.MenuBar` | `pyrolyze.backends.dearpygui.items.DpgMenuBarItem` | `ChildPolicy.ORDERED` |
-| [`DpgMenuItem`](entities.md#entity-dpgmenuitem) | `DearPyGuiUiLibrary.C.MenuItem` | `pyrolyze.backends.dearpygui.generated_library.M_add_menu_item` | `ChildPolicy.NONE` |
-| [`DpgMouseClickHandler`](entities.md#entity-dpgmouseclickhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_click_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseDoubleClickHandler`](entities.md#entity-dpgmousedoubleclickhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_double_click_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseDownHandler`](entities.md#entity-dpgmousedownhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_down_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseDragHandler`](entities.md#entity-dpgmousedraghandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_drag_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseMoveHandler`](entities.md#entity-dpgmousemovehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_move_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseReleaseHandler`](entities.md#entity-dpgmousereleasehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_release_handler` | `ChildPolicy.NONE` |
-| [`DpgMouseWheelHandler`](entities.md#entity-dpgmousewheelhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_wheel_handler` | `ChildPolicy.NONE` |
-| [`DpgNode`](entities.md#entity-dpgnode) | — | `pyrolyze.backends.dearpygui.items.DpgNodeItem` | `ChildPolicy.ORDERED` |
-| [`DpgNodeAttribute`](entities.md#entity-dpgnodeattribute) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_node_attribute` | `ChildPolicy.NONE` |
-| [`DpgNodeEditor`](entities.md#entity-dpgnodeeditor) | — | `pyrolyze.backends.dearpygui.items.DpgNodeEditorItem` | `ChildPolicy.ORDERED` |
-| [`DpgNodeLink`](entities.md#entity-dpgnodelink) | — | `pyrolyze.backends.dearpygui.items.DpgNodeLinkItem` | `ChildPolicy.NONE` |
-| [`DpgPieSeries`](entities.md#entity-dpgpieseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_pie_series` | `ChildPolicy.NONE` |
-| [`DpgPlot`](entities.md#entity-dpgplot) | — | `pyrolyze.backends.dearpygui.items.DpgPlotItem` | `ChildPolicy.ORDERED` |
-| [`DpgPlotAnnotation`](entities.md#entity-dpgplotannotation) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_plot_annotation` | `ChildPolicy.NONE` |
-| [`DpgPlotAxis`](entities.md#entity-dpgplotaxis) | — | `pyrolyze.backends.dearpygui.items.DpgPlotAxisItem` | `ChildPolicy.NONE` |
-| [`DpgPlotLegend`](entities.md#entity-dpgplotlegend) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_plot_legend` | `ChildPolicy.NONE` |
-| [`DpgProgressBar`](entities.md#entity-dpgprogressbar) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_progress_bar` | `ChildPolicy.NONE` |
-| [`DpgRadioButton`](entities.md#entity-dpgradiobutton) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_radio_button` | `ChildPolicy.NONE` |
-| [`DpgRawTexture`](entities.md#entity-dpgrawtexture) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_raw_texture` | `ChildPolicy.NONE` |
-| [`DpgResizeHandler`](entities.md#entity-dpgresizehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_resize_handler` | `ChildPolicy.NONE` |
-| [`DpgScatterSeries`](entities.md#entity-dpgscatterseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_scatter_series` | `ChildPolicy.NONE` |
-| [`DpgSelectable`](entities.md#entity-dpgselectable) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_selectable` | `ChildPolicy.NONE` |
-| [`DpgSeparator`](entities.md#entity-dpgseparator) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_separator` | `ChildPolicy.NONE` |
-| [`DpgSeriesValue`](entities.md#entity-dpgseriesvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_series_value` | `ChildPolicy.NONE` |
-| [`DpgShadeSeries`](entities.md#entity-dpgshadeseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_shade_series` | `ChildPolicy.NONE` |
-| [`DpgSimplePlot`](entities.md#entity-dpgsimpleplot) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_simple_plot` | `ChildPolicy.NONE` |
-| [`DpgSliderDouble`](entities.md#entity-dpgsliderdouble) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_double` | `ChildPolicy.NONE` |
-| [`DpgSliderDoublex`](entities.md#entity-dpgsliderdoublex) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_doublex` | `ChildPolicy.NONE` |
-| [`DpgSliderFloat`](entities.md#entity-dpgsliderfloat) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_float` | `ChildPolicy.NONE` |
-| [`DpgSliderFloatx`](entities.md#entity-dpgsliderfloatx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_floatx` | `ChildPolicy.NONE` |
-| [`DpgSliderInt`](entities.md#entity-dpgsliderint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_int` | `ChildPolicy.NONE` |
-| [`DpgSliderIntx`](entities.md#entity-dpgsliderintx) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_slider_intx` | `ChildPolicy.NONE` |
-| [`DpgSpacer`](entities.md#entity-dpgspacer) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_spacer` | `ChildPolicy.NONE` |
-| [`DpgStage`](entities.md#entity-dpgstage) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_stage` | `ChildPolicy.NONE` |
-| [`DpgStagingContainer`](entities.md#entity-dpgstagingcontainer) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_staging_container` | `ChildPolicy.NONE` |
-| [`DpgStairSeries`](entities.md#entity-dpgstairseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_stair_series` | `ChildPolicy.NONE` |
-| [`DpgStaticTexture`](entities.md#entity-dpgstatictexture) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_static_texture` | `ChildPolicy.NONE` |
-| [`DpgStemSeries`](entities.md#entity-dpgstemseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_stem_series` | `ChildPolicy.NONE` |
-| [`DpgStringValue`](entities.md#entity-dpgstringvalue) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_string_value` | `ChildPolicy.NONE` |
-| [`DpgSubplots`](entities.md#entity-dpgsubplots) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_subplots` | `ChildPolicy.NONE` |
-| [`DpgSyncedTables`](entities.md#entity-dpgsyncedtables) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_synced_tables` | `ChildPolicy.NONE` |
-| [`DpgTab`](entities.md#entity-dpgtab) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_tab` | `ChildPolicy.NONE` |
-| [`DpgTabBar`](entities.md#entity-dpgtabbar) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_tab_bar` | `ChildPolicy.NONE` |
-| [`DpgTabButton`](entities.md#entity-dpgtabbutton) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_tab_button` | `ChildPolicy.NONE` |
-| [`DpgTable`](entities.md#entity-dpgtable) | `DearPyGuiUiLibrary.C.Table` | `pyrolyze.backends.dearpygui.items.DpgTableItem` | `ChildPolicy.ORDERED` |
-| [`DpgTableCell`](entities.md#entity-dpgtablecell) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_table_cell` | `ChildPolicy.NONE` |
-| [`DpgTableColumn`](entities.md#entity-dpgtablecolumn) | `DearPyGuiUiLibrary.C.TableColumn` | `pyrolyze.backends.dearpygui.items.DpgTableColumnItem` | `ChildPolicy.NONE` |
-| [`DpgTableRow`](entities.md#entity-dpgtablerow) | `DearPyGuiUiLibrary.C.TableRow` | `pyrolyze.backends.dearpygui.items.DpgTableRowItem` | `ChildPolicy.ORDERED` |
-| [`DpgTemplateRegistry`](entities.md#entity-dpgtemplateregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_template_registry` | `ChildPolicy.NONE` |
-| [`DpgText`](entities.md#entity-dpgtext) | `DearPyGuiUiLibrary.C.Text` | `pyrolyze.backends.dearpygui.generated_library.M_add_text` | `ChildPolicy.NONE` |
-| [`DpgTextPoint`](entities.md#entity-dpgtextpoint) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_text_point` | `ChildPolicy.NONE` |
-| [`DpgTextureRegistry`](entities.md#entity-dpgtextureregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_texture_registry` | `ChildPolicy.NONE` |
-| [`DpgTheme`](entities.md#entity-dpgtheme) | — | `pyrolyze.backends.dearpygui.items.DpgThemeItem` | `ChildPolicy.ORDERED` |
-| [`DpgThemeColor`](entities.md#entity-dpgthemecolor) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_theme_color` | `ChildPolicy.NONE` |
-| [`DpgThemeComponent`](entities.md#entity-dpgthemecomponent) | — | `pyrolyze.backends.dearpygui.items.DpgThemeComponentItem` | `ChildPolicy.ORDERED` |
-| [`DpgThemeStyle`](entities.md#entity-dpgthemestyle) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_theme_style` | `ChildPolicy.NONE` |
-| [`DpgTimePicker`](entities.md#entity-dpgtimepicker) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_time_picker` | `ChildPolicy.NONE` |
-| [`DpgToggledOpenHandler`](entities.md#entity-dpgtoggledopenhandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_toggled_open_handler` | `ChildPolicy.NONE` |
-| [`DpgTooltip`](entities.md#entity-dpgtooltip) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_tooltip` | `ChildPolicy.NONE` |
-| [`DpgTreeNode`](entities.md#entity-dpgtreenode) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_tree_node` | `ChildPolicy.NONE` |
-| [`DpgValueRegistry`](entities.md#entity-dpgvalueregistry) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_value_registry` | `ChildPolicy.NONE` |
-| [`DpgViewportDrawlist`](entities.md#entity-dpgviewportdrawlist) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_viewport_drawlist` | `ChildPolicy.NONE` |
-| [`DpgViewportMenuBar`](entities.md#entity-dpgviewportmenubar) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_viewport_menu_bar` | `ChildPolicy.NONE` |
-| [`DpgVisibleHandler`](entities.md#entity-dpgvisiblehandler) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_visible_handler` | `ChildPolicy.NONE` |
-| [`DpgVlineSeries`](entities.md#entity-dpgvlineseries) | — | `pyrolyze.backends.dearpygui.generated_library.M_add_vline_series` | `ChildPolicy.NONE` |
-| [`DpgWindow`](entities.md#entity-dpgwindow) | `DearPyGuiUiLibrary.C.Window` | `pyrolyze.backends.dearpygui.items.DpgWindowItem` | `ChildPolicy.ORDERED` |
+| [`Dpg2dHistogramSeries`](entities.md#entity-dpg2dhistogramseries) | — | `pyrolyze_dearpygui.generated_library.M_add_2d_histogram_series` | `ChildPolicy.NONE` |
+| [`Dpg3dSlider`](entities.md#entity-dpg3dslider) | — | `pyrolyze_dearpygui.generated_library.M_add_3d_slider` | `ChildPolicy.NONE` |
+| [`DpgActivatedHandler`](entities.md#entity-dpgactivatedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_activated_handler` | `ChildPolicy.NONE` |
+| [`DpgActiveHandler`](entities.md#entity-dpgactivehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_active_handler` | `ChildPolicy.NONE` |
+| [`DpgAreaSeries`](entities.md#entity-dpgareaseries) | — | `pyrolyze_dearpygui.generated_library.M_add_area_series` | `ChildPolicy.NONE` |
+| [`DpgAxisTag`](entities.md#entity-dpgaxistag) | — | `pyrolyze_dearpygui.generated_library.M_add_axis_tag` | `ChildPolicy.NONE` |
+| [`DpgBarGroupSeries`](entities.md#entity-dpgbargroupseries) | — | `pyrolyze_dearpygui.generated_library.M_add_bar_group_series` | `ChildPolicy.NONE` |
+| [`DpgBarSeries`](entities.md#entity-dpgbarseries) | — | `pyrolyze_dearpygui.generated_library.M_add_bar_series` | `ChildPolicy.NONE` |
+| [`DpgBoolValue`](entities.md#entity-dpgboolvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_bool_value` | `ChildPolicy.NONE` |
+| [`DpgButton`](entities.md#entity-dpgbutton) | `DearPyGuiUiLibrary.C.Button` | `pyrolyze_dearpygui.items.DpgButtonItem` | `ChildPolicy.NONE` |
+| [`DpgCandleSeries`](entities.md#entity-dpgcandleseries) | — | `pyrolyze_dearpygui.generated_library.M_add_candle_series` | `ChildPolicy.NONE` |
+| [`DpgCharRemap`](entities.md#entity-dpgcharremap) | — | `pyrolyze_dearpygui.generated_library.M_add_char_remap` | `ChildPolicy.NONE` |
+| [`DpgCheckbox`](entities.md#entity-dpgcheckbox) | `DearPyGuiUiLibrary.C.Checkbox` | `pyrolyze_dearpygui.generated_library.M_add_checkbox` | `ChildPolicy.NONE` |
+| [`DpgChild`](entities.md#entity-dpgchild) | — | `pyrolyze_dearpygui.generated_library.M_add_child` | `ChildPolicy.NONE` |
+| [`DpgChildWindow`](entities.md#entity-dpgchildwindow) | — | `pyrolyze_dearpygui.generated_library.M_add_child_window` | `ChildPolicy.NONE` |
+| [`DpgClickedHandler`](entities.md#entity-dpgclickedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_clicked_handler` | `ChildPolicy.NONE` |
+| [`DpgClipper`](entities.md#entity-dpgclipper) | — | `pyrolyze_dearpygui.generated_library.M_add_clipper` | `ChildPolicy.NONE` |
+| [`DpgCollapsingHeader`](entities.md#entity-dpgcollapsingheader) | — | `pyrolyze_dearpygui.generated_library.M_add_collapsing_header` | `ChildPolicy.NONE` |
+| [`DpgColorButton`](entities.md#entity-dpgcolorbutton) | — | `pyrolyze_dearpygui.generated_library.M_add_color_button` | `ChildPolicy.NONE` |
+| [`DpgColorEdit`](entities.md#entity-dpgcoloredit) | — | `pyrolyze_dearpygui.generated_library.M_add_color_edit` | `ChildPolicy.NONE` |
+| [`DpgColorPicker`](entities.md#entity-dpgcolorpicker) | — | `pyrolyze_dearpygui.generated_library.M_add_color_picker` | `ChildPolicy.NONE` |
+| [`DpgColorValue`](entities.md#entity-dpgcolorvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_color_value` | `ChildPolicy.NONE` |
+| [`DpgColormap`](entities.md#entity-dpgcolormap) | — | `pyrolyze_dearpygui.generated_library.M_add_colormap` | `ChildPolicy.NONE` |
+| [`DpgColormapButton`](entities.md#entity-dpgcolormapbutton) | — | `pyrolyze_dearpygui.generated_library.M_add_colormap_button` | `ChildPolicy.NONE` |
+| [`DpgColormapRegistry`](entities.md#entity-dpgcolormapregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_colormap_registry` | `ChildPolicy.NONE` |
+| [`DpgColormapScale`](entities.md#entity-dpgcolormapscale) | — | `pyrolyze_dearpygui.generated_library.M_add_colormap_scale` | `ChildPolicy.NONE` |
+| [`DpgColormapSlider`](entities.md#entity-dpgcolormapslider) | — | `pyrolyze_dearpygui.generated_library.M_add_colormap_slider` | `ChildPolicy.NONE` |
+| [`DpgCombo`](entities.md#entity-dpgcombo) | — | `pyrolyze_dearpygui.generated_library.M_add_combo` | `ChildPolicy.NONE` |
+| [`DpgCustomSeries`](entities.md#entity-dpgcustomseries) | — | `pyrolyze_dearpygui.generated_library.M_add_custom_series` | `ChildPolicy.NONE` |
+| [`DpgDatePicker`](entities.md#entity-dpgdatepicker) | — | `pyrolyze_dearpygui.generated_library.M_add_date_picker` | `ChildPolicy.NONE` |
+| [`DpgDeactivatedAfterEditHandler`](entities.md#entity-dpgdeactivatedafteredithandler) | — | `pyrolyze_dearpygui.generated_library.M_add_deactivated_after_edit_handler` | `ChildPolicy.NONE` |
+| [`DpgDeactivatedHandler`](entities.md#entity-dpgdeactivatedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_deactivated_handler` | `ChildPolicy.NONE` |
+| [`DpgDigitalSeries`](entities.md#entity-dpgdigitalseries) | — | `pyrolyze_dearpygui.generated_library.M_add_digital_series` | `ChildPolicy.NONE` |
+| [`DpgDouble4Value`](entities.md#entity-dpgdouble4value) | — | `pyrolyze_dearpygui.generated_library.M_add_double4_value` | `ChildPolicy.NONE` |
+| [`DpgDoubleValue`](entities.md#entity-dpgdoublevalue) | — | `pyrolyze_dearpygui.generated_library.M_add_double_value` | `ChildPolicy.NONE` |
+| [`DpgDragDouble`](entities.md#entity-dpgdragdouble) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_double` | `ChildPolicy.NONE` |
+| [`DpgDragDoublex`](entities.md#entity-dpgdragdoublex) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_doublex` | `ChildPolicy.NONE` |
+| [`DpgDragFloat`](entities.md#entity-dpgdragfloat) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_float` | `ChildPolicy.NONE` |
+| [`DpgDragFloatx`](entities.md#entity-dpgdragfloatx) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_floatx` | `ChildPolicy.NONE` |
+| [`DpgDragInt`](entities.md#entity-dpgdragint) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_int` | `ChildPolicy.NONE` |
+| [`DpgDragIntx`](entities.md#entity-dpgdragintx) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_intx` | `ChildPolicy.NONE` |
+| [`DpgDragLine`](entities.md#entity-dpgdragline) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_line` | `ChildPolicy.NONE` |
+| [`DpgDragPayload`](entities.md#entity-dpgdragpayload) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_payload` | `ChildPolicy.NONE` |
+| [`DpgDragPoint`](entities.md#entity-dpgdragpoint) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_point` | `ChildPolicy.NONE` |
+| [`DpgDragRect`](entities.md#entity-dpgdragrect) | — | `pyrolyze_dearpygui.generated_library.M_add_drag_rect` | `ChildPolicy.NONE` |
+| [`DpgDrawArrow`](entities.md#entity-dpgdrawarrow) | — | `pyrolyze_dearpygui.generated_library.M_draw_arrow` | `ChildPolicy.NONE` |
+| [`DpgDrawBezierCubic`](entities.md#entity-dpgdrawbeziercubic) | — | `pyrolyze_dearpygui.generated_library.M_draw_bezier_cubic` | `ChildPolicy.NONE` |
+| [`DpgDrawBezierQuadratic`](entities.md#entity-dpgdrawbezierquadratic) | — | `pyrolyze_dearpygui.generated_library.M_draw_bezier_quadratic` | `ChildPolicy.NONE` |
+| [`DpgDrawCircle`](entities.md#entity-dpgdrawcircle) | — | `pyrolyze_dearpygui.generated_library.M_draw_circle` | `ChildPolicy.NONE` |
+| [`DpgDrawEllipse`](entities.md#entity-dpgdrawellipse) | — | `pyrolyze_dearpygui.generated_library.M_draw_ellipse` | `ChildPolicy.NONE` |
+| [`DpgDrawImage`](entities.md#entity-dpgdrawimage) | — | `pyrolyze_dearpygui.generated_library.M_draw_image` | `ChildPolicy.NONE` |
+| [`DpgDrawImageQuad`](entities.md#entity-dpgdrawimagequad) | — | `pyrolyze_dearpygui.generated_library.M_draw_image_quad` | `ChildPolicy.NONE` |
+| [`DpgDrawLayer`](entities.md#entity-dpgdrawlayer) | — | `pyrolyze_dearpygui.generated_library.M_add_draw_layer` | `ChildPolicy.NONE` |
+| [`DpgDrawLayerDrawCmd`](entities.md#entity-dpgdrawlayerdrawcmd) | — | `pyrolyze_dearpygui.generated_library.M_draw_layer` | `ChildPolicy.NONE` |
+| [`DpgDrawLine`](entities.md#entity-dpgdrawline) | — | `pyrolyze_dearpygui.generated_library.M_draw_line` | `ChildPolicy.NONE` |
+| [`DpgDrawNode`](entities.md#entity-dpgdrawnode) | — | `pyrolyze_dearpygui.generated_library.M_add_draw_node` | `ChildPolicy.NONE` |
+| [`DpgDrawNodeDrawCmd`](entities.md#entity-dpgdrawnodedrawcmd) | — | `pyrolyze_dearpygui.generated_library.M_draw_node` | `ChildPolicy.NONE` |
+| [`DpgDrawPolygon`](entities.md#entity-dpgdrawpolygon) | — | `pyrolyze_dearpygui.generated_library.M_draw_polygon` | `ChildPolicy.NONE` |
+| [`DpgDrawPolyline`](entities.md#entity-dpgdrawpolyline) | — | `pyrolyze_dearpygui.generated_library.M_draw_polyline` | `ChildPolicy.NONE` |
+| [`DpgDrawQuad`](entities.md#entity-dpgdrawquad) | — | `pyrolyze_dearpygui.generated_library.M_draw_quad` | `ChildPolicy.NONE` |
+| [`DpgDrawRectangle`](entities.md#entity-dpgdrawrectangle) | — | `pyrolyze_dearpygui.generated_library.M_draw_rectangle` | `ChildPolicy.NONE` |
+| [`DpgDrawText`](entities.md#entity-dpgdrawtext) | — | `pyrolyze_dearpygui.generated_library.M_draw_text` | `ChildPolicy.NONE` |
+| [`DpgDrawTriangle`](entities.md#entity-dpgdrawtriangle) | — | `pyrolyze_dearpygui.generated_library.M_draw_triangle` | `ChildPolicy.NONE` |
+| [`DpgDrawlist`](entities.md#entity-dpgdrawlist) | — | `pyrolyze_dearpygui.generated_library.M_add_drawlist` | `ChildPolicy.NONE` |
+| [`DpgDummy`](entities.md#entity-dpgdummy) | — | `pyrolyze_dearpygui.generated_library.M_add_dummy` | `ChildPolicy.NONE` |
+| [`DpgDynamicTexture`](entities.md#entity-dpgdynamictexture) | — | `pyrolyze_dearpygui.generated_library.M_add_dynamic_texture` | `ChildPolicy.NONE` |
+| [`DpgEditedHandler`](entities.md#entity-dpgeditedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_edited_handler` | `ChildPolicy.NONE` |
+| [`DpgErrorSeries`](entities.md#entity-dpgerrorseries) | — | `pyrolyze_dearpygui.generated_library.M_add_error_series` | `ChildPolicy.NONE` |
+| [`DpgFileDialog`](entities.md#entity-dpgfiledialog) | — | `pyrolyze_dearpygui.generated_library.M_add_file_dialog` | `ChildPolicy.NONE` |
+| [`DpgFileExtension`](entities.md#entity-dpgfileextension) | — | `pyrolyze_dearpygui.generated_library.M_add_file_extension` | `ChildPolicy.NONE` |
+| [`DpgFilterSet`](entities.md#entity-dpgfilterset) | — | `pyrolyze_dearpygui.generated_library.M_add_filter_set` | `ChildPolicy.NONE` |
+| [`DpgFloat4Value`](entities.md#entity-dpgfloat4value) | — | `pyrolyze_dearpygui.generated_library.M_add_float4_value` | `ChildPolicy.NONE` |
+| [`DpgFloatValue`](entities.md#entity-dpgfloatvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_float_value` | `ChildPolicy.NONE` |
+| [`DpgFloatVectValue`](entities.md#entity-dpgfloatvectvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_float_vect_value` | `ChildPolicy.NONE` |
+| [`DpgFocusHandler`](entities.md#entity-dpgfocushandler) | — | `pyrolyze_dearpygui.generated_library.M_add_focus_handler` | `ChildPolicy.NONE` |
+| [`DpgFont`](entities.md#entity-dpgfont) | — | `pyrolyze_dearpygui.generated_library.M_add_font` | `ChildPolicy.NONE` |
+| [`DpgFontChars`](entities.md#entity-dpgfontchars) | — | `pyrolyze_dearpygui.generated_library.M_add_font_chars` | `ChildPolicy.NONE` |
+| [`DpgFontRange`](entities.md#entity-dpgfontrange) | — | `pyrolyze_dearpygui.generated_library.M_add_font_range` | `ChildPolicy.NONE` |
+| [`DpgFontRangeHint`](entities.md#entity-dpgfontrangehint) | — | `pyrolyze_dearpygui.generated_library.M_add_font_range_hint` | `ChildPolicy.NONE` |
+| [`DpgFontRegistry`](entities.md#entity-dpgfontregistry) | — | `pyrolyze_dearpygui.items.DpgFontRegistryItem` | `ChildPolicy.ORDERED` |
+| [`DpgGroup`](entities.md#entity-dpggroup) | `DearPyGuiUiLibrary.C.Group` | `pyrolyze_dearpygui.generated_library.M_add_group` | `ChildPolicy.ORDERED` |
+| [`DpgHandlerRegistry`](entities.md#entity-dpghandlerregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_handler_registry` | `ChildPolicy.NONE` |
+| [`DpgHeatSeries`](entities.md#entity-dpgheatseries) | — | `pyrolyze_dearpygui.generated_library.M_add_heat_series` | `ChildPolicy.NONE` |
+| [`DpgHistogramSeries`](entities.md#entity-dpghistogramseries) | — | `pyrolyze_dearpygui.generated_library.M_add_histogram_series` | `ChildPolicy.NONE` |
+| [`DpgHlineSeries`](entities.md#entity-dpghlineseries) | — | `pyrolyze_dearpygui.generated_library.M_add_hline_series` | `ChildPolicy.NONE` |
+| [`DpgHoverHandler`](entities.md#entity-dpghoverhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_hover_handler` | `ChildPolicy.NONE` |
+| [`DpgImage`](entities.md#entity-dpgimage) | — | `pyrolyze_dearpygui.generated_library.M_add_image` | `ChildPolicy.NONE` |
+| [`DpgImageButton`](entities.md#entity-dpgimagebutton) | — | `pyrolyze_dearpygui.generated_library.M_add_image_button` | `ChildPolicy.NONE` |
+| [`DpgImageSeries`](entities.md#entity-dpgimageseries) | — | `pyrolyze_dearpygui.generated_library.M_add_image_series` | `ChildPolicy.NONE` |
+| [`DpgInfLineSeries`](entities.md#entity-dpginflineseries) | — | `pyrolyze_dearpygui.generated_library.M_add_inf_line_series` | `ChildPolicy.NONE` |
+| [`DpgInputDouble`](entities.md#entity-dpginputdouble) | — | `pyrolyze_dearpygui.generated_library.M_add_input_double` | `ChildPolicy.NONE` |
+| [`DpgInputDoublex`](entities.md#entity-dpginputdoublex) | — | `pyrolyze_dearpygui.generated_library.M_add_input_doublex` | `ChildPolicy.NONE` |
+| [`DpgInputFloat`](entities.md#entity-dpginputfloat) | — | `pyrolyze_dearpygui.generated_library.M_add_input_float` | `ChildPolicy.NONE` |
+| [`DpgInputFloatx`](entities.md#entity-dpginputfloatx) | — | `pyrolyze_dearpygui.generated_library.M_add_input_floatx` | `ChildPolicy.NONE` |
+| [`DpgInputInt`](entities.md#entity-dpginputint) | — | `pyrolyze_dearpygui.generated_library.M_add_input_int` | `ChildPolicy.NONE` |
+| [`DpgInputIntx`](entities.md#entity-dpginputintx) | — | `pyrolyze_dearpygui.generated_library.M_add_input_intx` | `ChildPolicy.NONE` |
+| [`DpgInputText`](entities.md#entity-dpginputtext) | `DearPyGuiUiLibrary.C.InputText` | `pyrolyze_dearpygui.items.DpgInputTextItem` | `ChildPolicy.NONE` |
+| [`DpgInt4Value`](entities.md#entity-dpgint4value) | — | `pyrolyze_dearpygui.generated_library.M_add_int4_value` | `ChildPolicy.NONE` |
+| [`DpgIntValue`](entities.md#entity-dpgintvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_int_value` | `ChildPolicy.NONE` |
+| [`DpgItemActivatedHandler`](entities.md#entity-dpgitemactivatedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_activated_handler` | `ChildPolicy.NONE` |
+| [`DpgItemActiveHandler`](entities.md#entity-dpgitemactivehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_active_handler` | `ChildPolicy.NONE` |
+| [`DpgItemClickedHandler`](entities.md#entity-dpgitemclickedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_clicked_handler` | `ChildPolicy.NONE` |
+| [`DpgItemDeactivatedAfterEditHandler`](entities.md#entity-dpgitemdeactivatedafteredithandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_deactivated_after_edit_handler` | `ChildPolicy.NONE` |
+| [`DpgItemDeactivatedHandler`](entities.md#entity-dpgitemdeactivatedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_deactivated_handler` | `ChildPolicy.NONE` |
+| [`DpgItemDoubleClickedHandler`](entities.md#entity-dpgitemdoubleclickedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_double_clicked_handler` | `ChildPolicy.NONE` |
+| [`DpgItemEditedHandler`](entities.md#entity-dpgitemeditedhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_edited_handler` | `ChildPolicy.NONE` |
+| [`DpgItemFocusHandler`](entities.md#entity-dpgitemfocushandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_focus_handler` | `ChildPolicy.NONE` |
+| [`DpgItemHandlerRegistry`](entities.md#entity-dpgitemhandlerregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_item_handler_registry` | `ChildPolicy.NONE` |
+| [`DpgItemHoverHandler`](entities.md#entity-dpgitemhoverhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_hover_handler` | `ChildPolicy.NONE` |
+| [`DpgItemResizeHandler`](entities.md#entity-dpgitemresizehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_resize_handler` | `ChildPolicy.NONE` |
+| [`DpgItemScrollHandler`](entities.md#entity-dpgitemscrollhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_scroll_handler` | `ChildPolicy.NONE` |
+| [`DpgItemToggledOpenHandler`](entities.md#entity-dpgitemtoggledopenhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_toggled_open_handler` | `ChildPolicy.NONE` |
+| [`DpgItemVisibleHandler`](entities.md#entity-dpgitemvisiblehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_item_visible_handler` | `ChildPolicy.NONE` |
+| [`DpgKeyDownHandler`](entities.md#entity-dpgkeydownhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_key_down_handler` | `ChildPolicy.NONE` |
+| [`DpgKeyPressHandler`](entities.md#entity-dpgkeypresshandler) | — | `pyrolyze_dearpygui.generated_library.M_add_key_press_handler` | `ChildPolicy.NONE` |
+| [`DpgKeyReleaseHandler`](entities.md#entity-dpgkeyreleasehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_key_release_handler` | `ChildPolicy.NONE` |
+| [`DpgKnobFloat`](entities.md#entity-dpgknobfloat) | — | `pyrolyze_dearpygui.generated_library.M_add_knob_float` | `ChildPolicy.NONE` |
+| [`DpgLineSeries`](entities.md#entity-dpglineseries) | — | `pyrolyze_dearpygui.generated_library.M_add_line_series` | `ChildPolicy.NONE` |
+| [`DpgListbox`](entities.md#entity-dpglistbox) | — | `pyrolyze_dearpygui.generated_library.M_add_listbox` | `ChildPolicy.NONE` |
+| [`DpgLoadingIndicator`](entities.md#entity-dpgloadingindicator) | — | `pyrolyze_dearpygui.generated_library.M_add_loading_indicator` | `ChildPolicy.NONE` |
+| [`DpgMenu`](entities.md#entity-dpgmenu) | `DearPyGuiUiLibrary.C.Menu` | `pyrolyze_dearpygui.items.DpgMenuItem` | `ChildPolicy.ORDERED` |
+| [`DpgMenuBar`](entities.md#entity-dpgmenubar) | `DearPyGuiUiLibrary.C.MenuBar` | `pyrolyze_dearpygui.items.DpgMenuBarItem` | `ChildPolicy.ORDERED` |
+| [`DpgMenuItem`](entities.md#entity-dpgmenuitem) | `DearPyGuiUiLibrary.C.MenuItem` | `pyrolyze_dearpygui.generated_library.M_add_menu_item` | `ChildPolicy.NONE` |
+| [`DpgMouseClickHandler`](entities.md#entity-dpgmouseclickhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_click_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseDoubleClickHandler`](entities.md#entity-dpgmousedoubleclickhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_double_click_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseDownHandler`](entities.md#entity-dpgmousedownhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_down_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseDragHandler`](entities.md#entity-dpgmousedraghandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_drag_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseMoveHandler`](entities.md#entity-dpgmousemovehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_move_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseReleaseHandler`](entities.md#entity-dpgmousereleasehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_release_handler` | `ChildPolicy.NONE` |
+| [`DpgMouseWheelHandler`](entities.md#entity-dpgmousewheelhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_mouse_wheel_handler` | `ChildPolicy.NONE` |
+| [`DpgNode`](entities.md#entity-dpgnode) | — | `pyrolyze_dearpygui.items.DpgNodeItem` | `ChildPolicy.ORDERED` |
+| [`DpgNodeAttribute`](entities.md#entity-dpgnodeattribute) | — | `pyrolyze_dearpygui.generated_library.M_add_node_attribute` | `ChildPolicy.NONE` |
+| [`DpgNodeEditor`](entities.md#entity-dpgnodeeditor) | — | `pyrolyze_dearpygui.items.DpgNodeEditorItem` | `ChildPolicy.ORDERED` |
+| [`DpgNodeLink`](entities.md#entity-dpgnodelink) | — | `pyrolyze_dearpygui.items.DpgNodeLinkItem` | `ChildPolicy.NONE` |
+| [`DpgPieSeries`](entities.md#entity-dpgpieseries) | — | `pyrolyze_dearpygui.generated_library.M_add_pie_series` | `ChildPolicy.NONE` |
+| [`DpgPlot`](entities.md#entity-dpgplot) | — | `pyrolyze_dearpygui.items.DpgPlotItem` | `ChildPolicy.ORDERED` |
+| [`DpgPlotAnnotation`](entities.md#entity-dpgplotannotation) | — | `pyrolyze_dearpygui.generated_library.M_add_plot_annotation` | `ChildPolicy.NONE` |
+| [`DpgPlotAxis`](entities.md#entity-dpgplotaxis) | — | `pyrolyze_dearpygui.items.DpgPlotAxisItem` | `ChildPolicy.NONE` |
+| [`DpgPlotLegend`](entities.md#entity-dpgplotlegend) | — | `pyrolyze_dearpygui.generated_library.M_add_plot_legend` | `ChildPolicy.NONE` |
+| [`DpgProgressBar`](entities.md#entity-dpgprogressbar) | — | `pyrolyze_dearpygui.generated_library.M_add_progress_bar` | `ChildPolicy.NONE` |
+| [`DpgRadioButton`](entities.md#entity-dpgradiobutton) | — | `pyrolyze_dearpygui.generated_library.M_add_radio_button` | `ChildPolicy.NONE` |
+| [`DpgRawTexture`](entities.md#entity-dpgrawtexture) | — | `pyrolyze_dearpygui.generated_library.M_add_raw_texture` | `ChildPolicy.NONE` |
+| [`DpgResizeHandler`](entities.md#entity-dpgresizehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_resize_handler` | `ChildPolicy.NONE` |
+| [`DpgScatterSeries`](entities.md#entity-dpgscatterseries) | — | `pyrolyze_dearpygui.generated_library.M_add_scatter_series` | `ChildPolicy.NONE` |
+| [`DpgSelectable`](entities.md#entity-dpgselectable) | — | `pyrolyze_dearpygui.generated_library.M_add_selectable` | `ChildPolicy.NONE` |
+| [`DpgSeparator`](entities.md#entity-dpgseparator) | — | `pyrolyze_dearpygui.generated_library.M_add_separator` | `ChildPolicy.NONE` |
+| [`DpgSeriesValue`](entities.md#entity-dpgseriesvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_series_value` | `ChildPolicy.NONE` |
+| [`DpgShadeSeries`](entities.md#entity-dpgshadeseries) | — | `pyrolyze_dearpygui.generated_library.M_add_shade_series` | `ChildPolicy.NONE` |
+| [`DpgSimplePlot`](entities.md#entity-dpgsimpleplot) | — | `pyrolyze_dearpygui.generated_library.M_add_simple_plot` | `ChildPolicy.NONE` |
+| [`DpgSliderDouble`](entities.md#entity-dpgsliderdouble) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_double` | `ChildPolicy.NONE` |
+| [`DpgSliderDoublex`](entities.md#entity-dpgsliderdoublex) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_doublex` | `ChildPolicy.NONE` |
+| [`DpgSliderFloat`](entities.md#entity-dpgsliderfloat) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_float` | `ChildPolicy.NONE` |
+| [`DpgSliderFloatx`](entities.md#entity-dpgsliderfloatx) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_floatx` | `ChildPolicy.NONE` |
+| [`DpgSliderInt`](entities.md#entity-dpgsliderint) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_int` | `ChildPolicy.NONE` |
+| [`DpgSliderIntx`](entities.md#entity-dpgsliderintx) | — | `pyrolyze_dearpygui.generated_library.M_add_slider_intx` | `ChildPolicy.NONE` |
+| [`DpgSpacer`](entities.md#entity-dpgspacer) | — | `pyrolyze_dearpygui.generated_library.M_add_spacer` | `ChildPolicy.NONE` |
+| [`DpgStage`](entities.md#entity-dpgstage) | — | `pyrolyze_dearpygui.generated_library.M_add_stage` | `ChildPolicy.NONE` |
+| [`DpgStagingContainer`](entities.md#entity-dpgstagingcontainer) | — | `pyrolyze_dearpygui.generated_library.M_add_staging_container` | `ChildPolicy.NONE` |
+| [`DpgStairSeries`](entities.md#entity-dpgstairseries) | — | `pyrolyze_dearpygui.generated_library.M_add_stair_series` | `ChildPolicy.NONE` |
+| [`DpgStaticTexture`](entities.md#entity-dpgstatictexture) | — | `pyrolyze_dearpygui.generated_library.M_add_static_texture` | `ChildPolicy.NONE` |
+| [`DpgStemSeries`](entities.md#entity-dpgstemseries) | — | `pyrolyze_dearpygui.generated_library.M_add_stem_series` | `ChildPolicy.NONE` |
+| [`DpgStringValue`](entities.md#entity-dpgstringvalue) | — | `pyrolyze_dearpygui.generated_library.M_add_string_value` | `ChildPolicy.NONE` |
+| [`DpgSubplots`](entities.md#entity-dpgsubplots) | — | `pyrolyze_dearpygui.generated_library.M_add_subplots` | `ChildPolicy.NONE` |
+| [`DpgSyncedTables`](entities.md#entity-dpgsyncedtables) | — | `pyrolyze_dearpygui.generated_library.M_add_synced_tables` | `ChildPolicy.NONE` |
+| [`DpgTab`](entities.md#entity-dpgtab) | — | `pyrolyze_dearpygui.generated_library.M_add_tab` | `ChildPolicy.NONE` |
+| [`DpgTabBar`](entities.md#entity-dpgtabbar) | — | `pyrolyze_dearpygui.generated_library.M_add_tab_bar` | `ChildPolicy.NONE` |
+| [`DpgTabButton`](entities.md#entity-dpgtabbutton) | — | `pyrolyze_dearpygui.generated_library.M_add_tab_button` | `ChildPolicy.NONE` |
+| [`DpgTable`](entities.md#entity-dpgtable) | `DearPyGuiUiLibrary.C.Table` | `pyrolyze_dearpygui.items.DpgTableItem` | `ChildPolicy.ORDERED` |
+| [`DpgTableCell`](entities.md#entity-dpgtablecell) | — | `pyrolyze_dearpygui.generated_library.M_add_table_cell` | `ChildPolicy.NONE` |
+| [`DpgTableColumn`](entities.md#entity-dpgtablecolumn) | `DearPyGuiUiLibrary.C.TableColumn` | `pyrolyze_dearpygui.items.DpgTableColumnItem` | `ChildPolicy.NONE` |
+| [`DpgTableRow`](entities.md#entity-dpgtablerow) | `DearPyGuiUiLibrary.C.TableRow` | `pyrolyze_dearpygui.items.DpgTableRowItem` | `ChildPolicy.ORDERED` |
+| [`DpgTemplateRegistry`](entities.md#entity-dpgtemplateregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_template_registry` | `ChildPolicy.NONE` |
+| [`DpgText`](entities.md#entity-dpgtext) | `DearPyGuiUiLibrary.C.Text` | `pyrolyze_dearpygui.generated_library.M_add_text` | `ChildPolicy.NONE` |
+| [`DpgTextPoint`](entities.md#entity-dpgtextpoint) | — | `pyrolyze_dearpygui.generated_library.M_add_text_point` | `ChildPolicy.NONE` |
+| [`DpgTextureRegistry`](entities.md#entity-dpgtextureregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_texture_registry` | `ChildPolicy.NONE` |
+| [`DpgTheme`](entities.md#entity-dpgtheme) | — | `pyrolyze_dearpygui.items.DpgThemeItem` | `ChildPolicy.ORDERED` |
+| [`DpgThemeColor`](entities.md#entity-dpgthemecolor) | — | `pyrolyze_dearpygui.generated_library.M_add_theme_color` | `ChildPolicy.NONE` |
+| [`DpgThemeComponent`](entities.md#entity-dpgthemecomponent) | — | `pyrolyze_dearpygui.items.DpgThemeComponentItem` | `ChildPolicy.ORDERED` |
+| [`DpgThemeStyle`](entities.md#entity-dpgthemestyle) | — | `pyrolyze_dearpygui.generated_library.M_add_theme_style` | `ChildPolicy.NONE` |
+| [`DpgTimePicker`](entities.md#entity-dpgtimepicker) | — | `pyrolyze_dearpygui.generated_library.M_add_time_picker` | `ChildPolicy.NONE` |
+| [`DpgToggledOpenHandler`](entities.md#entity-dpgtoggledopenhandler) | — | `pyrolyze_dearpygui.generated_library.M_add_toggled_open_handler` | `ChildPolicy.NONE` |
+| [`DpgTooltip`](entities.md#entity-dpgtooltip) | — | `pyrolyze_dearpygui.generated_library.M_add_tooltip` | `ChildPolicy.NONE` |
+| [`DpgTreeNode`](entities.md#entity-dpgtreenode) | — | `pyrolyze_dearpygui.generated_library.M_add_tree_node` | `ChildPolicy.NONE` |
+| [`DpgValueRegistry`](entities.md#entity-dpgvalueregistry) | — | `pyrolyze_dearpygui.generated_library.M_add_value_registry` | `ChildPolicy.NONE` |
+| [`DpgViewportDrawlist`](entities.md#entity-dpgviewportdrawlist) | — | `pyrolyze_dearpygui.generated_library.M_add_viewport_drawlist` | `ChildPolicy.NONE` |
+| [`DpgViewportMenuBar`](entities.md#entity-dpgviewportmenubar) | — | `pyrolyze_dearpygui.generated_library.M_add_viewport_menu_bar` | `ChildPolicy.NONE` |
+| [`DpgVisibleHandler`](entities.md#entity-dpgvisiblehandler) | — | `pyrolyze_dearpygui.generated_library.M_add_visible_handler` | `ChildPolicy.NONE` |
+| [`DpgVlineSeries`](entities.md#entity-dpgvlineseries) | — | `pyrolyze_dearpygui.generated_library.M_add_vline_series` | `ChildPolicy.NONE` |
+| [`DpgWindow`](entities.md#entity-dpgwindow) | `DearPyGuiUiLibrary.C.Window` | `pyrolyze_dearpygui.items.DpgWindowItem` | `ChildPolicy.ORDERED` |
 
 <a id="entity-dpg2dhistogramseries"></a>
 ## `Dpg2dHistogramSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_2d_histogram_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_2d_histogram_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -251,7 +251,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `Dpg3dSlider`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_3d_slider`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_3d_slider`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -318,7 +318,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgActivatedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_activated_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_activated_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -343,7 +343,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgActiveHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_active_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_active_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -368,7 +368,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgAreaSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_area_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_area_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -403,7 +403,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgAxisTag`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_axis_tag`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_axis_tag`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -436,7 +436,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgBarGroupSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_bar_group_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_bar_group_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -477,7 +477,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgBarSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_bar_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_bar_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -512,7 +512,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgBoolValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_bool_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_bool_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -539,7 +539,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgButton`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Button`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgButtonItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgButtonItem`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -600,7 +600,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCandleSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_candle_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_candle_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -647,7 +647,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCharRemap`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_char_remap`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_char_remap`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -674,7 +674,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCheckbox`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Checkbox`
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_checkbox`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_checkbox`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -725,7 +725,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgChild`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_child`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_child`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -750,7 +750,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgChildWindow`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_child_window`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_child_window`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -829,7 +829,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgClickedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_clicked_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_clicked_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -854,7 +854,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgClipper`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_clipper`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_clipper`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -885,7 +885,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCollapsingHeader`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_collapsing_header`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_collapsing_header`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -943,7 +943,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColorButton`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_color_button`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_color_button`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1004,7 +1004,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColorEdit`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_color_edit`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_color_edit`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1085,7 +1085,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColorPicker`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_color_picker`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_color_picker`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1168,7 +1168,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColorValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_color_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_color_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1195,7 +1195,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColormap`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_colormap`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_colormap`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1226,7 +1226,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColormapButton`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_button`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_colormap_button`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1281,7 +1281,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColormapRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_colormap_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1308,7 +1308,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColormapScale`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_scale`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_colormap_scale`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1363,7 +1363,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgColormapSlider`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_colormap_slider`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_colormap_slider`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1415,7 +1415,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCombo`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_combo`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_combo`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1480,7 +1480,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgCustomSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_custom_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_custom_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1529,7 +1529,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDatePicker`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_date_picker`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_date_picker`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1580,7 +1580,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDeactivatedAfterEditHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_deactivated_after_edit_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_deactivated_after_edit_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1605,7 +1605,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDeactivatedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_deactivated_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_deactivated_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1630,7 +1630,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDigitalSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_digital_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_digital_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1661,7 +1661,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDouble4Value`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_double4_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_double4_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1688,7 +1688,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDoubleValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_double_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_double_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1715,7 +1715,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragDouble`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_double`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_double`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1780,7 +1780,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragDoublex`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_doublex`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_doublex`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1847,7 +1847,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragFloat`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_float`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_float`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1912,7 +1912,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragFloatx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_floatx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_floatx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -1979,7 +1979,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragInt`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_int`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_int`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2044,7 +2044,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragIntx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_intx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_intx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2111,7 +2111,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragLine`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_line`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_line`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2162,7 +2162,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragPayload`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_payload`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_payload`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2195,7 +2195,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragPoint`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_point`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_point`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2248,7 +2248,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDragRect`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drag_rect`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drag_rect`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2293,7 +2293,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawArrow`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_arrow`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_arrow`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2330,7 +2330,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawBezierCubic`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_bezier_cubic`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_bezier_cubic`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2371,7 +2371,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawBezierQuadratic`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_bezier_quadratic`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_bezier_quadratic`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2410,7 +2410,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawCircle`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_circle`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_circle`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2449,7 +2449,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawEllipse`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_ellipse`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_ellipse`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2488,7 +2488,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawImage`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_image`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_image`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2527,7 +2527,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawImageQuad`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_image_quad`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_image_quad`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2574,7 +2574,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawLayer`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_draw_layer`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_draw_layer`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2607,7 +2607,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawLayerDrawCmd`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_layer`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_layer`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2640,7 +2640,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawLine`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_line`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_line`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2675,7 +2675,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawNode`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_draw_node`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_draw_node`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2702,7 +2702,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawNodeDrawCmd`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_node`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_node`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2729,7 +2729,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawPolygon`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_polygon`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_polygon`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2764,7 +2764,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawPolyline`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_polyline`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_polyline`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2799,7 +2799,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawQuad`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_quad`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_quad`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2840,7 +2840,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawRectangle`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_rectangle`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_rectangle`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2883,7 +2883,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawText`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_text`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_text`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2918,7 +2918,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawTriangle`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_draw_triangle`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_draw_triangle`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -2957,7 +2957,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDrawlist`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_drawlist`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_drawlist`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3002,7 +3002,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDummy`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_dummy`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_dummy`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3027,7 +3027,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgDynamicTexture`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_dynamic_texture`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_dynamic_texture`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3058,7 +3058,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgEditedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_edited_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_edited_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3083,7 +3083,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgErrorSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_error_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_error_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3122,7 +3122,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFileDialog`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_file_dialog`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_file_dialog`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3174,7 +3174,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFileExtension`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_file_extension`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_file_extension`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3209,7 +3209,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFilterSet`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_filter_set`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_filter_set`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3240,7 +3240,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFloat4Value`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_float4_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_float4_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3267,7 +3267,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFloatValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_float_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_float_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3294,7 +3294,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFloatVectValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_float_vect_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_float_vect_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3321,7 +3321,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFocusHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_focus_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_focus_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3346,7 +3346,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFont`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_font`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_font`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3377,7 +3377,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFontChars`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_font_chars`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_font_chars`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3404,7 +3404,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFontRange`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_font_range`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_font_range`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3433,7 +3433,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFontRangeHint`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_font_range_hint`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_font_range_hint`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3460,7 +3460,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgFontRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgFontRegistryItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgFontRegistryItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -3481,7 +3481,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_registry_children | `NONE` | `False` |
+| `standard` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_registry_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -3493,7 +3493,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgGroup`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Group`
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_group`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_group`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -3545,7 +3545,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `ANCHOR_BEFORE` | `True` |
+| `standard` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `ANCHOR_BEFORE` | `True` |
 
 ### Default child attachment
 
@@ -3557,7 +3557,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgHandlerRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_handler_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_handler_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3584,7 +3584,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgHeatSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_heat_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_heat_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3631,7 +3631,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgHistogramSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_histogram_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_histogram_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3678,7 +3678,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgHlineSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_hline_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_hline_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3703,7 +3703,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgHoverHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_hover_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_hover_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3728,7 +3728,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgImage`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_image`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_image`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3788,7 +3788,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgImageButton`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_image_button`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_image_button`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3851,7 +3851,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgImageSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_image_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_image_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3890,7 +3890,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInfLineSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_inf_line_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_inf_line_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3921,7 +3921,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputDouble`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_double`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_double`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -3992,7 +3992,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputDoublex`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_doublex`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_doublex`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4061,7 +4061,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputFloat`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_float`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_float`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4132,7 +4132,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputFloatx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_floatx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_floatx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4201,7 +4201,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputInt`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_int`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_int`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4270,7 +4270,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputIntx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_input_intx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_input_intx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4337,7 +4337,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInputText`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.InputText`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgInputTextItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgInputTextItem`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4426,7 +4426,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgInt4Value`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_int4_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_int4_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4453,7 +4453,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgIntValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_int_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_int_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4480,7 +4480,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemActivatedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_activated_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_activated_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4513,7 +4513,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemActiveHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_active_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_active_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4546,7 +4546,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemClickedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_clicked_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_clicked_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4581,7 +4581,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemDeactivatedAfterEditHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_deactivated_after_edit_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_deactivated_after_edit_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4614,7 +4614,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemDeactivatedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_deactivated_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_deactivated_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4647,7 +4647,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemDoubleClickedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_double_clicked_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_double_clicked_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4682,7 +4682,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemEditedHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_edited_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_edited_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4715,7 +4715,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemFocusHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_focus_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_focus_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4750,7 +4750,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemHandlerRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_handler_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_handler_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4777,7 +4777,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemHoverHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_hover_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_hover_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4812,7 +4812,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemResizeHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_resize_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_resize_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4845,7 +4845,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemScrollHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_scroll_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_scroll_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4878,7 +4878,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemToggledOpenHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_toggled_open_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_toggled_open_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4911,7 +4911,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgItemVisibleHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_item_visible_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_item_visible_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4944,7 +4944,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgKeyDownHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_key_down_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_key_down_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -4979,7 +4979,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgKeyPressHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_key_press_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_key_press_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5014,7 +5014,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgKeyReleaseHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_key_release_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_key_release_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5049,7 +5049,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgKnobFloat`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_knob_float`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_knob_float`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5108,7 +5108,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgLineSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_line_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_line_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5149,7 +5149,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgListbox`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_listbox`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_listbox`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5206,7 +5206,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgLoadingIndicator`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_loading_indicator`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_loading_indicator`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5263,7 +5263,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMenu`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Menu`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgMenuItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgMenuItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -5302,7 +5302,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
+| `standard` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -5314,7 +5314,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMenuBar`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.MenuBar`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgMenuBarItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgMenuBarItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -5337,7 +5337,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgMenuItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
+| `standard` | `pyrolyze_dearpygui.items.DpgMenuItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -5349,7 +5349,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMenuItem`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.MenuItem`
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_menu_item`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_menu_item`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5401,7 +5401,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseClickHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_click_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_click_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5436,7 +5436,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseDoubleClickHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_double_click_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_double_click_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5471,7 +5471,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseDownHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_down_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_down_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5506,7 +5506,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseDragHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_drag_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_drag_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5543,7 +5543,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseMoveHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_move_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_move_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5576,7 +5576,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseReleaseHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_release_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_release_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5611,7 +5611,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgMouseWheelHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_mouse_wheel_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_mouse_wheel_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5644,7 +5644,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgNode`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgNodeItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgNodeItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -5684,7 +5684,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
+| `standard` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -5696,7 +5696,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgNodeAttribute`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_node_attribute`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_node_attribute`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5737,7 +5737,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgNodeEditor`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgNodeEditorItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgNodeEditorItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -5781,8 +5781,8 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `link` | `pyrolyze.backends.dearpygui.items.DpgNodeLinkItem` | — | — | — | — | — | sync_links | `ANCHOR_BEFORE` | `False` |
-| `node` | `pyrolyze.backends.dearpygui.items.DpgNodeItem` | — | — | — | — | — | sync_nodes | `ANCHOR_BEFORE` | `False` |
+| `link` | `pyrolyze_dearpygui.items.DpgNodeLinkItem` | — | — | — | — | — | sync_links | `ANCHOR_BEFORE` | `False` |
+| `node` | `pyrolyze_dearpygui.items.DpgNodeItem` | — | — | — | — | — | sync_nodes | `ANCHOR_BEFORE` | `False` |
 
 ### Default child attachment
 
@@ -5794,7 +5794,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgNodeLink`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgNodeLinkItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgNodeLinkItem`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5825,7 +5825,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgPieSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_pie_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_pie_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -5870,7 +5870,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgPlot`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgPlotItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgPlotItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -5971,7 +5971,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `axis` | `pyrolyze.backends.dearpygui.items.DpgPlotAxisItem` | — | — | — | — | — | sync_axis_children | `ANCHOR_BEFORE` | `False` |
+| `axis` | `pyrolyze_dearpygui.items.DpgPlotAxisItem` | — | — | — | — | — | sync_axis_children | `ANCHOR_BEFORE` | `False` |
 
 ### Default child attachment
 
@@ -5983,7 +5983,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgPlotAnnotation`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_plot_annotation`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_plot_annotation`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6018,7 +6018,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgPlotAxis`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgPlotAxisItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgPlotAxisItem`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6091,7 +6091,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgPlotLegend`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_plot_legend`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_plot_legend`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6142,7 +6142,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgProgressBar`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_progress_bar`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_progress_bar`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6196,7 +6196,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgRadioButton`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_radio_button`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_radio_button`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6251,7 +6251,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgRawTexture`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_raw_texture`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_raw_texture`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6284,7 +6284,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgResizeHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_resize_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_resize_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6309,7 +6309,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgScatterSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_scatter_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_scatter_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6342,7 +6342,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSelectable`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_selectable`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_selectable`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6401,7 +6401,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSeparator`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_separator`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_separator`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6432,7 +6432,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSeriesValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_series_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_series_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6459,7 +6459,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgShadeSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_shade_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_shade_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6492,7 +6492,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSimplePlot`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_simple_plot`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_simple_plot`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6552,7 +6552,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderDouble`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_double`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_double`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6619,7 +6619,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderDoublex`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_doublex`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_doublex`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6684,7 +6684,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderFloat`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_float`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_float`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6751,7 +6751,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderFloatx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_floatx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_floatx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6816,7 +6816,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderInt`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_int`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_int`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6883,7 +6883,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSliderIntx`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_slider_intx`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_slider_intx`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6948,7 +6948,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSpacer`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_spacer`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_spacer`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -6983,7 +6983,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStage`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_stage`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_stage`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7008,7 +7008,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStagingContainer`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_staging_container`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_staging_container`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7033,7 +7033,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStairSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_stair_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_stair_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7068,7 +7068,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStaticTexture`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_static_texture`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_static_texture`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7099,7 +7099,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStemSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_stem_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_stem_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7134,7 +7134,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgStringValue`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_string_value`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_string_value`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7161,7 +7161,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSubplots`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_subplots`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_subplots`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7236,7 +7236,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgSyncedTables`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_synced_tables`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_synced_tables`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7265,7 +7265,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTab`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_tab`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_tab`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7314,7 +7314,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTabBar`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_tab_bar`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_tab_bar`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7359,7 +7359,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTabButton`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_tab_button`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_tab_button`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7412,7 +7412,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTable`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Table`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgTableItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgTableItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -7507,8 +7507,8 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `column` | `pyrolyze.backends.dearpygui.items.DpgTableColumnItem` | — | — | — | — | — | sync_column_children | `ANCHOR_BEFORE` | `False` |
-| `row` | `pyrolyze.backends.dearpygui.items.DpgTableRowItem` | — | — | — | — | — | sync_row_children | `ANCHOR_BEFORE` | `False` |
+| `column` | `pyrolyze_dearpygui.items.DpgTableColumnItem` | — | — | — | — | — | sync_column_children | `ANCHOR_BEFORE` | `False` |
+| `row` | `pyrolyze_dearpygui.items.DpgTableRowItem` | — | — | — | — | — | sync_row_children | `ANCHOR_BEFORE` | `False` |
 
 ### Default child attachment
 
@@ -7520,7 +7520,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTableCell`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_table_cell`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_table_cell`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7551,7 +7551,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTableColumn`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.TableColumn`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgTableColumnItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgTableColumnItem`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7620,7 +7620,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTableRow`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.TableRow`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgTableRowItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgTableRowItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -7645,7 +7645,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `cell` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_cells | `NONE` | `False` |
+| `cell` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_cells | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -7657,7 +7657,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTemplateRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_template_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_template_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7682,7 +7682,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgText`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Text`
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_text`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_text`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7738,7 +7738,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTextPoint`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_text_point`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_text_point`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7773,7 +7773,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTextureRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_texture_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_texture_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7800,7 +7800,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTheme`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgThemeItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgThemeItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -7819,7 +7819,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `component` | `pyrolyze.backends.dearpygui.items.DpgThemeComponentItem` | — | — | — | — | — | sync_component_children | `NONE` | `False` |
+| `component` | `pyrolyze_dearpygui.items.DpgThemeComponentItem` | — | — | — | — | — | sync_component_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -7831,7 +7831,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgThemeColor`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_theme_color`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_theme_color`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7862,7 +7862,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgThemeComponent`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgThemeComponentItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgThemeComponentItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -7885,7 +7885,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `entry` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_entry_children | `NONE` | `False` |
+| `entry` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_entry_children | `NONE` | `False` |
 
 ### Default child attachment
 
@@ -7897,7 +7897,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgThemeStyle`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_theme_style`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_theme_style`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7930,7 +7930,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTimePicker`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_time_picker`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_time_picker`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -7981,7 +7981,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgToggledOpenHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_toggled_open_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_toggled_open_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8006,7 +8006,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTooltip`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_tooltip`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_tooltip`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8037,7 +8037,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgTreeNode`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_tree_node`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_tree_node`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8099,7 +8099,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgValueRegistry`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_value_registry`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_value_registry`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8124,7 +8124,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgViewportDrawlist`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_viewport_drawlist`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_viewport_drawlist`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8155,7 +8155,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgViewportMenuBar`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_viewport_menu_bar`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_viewport_menu_bar`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8184,7 +8184,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgVisibleHandler`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_visible_handler`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_visible_handler`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8209,7 +8209,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgVlineSeries`
 
 - **Author helper:** —
-- **Mounted type:** `pyrolyze.backends.dearpygui.generated_library.M_add_vline_series`
+- **Mounted type:** `pyrolyze_dearpygui.generated_library.M_add_vline_series`
 - **Child policy:** `ChildPolicy.NONE`
 
 ### Constructor / factory parameters
@@ -8234,7 +8234,7 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 ## `DpgWindow`
 
 - **Author helper:** `DearPyGuiUiLibrary.C.Window`
-- **Mounted type:** `pyrolyze.backends.dearpygui.items.DpgWindowItem`
+- **Mounted type:** `pyrolyze_dearpygui.items.DpgWindowItem`
 - **Child policy:** `ChildPolicy.ORDERED`
 
 ### Constructor / factory parameters
@@ -8311,8 +8311,8 @@ Machine-generated from `DearPyGuiUiLibrary.WIDGET_SPECS`. See [properties.md](pr
 
 | Name | Accepts | Params | apply | append | place | detach | sync | replay | prefer_sync |
 |------|---------|--------|-------|--------|-------|--------|------|--------|-------------|
-| `menu_bar` | `pyrolyze.backends.dearpygui.items.DpgMenuBarItem` | — | attach_menu_bar | — | — | — | — | `NONE` | `True` |
-| `standard` | `pyrolyze.backends.dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `ANCHOR_BEFORE` | `True` |
+| `menu_bar` | `pyrolyze_dearpygui.items.DpgMenuBarItem` | — | attach_menu_bar | — | — | — | — | `NONE` | `True` |
+| `standard` | `pyrolyze_dearpygui.items.DpgItem` | — | — | — | — | — | sync_children | `ANCHOR_BEFORE` | `True` |
 
 ### Default child attachment
 

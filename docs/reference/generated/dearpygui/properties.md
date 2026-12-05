@@ -3,7 +3,7 @@
 Machine-generated from `pyrolyze_tools/generate_dearpygui_library.py --gen-docs`.
 PyRolyze applies **one-way** updates; mapping is via `dpg.configure` / item factories.
 
-*Generated 2026-03-23T11:00:25Z*
+*Generated 2026-12-05T17:18:12Z*
 
 ## Mapped fields (TOC)
 
