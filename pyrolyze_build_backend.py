@@ -14,11 +14,26 @@ from typing import Any
 from pyrolyze_tools.generated_library_publication import require_admitted_generation
 
 
+def _in_dot_directory(path: Path, source: Path) -> bool:
+    # Dot-directories are not generated packages, whatever they contain.
+    return any(part.startswith(".") for part in path.relative_to(source).parent.parts)
+
+
 def validate_generated_sources(root: Path) -> dict[str, str]:
     source = root / "src"
     for marker in source.rglob(".*.promotion.json"):
         raise RuntimeError(f"generated publication pending: {marker.relative_to(root)}")
-    directories = {path.parent for path in source.rglob("inventory.json")}
+    # setuptools would package a promotion's retained `.<name>.backup` or
+    # `.<name>.rejected` copy, so refuse to build until it is cleaned up.
+    for pattern in (".*.backup", ".*.rejected"):
+        for leftover in source.rglob(pattern):
+            if leftover.is_dir() and (leftover / "inventory.json").exists():
+                raise RuntimeError(
+                    f"generated publication leftover: {leftover.relative_to(root)}; "
+                    "remove it with GenerationPublication.cleanup_backup/cleanup_rejected"
+                )
+    directories = {path.parent for path in source.rglob("inventory.json")
+                   if not _in_dot_directory(path, source)}
     configuration = root / "pyproject.toml"
     if configuration.exists():
         project = tomllib.loads(configuration.read_text(encoding="utf-8"))
@@ -29,6 +44,8 @@ def validate_generated_sources(root: Path) -> dict[str, str]:
             directories.add(root / path)
     # Recognize generated trees even when the final inventory was never written.
     for facade in source.rglob("facade.py"):
+        if _in_dot_directory(facade, source):
+            continue
         if "LazyLibraryCatalog" in facade.read_text(encoding="utf-8"):
             directories.add(facade.parent)
     return {directory.relative_to(source).as_posix(): require_admitted_generation(directory)

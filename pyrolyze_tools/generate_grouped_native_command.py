@@ -16,13 +16,24 @@ from pyrolyze_tools.generated_library_publication import GenerationPublication
 def main(argv: Sequence[str] | None = None, *, root_module: str,
          command_module: str) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--maximum-kinds", type=int, required=True)
-    parser.add_argument("--staging-dir", type=Path, required=True)
+    parser.add_argument("--maximum-kinds", type=int)
+    parser.add_argument("--staging-dir", type=Path)
     parser.add_argument("--promote-to", type=Path)
+    parser.add_argument(
+        "--recover", action="store_true",
+        help="Finish or roll back an interrupted promotion of --promote-to, then exit.",
+    )
     accepted = parser.add_mutually_exclusive_group()
     accepted.add_argument("--accepted-source", type=Path)
     accepted.add_argument("--accepted-catalog", type=Path)
     args = parser.parse_args(argv)
+    if args.recover:
+        if args.promote_to is None:
+            parser.error("--recover requires --promote-to")
+        GenerationPublication(args.promote_to).recover()
+        return 0
+    if args.maximum_kinds is None or args.staging_dir is None:
+        parser.error("--maximum-kinds and --staging-dir are required")
     if args.promote_to is not None:
         worker = [sys.executable, "-m", command_module,
                   "--maximum-kinds", str(args.maximum_kinds), "--staging-dir", str(args.staging_dir)]
@@ -33,7 +44,7 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
             if catalog.exists():
                 worker.extend(["--accepted-catalog", str(catalog)])
         subprocess.run(worker, check=True)
-        GenerationPublication(args.promote_to).promote(args.staging_dir)
+        GenerationPublication(args.promote_to).publish(args.staging_dir)
         return 0
     widgets = apply_learnings(discover_widget_classes(root_module), load_learnings(root_module))
     accepted_source = args.accepted_source.read_text() if args.accepted_source else None
