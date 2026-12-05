@@ -449,7 +449,7 @@ def _lower_component_definition(
         raise error_from_node(
             original,
             code="PYR-E-ASYNC-UNSUPPORTED",
-            message="Phase 03 does not yet lower async @pyrolyze functions",
+            message="PyRolyze does not support async @pyrolyze functions",
             module_name=module_name,
             suggested_fix="rewrite_as_sync_phase3",
         )
@@ -637,7 +637,7 @@ def _lower_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.
         raise error_from_node(
             statement,
             code="PYR-E-PHASE4-STRUCTURE",
-            message="Phase 04 does not yet lower this control-flow form",
+            message="PyRolyze does not support this control-flow form in render scope",
             module_name=state.module_name,
             suggested_fix="defer_to_later_phase",
         )
@@ -648,7 +648,7 @@ def _lower_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.
         raise error_from_node(
             statement,
             code="PYR-E-PHASE4-NESTED-COMPONENT",
-            message="Phase 04 does not yet lower nested @pyrolyze definitions",
+            message="PyRolyze does not support nested @pyrolyze definitions",
             module_name=state.module_name,
             suggested_fix="defer_to_later_phase",
         )
@@ -742,7 +742,7 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
         raise error_from_node(
             statement,
             code="PYR-E-PHASE4-WITH-SHAPE",
-            message="Phase 04 only supports single-item with statements in render scope",
+            message="PyRolyze does not support with statements with more than one item in render scope",
             module_name=state.module_name,
             suggested_fix="split_with_items",
         )
@@ -981,7 +981,7 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
         raise error_from_node(
             statement,
             code="PYR-E-PHASE4-FOR-ELSE",
-            message="Phase 04 does not yet lower for-else in render scope",
+            message="PyRolyze does not support for-else in render scope",
             module_name=state.module_name,
             suggested_fix="remove_for_else",
         )
@@ -1136,7 +1136,7 @@ def _lower_assign(statement: ast.Assign, *, state: _LoweringState) -> list[ast.s
             raise error_from_node(
                 statement.value,
                 code="PYR-E-PHASEC-SLOT-EXPR-FORM",
-                message="slot-bearing expressions do not support walrus operators or comprehensions in Phase C",
+                message="PyRolyze does not support walrus operators or comprehensions in slot-bearing expressions",
                 module_name=state.module_name,
                 suggested_fix="simplify_slot_expression",
             )
@@ -1205,7 +1205,7 @@ def _lower_slot_expr_assign(
         raise error_from_node(
             statement,
             code="PYR-E-PHASEC-SLOT-EXPR-TARGET",
-            message="Phase C slot-expression lowering requires name or tuple-name assignment targets",
+            message="PyRolyze does not support this assignment target for a slot-bearing expression; assign to a name or a tuple of names",
             module_name=state.module_name,
             suggested_fix="simplify_assignment_shape",
         )
@@ -1501,7 +1501,7 @@ def _lower_slotted_expr_call(
         raise error_from_node(
             call,
             code="PYR-E-PHASEC-SLOT-EXPR-FORM",
-            message="slot-bearing expressions do not support walrus operators or comprehensions in Phase C",
+            message="PyRolyze does not support walrus operators or comprehensions in slot-bearing expressions",
             module_name=state.module_name,
             suggested_fix="simplify_slot_expression",
         )
@@ -1556,7 +1556,7 @@ def _lower_component_expr_call(
         raise error_from_node(
             statement,
             code="PYR-E-PHASE5-COMPONENT-CALL",
-            message="Phase 05 direct component lowering requires a named component ref",
+            message="PyRolyze does not support calling a component through an unnamed reference; call it by name",
             module_name=state.module_name,
             suggested_fix="call_named_component_ref",
         )
@@ -2479,7 +2479,7 @@ def _bound_target_store(target: ast.expr, *, module_name: str, reason: ast.AST) 
     raise error_from_node(
         reason,
         code="PYR-E-PHASE4-FOR-TARGET",
-        message="Phase 04 only supports name and tuple destructuring targets in keyed loops",
+        message="PyRolyze does not support this keyed loop target; use a name or tuple destructuring",
         module_name=module_name,
         suggested_fix="simplify_loop_target",
     )
@@ -2496,7 +2496,7 @@ def _dirty_target_store(target: ast.expr, *, module_name: str, reason: ast.AST) 
     raise error_from_node(
         reason,
         code="PYR-E-PHASE4-FOR-TARGET",
-        message="Phase 04 only supports name and tuple destructuring targets in keyed loops",
+        message="PyRolyze does not support this keyed loop target; use a name or tuple destructuring",
         module_name=module_name,
         suggested_fix="simplify_loop_target",
     )
@@ -2509,7 +2509,7 @@ def _dirty_state_bindings(target: ast.expr, *, module_name: str, reason: ast.AST
         raise error_from_node(
             reason,
             code="PYR-E-PHASE4-FOR-TARGET",
-            message="Phase 04 only supports name and tuple destructuring targets in keyed loops",
+            message="PyRolyze does not support this keyed loop target; use a name or tuple destructuring",
             module_name=module_name,
             suggested_fix="simplify_loop_target",
         ) from None
