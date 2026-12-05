@@ -110,6 +110,8 @@ def test_regenerate_keeps_accepted_names_but_emits_fresh_specs(
     accepted.write_text(_accepted_source_without_method_props(widget))
     monkeypatch.setattr(command, "discover_widget_classes", lambda root: [widget, extra])
     monkeypatch.setattr(command, "load_learnings", lambda root: frozendict())
+    # ``fakewidgets`` is not importable unless another test left it on sys.path.
+    monkeypatch.setattr(command, "generation_environment", lambda root: {"python": "3.14.0", "fakewidgets": "1.0"})
     staging = tmp_path / "stage"
     command.main(["--maximum-kinds", "4", "--staging-dir", str(staging), "--accepted-source", str(accepted),
                   "--regenerate"], root_module="fakewidgets", command_module="unused")
