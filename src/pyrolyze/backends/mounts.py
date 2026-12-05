@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import lru_cache
-from inspect import signature
+from inspect import Parameter, signature
 from typing import Any, Callable, Generic, Literal, Mapping, Sequence, TypeVar
 
 from frozendict import frozendict
 
-from .model import MountMutationPolicy, MountPointSpec, MountState
+from .model import (
+    OMITTED_MOUNT_ARGUMENT,
+    MountCallShape,
+    MountMutationPolicy,
+    MountPointSpec,
+    MountState,
+)
 
 T = TypeVar("T")
 
@@ -17,8 +23,16 @@ _CHILD_GEOMETRY_FORGET_METHODS = frozenset({"pack_forget", "grid_forget", "place
 
 @dataclass(frozen=True, slots=True)
 class MountedRef(Generic[T]):
+    """One object mounted at a mount point instance.
+
+    ``mount_values`` carries this object's own mount parameter values (for
+    example its ``pack`` options). ``None`` means "use the state's values", which
+    keeps hand-built single-value states working.
+    """
+
     node_id: object
     value: T
+    mount_values: frozendict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,17 +124,27 @@ class MountApplierPlan:
 
 @lru_cache
 def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) -> ResolvedMountOps:
+    _require_declared_mount_methods(parent_type, mount_point)
     apply = None
     if mount_point.apply_method_name in _CHILD_GEOMETRY_SYNC_METHODS:
         method_name = mount_point.apply_method_name
 
         def apply(parent: object, state: MountState, *, _method_name: str = method_name) -> None:
             _apply_child_single_mount(parent, state, _method_name)
-    elif mount_point.apply_method_name and hasattr(parent_type, mount_point.apply_method_name):
+    elif mount_point.apply_method_name:
         method_name = mount_point.apply_method_name
+        apply_call_shape = mount_point.apply_call_shape or _derive_apply_call_shape(
+            parent_type, mount_point
+        )
 
-        def apply(parent: object, state: MountState, *, _method_name: str = method_name) -> None:
-            _apply_single_mount(parent, state, _method_name)
+        def apply(
+            parent: object,
+            state: MountState,
+            *,
+            _method_name: str = method_name,
+            _call_shape: MountCallShape = apply_call_shape,
+        ) -> None:
+            _apply_single_mount(parent, state, _method_name, _call_shape)
 
     sync = None
     if mount_point.sync_method_name in _CHILD_GEOMETRY_SYNC_METHODS:
@@ -214,6 +238,80 @@ def resolve_mount_ops(parent_type: type[object], mount_point: MountPointSpec) ->
     )
 
 
+def _require_declared_mount_methods(parent_type: type[object], mount_point: MountPointSpec) -> None:
+    """Raise when the spec names a parent method that ``parent_type`` lacks.
+
+    Child geometry methods (``pack``, ``grid_forget``, ...) are called on the
+    child, so they are not checked here. Names the resolver derives on its own
+    (``place_<x>`` from ``sync_<xs>``) stay optional.
+    """
+
+    for field_name in (
+        "apply_method_name",
+        "sync_method_name",
+        "place_method_name",
+        "append_method_name",
+        "detach_method_name",
+    ):
+        method_name = getattr(mount_point, field_name)
+        if method_name is None:
+            continue
+        if method_name in _CHILD_GEOMETRY_SYNC_METHODS or method_name in _CHILD_GEOMETRY_FORGET_METHODS:
+            continue
+        if hasattr(parent_type, method_name):
+            continue
+        raise AttributeError(
+            f"{parent_type.__module__}.{parent_type.__qualname__}: mount point "
+            f"{mount_point.name!r} names method {method_name!r} ({field_name}), "
+            "which the parent type does not have"
+        )
+
+
+def _derive_apply_call_shape(parent_type: type[object], mount_point: MountPointSpec) -> MountCallShape:
+    """Read the apply method's call shape from its signature.
+
+    The child is the first positional parameter that is not a mount parameter.
+    Without a usable signature (PySide6 builtins) the child comes first and every
+    value is positional, which is how the Qt catalog's apply methods are shaped.
+    A ``*args`` method takes the keyed values first, then the child, with the
+    other values by keyword.
+    """
+
+    method_name = mount_point.apply_method_name
+    assert method_name is not None
+    try:
+        parameters = tuple(signature(getattr(parent_type, method_name)).parameters.values())
+    except (TypeError, ValueError):
+        return MountCallShape(child_first=True, keyword_values=False)
+    parameters = tuple(parameter for parameter in parameters if parameter.name != "self")
+    mount_param_names = {param.name for param in mount_point.params}
+    positional = [
+        parameter
+        for parameter in parameters
+        if parameter.kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    child_index = next(
+        (index for index, parameter in enumerate(positional) if parameter.name not in mount_param_names),
+        None,
+    )
+    accepts_keywords = any(parameter.kind is Parameter.VAR_KEYWORD for parameter in parameters)
+    keyword_names = {
+        parameter.name
+        for parameter in parameters
+        if parameter.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+    }
+    keyword_values = all(
+        accepts_keywords or param.name in keyword_names
+        for param in mount_point.params
+        if not param.keyed
+    )
+    if child_index is None:
+        if any(parameter.kind is Parameter.VAR_POSITIONAL for parameter in parameters):
+            return MountCallShape(child_first=False, keyword_values=True)
+        return MountCallShape(child_first=True, keyword_values=False)
+    return MountCallShape(child_first=child_index == 0, keyword_values=keyword_values)
+
+
 def choose_mount_applier(
     *,
     mount_point: MountPointSpec,
@@ -274,6 +372,168 @@ def choose_mount_applier(
     return MountApplierPlan(kind="full_rebuild_fallback")
 
 
+def apply_mount_states(
+    parent: object,
+    *,
+    old_states: Mapping[tuple[object, ...], MountState] | None,
+    new_states: Mapping[tuple[object, ...], MountState],
+) -> None:
+    """Move one parent's mounted children from ``old_states`` to ``new_states``.
+
+    The states of one parent are applied together, in two passes. The first
+    detaches children of changed or removed single-child instances that are no
+    longer mounted anywhere on the parent; the second applies every changed
+    instance. A child that moves between instances (grid cells swapping, or a
+    keyed row shifting left after a deletion) is therefore never detached
+    after its new instance placed it. Unchanged instances are skipped.
+    """
+
+    previous = old_states or {}
+    for state in new_states.values():
+        _validate_mount_state(state)
+    still_mounted = {
+        id(ref.value)
+        for state in new_states.values()
+        for ref in state.objects
+    }
+    changed = {
+        key: state
+        for key, state in new_states.items()
+        if not mount_states_equal(previous.get(key), state)
+    }
+    removed = {key: state for key, state in previous.items() if key not in new_states}
+
+    # Ordered mount points with a sync op (Tk ``pack``) are synced once per mount
+    # point with all of its instances, because a sync forgets every child it is
+    # not given.
+    resync: dict[str, MountPointSpec] = {}
+    for key, state in (*changed.items(), *removed.items()):
+        if state.mount_point.max_children == 1:
+            continue
+        if resolve_mount_ops(type(parent), state.mount_point).sync is None:
+            continue
+        if key in removed and not any(
+            other.mount_point.name == state.mount_point.name for other in new_states.values()
+        ):
+            continue  # the whole mount point is gone; pass 1 clears it
+        resync.setdefault(state.mount_point.name, state.mount_point)
+
+    # Pass 1: detach.
+    for key, old_state in (*removed.items(), *((key, previous[key]) for key in changed if key in previous)):
+        if old_state.mount_point.max_children == 1:
+            _detach_single_mount(
+                parent,
+                old_state,
+                still_mounted=still_mounted,
+                instance_removed=key in removed,
+            )
+            continue
+        if key in removed and old_state.mount_point.name not in resync:
+            apply_mount_state(
+                parent,
+                old_state=old_state,
+                new_state=MountState(
+                    mount_point=old_state.mount_point,
+                    instance_key=old_state.instance_key,
+                    values=old_state.values,
+                    objects=(),
+                ),
+            )
+
+    # Pass 2: apply.
+    for name, mount_point in resync.items():
+        resolved = resolve_mount_ops(type(parent), mount_point)
+        assert resolved.sync is not None
+        resolved.sync(
+            parent,
+            tuple(state for state in new_states.values() if state.mount_point.name == name),
+        )
+    for key, state in changed.items():
+        if state.mount_point.name in resync:
+            continue
+        if state.mount_point.max_children == 1:
+            _apply_single_mount_state(parent, state)
+            continue
+        apply_mount_state(parent, old_state=previous.get(key), new_state=state)
+
+
+def mount_states_equal(left: MountState | None, right: MountState | None) -> bool:
+    """Whether two states mount the same objects, by identity, with the same values."""
+
+    if left is None or right is None:
+        return left is right
+    if (
+        left.mount_point != right.mount_point
+        or left.instance_key != right.instance_key
+        or left.values != right.values
+        or len(left.objects) != len(right.objects)
+    ):
+        return False
+    return all(
+        _mounted_refs_equal(old_ref, new_ref)
+        for old_ref, new_ref in zip(left.objects, right.objects, strict=True)
+    )
+
+
+def _mounted_refs_equal(left: object, right: object) -> bool:
+    if not isinstance(left, MountedRef) or not isinstance(right, MountedRef):
+        return left is right
+    return (
+        left.node_id == right.node_id
+        and left.value is right.value
+        and left.mount_values == right.mount_values
+    )
+
+
+def mount_values_for(state: MountState, ref: object) -> frozendict[str, Any]:
+    """The mount parameter values that apply to ``ref`` within ``state``."""
+
+    if isinstance(ref, MountedRef) and ref.mount_values is not None:
+        return ref.mount_values
+    return state.values
+
+
+def _detach_single_mount(
+    parent: object,
+    old_state: MountState,
+    *,
+    still_mounted: set[int],
+    instance_removed: bool,
+) -> None:
+    if not old_state.objects:
+        return
+    old_value = old_state.objects[0].value
+    if id(old_value) in still_mounted:
+        return
+    resolved = resolve_mount_ops(type(parent), old_state.mount_point)
+    if resolved.detach is not None:
+        resolved.detach(parent, old_value)
+        return
+    if instance_removed and resolved.apply is not None:
+        # No detach op (``setCornerWidget``-style): clear the removed instance by
+        # applying no object. A changed instance is simply overwritten in pass 2.
+        resolved.apply(
+            parent,
+            MountState(
+                mount_point=old_state.mount_point,
+                instance_key=old_state.instance_key,
+                values=old_state.values,
+                objects=(),
+            ),
+        )
+
+
+def _apply_single_mount_state(parent: object, state: MountState) -> None:
+    resolved = resolve_mount_ops(type(parent), state.mount_point)
+    if resolved.apply is not None:
+        resolved.apply(parent, state)
+        return
+    if resolved.sync is not None:
+        resolved.sync(parent, (state,))
+        return
+    raise ValueError(f"mount point {state.mount_point.name!r} has no applicable ops")
+
+
 def apply_mount_state(
     parent: object,
     *,
@@ -285,6 +545,8 @@ def apply_mount_state(
     resolved = resolve_mount_ops(type(parent), new_state.mount_point)
 
     if new_state.mount_point.max_children == 1:
+        if mount_states_equal(old_state, new_state):
+            return
         old_value = None if old_state is None or not old_state.objects else old_state.objects[0].value
         new_value = None if not new_state.objects else new_state.objects[0].value
         if new_value is None:
@@ -344,33 +606,22 @@ def _validate_mount_state(state: MountState) -> None:
         )
 
 
-def _apply_single_mount(parent: object, state: MountState, method_name: str) -> None:
-    args, kwargs = _mount_call_args(state)
-    all_args = _mount_all_args(state)
+def _apply_single_mount(
+    parent: object,
+    state: MountState,
+    method_name: str,
+    call_shape: MountCallShape,
+) -> None:
     if len(state.objects) > 1:
         raise ValueError(f"single mount point {state.mount_point.name!r} requires at most one object")
     value = None if not state.objects else state.objects[0].value
-    method = getattr(parent, method_name)
-    attempts = [
-        (lambda: method(*args, value, **kwargs)),
-        (lambda: method(value, *args, **kwargs)),
-    ]
-    if kwargs:
-        attempts.extend(
-            [
-                (lambda: method(*all_args, value)),
-                (lambda: method(value, *all_args)),
-            ]
-        )
-    last_error: Exception | None = None
-    for attempt in attempts:
-        try:
-            attempt()
-            return
-        except (TypeError, AttributeError) as exc:
-            last_error = exc
-    if last_error is not None:
-        raise last_error
+    keyed, named = _mount_call_args(state)
+    if call_shape.keyword_values:
+        positional, keywords = keyed, named
+    else:
+        positional, keywords = (*keyed, *named.values()), {}
+    args = (value, *positional) if call_shape.child_first else (*positional, value)
+    getattr(parent, method_name)(*args, **keywords)
 
 
 def _apply_child_single_mount(parent: object, state: MountState, method_name: str) -> None:
@@ -379,7 +630,7 @@ def _apply_child_single_mount(parent: object, state: MountState, method_name: st
     if not state.objects:
         return
     value = state.objects[0].value
-    resolved_values = _mount_resolved_values(state)
+    resolved_values = _mount_resolved_values(state, state.objects[0])
     if "in" not in resolved_values and "in_" not in resolved_values:
         resolved_values["in_"] = parent
     getattr(value, method_name)(**resolved_values)
@@ -392,6 +643,8 @@ def _mount_call_args(state: MountState) -> tuple[tuple[Any, ...], dict[str, Any]
     for param in state.mount_point.params:
         if param.keyed:
             value = next(keyed_values)
+            if value is OMITTED_MOUNT_ARGUMENT:
+                continue
         else:
             if param.name not in state.values:
                 continue
@@ -403,29 +656,19 @@ def _mount_call_args(state: MountState) -> tuple[tuple[Any, ...], dict[str, Any]
     return tuple(args), kwargs
 
 
-def _mount_all_args(state: MountState) -> tuple[Any, ...]:
-    keyed_values = iter(state.instance_key[1:])
-    args: list[Any] = []
-    for param in state.mount_point.params:
-        if param.keyed:
-            args.append(next(keyed_values))
-            continue
-        if param.name not in state.values:
-            continue
-        args.append(state.values[param.name])
-    return tuple(args)
-
-
-def _mount_resolved_values(state: MountState) -> dict[str, Any]:
+def _mount_resolved_values(state: MountState, ref: object | None = None) -> dict[str, Any]:
+    values = state.values if ref is None else mount_values_for(state, ref)
     keyed_values = iter(state.instance_key[1:])
     resolved: dict[str, Any] = {}
     for param in state.mount_point.params:
         if param.keyed:
-            resolved[param.name] = next(keyed_values)
+            value = next(keyed_values)
+            if value is not OMITTED_MOUNT_ARGUMENT:
+                resolved[param.name] = value
             continue
-        if param.name not in state.values:
+        if param.name not in values:
             continue
-        resolved[param.name] = state.values[param.name]
+        resolved[param.name] = values[param.name]
     return resolved
 
 
@@ -448,10 +691,10 @@ def _sync_child_geometry_mount(
             for child in tuple(manager_query()):
                 getattr(child, detach_name)()
     for state in states:
-        resolved_values = _mount_resolved_values(state)
-        if "in" not in resolved_values and "in_" not in resolved_values:
-            resolved_values["in_"] = parent
         for ref in state.objects:
+            resolved_values = _mount_resolved_values(state, ref)
+            if "in" not in resolved_values and "in_" not in resolved_values:
+                resolved_values["in_"] = parent
             getattr(ref.value, method_name)(**resolved_values)
 
 
@@ -529,11 +772,11 @@ def _flatten_child_geometry_entries(
 ) -> list[tuple[object, dict[str, Any]]]:
     entries: list[tuple[object, dict[str, Any]]] = []
     for state in states:
-        resolved_values = _mount_resolved_values(state)
-        if "in" not in resolved_values and "in_" not in resolved_values:
-            resolved_values["in_"] = parent
         for ref in state.objects:
-            entries.append((ref.value, dict(resolved_values)))
+            resolved_values = _mount_resolved_values(state, ref)
+            if "in" not in resolved_values and "in_" not in resolved_values:
+                resolved_values["in_"] = parent
+            entries.append((ref.value, resolved_values))
     return entries
 
 
@@ -561,6 +804,8 @@ def _pack_geometry_matches(
         if key in {"in", "in_"}:
             continue
         actual = current_values.get(key)
+        if isinstance(desired, bool):
+            desired = int(desired)
         if str(actual) != str(desired):
             return False
     return True
@@ -720,6 +965,9 @@ __all__ = [
     "OrderedMountStateBuilder",
     "ResolvedMountOps",
     "apply_mount_state",
+    "apply_mount_states",
     "choose_mount_applier",
+    "mount_states_equal",
+    "mount_values_for",
     "resolve_mount_ops",
 ]

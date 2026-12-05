@@ -1,0 +1,635 @@
+"""Release-readiness regressions for the generic mount engine (lane L11).
+
+Each test reproduces a case from the ``ENG`` items of the release-readiness
+list on real Tk (withdrawn root) and real PySide6 (offscreen), plus a fake
+toolkit where the toolkit cannot show the defect directly.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from dataclasses import dataclass, field
+from typing import Any, Iterator
+
+import pytest
+
+from pyrolyze.api import MountDirective, MountSelector, UIElement
+from pyrolyze.backends.mountable_engine import MountableEngine
+from pyrolyze.testing.hydo import HYDO_MOUNTABLE_SPECS, HydoGridLayout
+
+pytestmark = pytest.mark.requires_backends("pyrolyze_qt6", "pyrolyze_tk")
+
+
+def E(kind: str, slot: object, *children: object, **props: Any) -> UIElement:
+    return UIElement(kind, props, children=children, slot_id=slot)
+
+
+def M(name: str, child: object, **values: Any) -> MountDirective:
+    return MountDirective(selectors=(MountSelector.named(name)(**values),), children=(child,))
+
+
+# --------------------------------------------------------------------------- Tk
+
+
+@pytest.fixture(scope="module")
+def tk_root() -> Iterator[Any]:
+    tkinter = pytest.importorskip("tkinter")
+    try:
+        root = tkinter.Tk()
+    except Exception as exc:  # pragma: no cover - depends on the machine
+        pytest.skip(f"Tk root unavailable: {exc}")
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+@pytest.fixture()
+def tk(tk_root: Any) -> Any:
+    from pyrolyze_tk.engine import TkinterWidgetEngine
+    from pyrolyze_tk.generated_library import TkinterUiLibrary
+
+    return TkinterWidgetEngine(TkinterUiLibrary.WIDGET_SPECS)
+
+
+def _tk_label(text: str) -> UIElement:
+    return E("tkinter_Label", text, text=text)
+
+
+def _tk_grid_cells(frame: Any) -> dict[tuple[int, int], str]:
+    return {
+        (int(child.grid_info()["row"]), int(child.grid_info()["column"])): str(child.cget("text"))
+        for child in frame.grid_slaves()
+    }
+
+
+# --------------------------------------------------------------------------- Qt
+
+
+@pytest.fixture(scope="module")
+def qapp() -> Any:
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture()
+def qt(qapp: Any) -> Any:
+    from pyrolyze_qt6.engine import PySide6WidgetEngine
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary
+
+    return PySide6WidgetEngine(PySide6UiLibrary.WIDGET_SPECS)
+
+
+def _qt_button(text: str) -> UIElement:
+    return E("QPushButton", text, text=text)
+
+
+def _qt_grid_cells(layout: Any) -> dict[tuple[int, int], str]:
+    return {
+        tuple(layout.getItemPosition(index)[:2]): layout.itemAt(index).widget().text()
+        for index in range(layout.count())
+    }
+
+
+def _qt_cell(child: UIElement, row: int, column: int) -> MountDirective:
+    return M("widget", child, row=row, column=column, rowSpan=1, columnSpan=1)
+
+
+# ===================================================================== ENG-2
+
+
+def test_eng2_tk_grid_cells_swap(tk: Any, tk_root: Any) -> None:
+    def tree(a: str, b: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            M("grid", _tk_label(a), row=0, column=0),
+            M("grid", _tk_label(b), row=0, column=1),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("A", "B"))
+    tk.update(node, tree("B", "A"))
+    assert _tk_grid_cells(node.widget) == {(0, 0): "B", (0, 1): "A"}
+
+
+def test_eng2_tk_grid_row_shifts_left_after_deletion(tk: Any, tk_root: Any) -> None:
+    def tree(*names: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            *(M("grid", _tk_label(name), row=0, column=index) for index, name in enumerate(names)),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("A", "B", "C"))
+    tk.update(node, tree("B", "C"))
+    assert _tk_grid_cells(node.widget) == {(0, 0): "B", (0, 1): "C"}
+
+
+def test_eng2_qt_grid_cells_swap(qt: Any) -> None:
+    def tree(a: str, b: str) -> UIElement:
+        return E(
+            "QWidget",
+            "root",
+            E("QGridLayout", "grid", _qt_cell(_qt_button(a), 0, 0), _qt_cell(_qt_button(b), 0, 1)),
+        )
+
+    node = qt.mount(tree("A", "B"))
+    qt.update(node, tree("B", "A"))
+    assert _qt_grid_cells(node.widget.layout()) == {(0, 0): "B", (0, 1): "A"}
+
+
+def test_eng2_qt_grid_row_shifts_left_after_deletion(qt: Any) -> None:
+    def tree(*names: str) -> UIElement:
+        return E(
+            "QWidget",
+            "root",
+            E(
+                "QGridLayout",
+                "grid",
+                *(_qt_cell(_qt_button(name), 0, index) for index, name in enumerate(names)),
+            ),
+        )
+
+    node = qt.mount(tree("A", "B", "C"))
+    qt.update(node, tree("B", "C"))
+    assert _qt_grid_cells(node.widget.layout()) == {(0, 0): "B", (0, 1): "C"}
+
+
+def test_eng2_unchanged_single_mounts_are_not_reapplied() -> None:
+    engine = MountableEngine(HYDO_MOUNTABLE_SPECS)
+
+    def cell(name: str, row: int, column: int) -> MountDirective:
+        return M(
+            "cell_widget",
+            E("HydoWidget", name, name=name),
+            row=row,
+            column=column,
+            row_span=1,
+            column_span=1,
+        )
+
+    def tree(*cells: MountDirective) -> UIElement:
+        return E("HydoGridLayout", "grid", *cells, name="grid")
+
+    node = engine.mount(tree(cell("a", 0, 0), cell("b", 0, 1)))
+    grid = node.mountable
+    assert isinstance(grid, HydoGridLayout)
+    grid.operations.clear()
+
+    engine.update(node, tree(cell("a", 0, 0), cell("b", 0, 1)))
+    assert [op.method for op in grid.operations] == []
+
+    engine.update(node, tree(cell("a", 0, 0), cell("c", 0, 1)))
+    assert [op.method for op in grid.operations] == ["set_cell_widget"]
+
+
+# ===================================================================== ENG-1
+
+
+def _pack_layout(frame: Any) -> list[tuple[str, str, str, int]]:
+    return [
+        (
+            str(child.cget("text")),
+            str(child.pack_info()["side"]),
+            str(child.pack_info()["fill"]),
+            int(child.pack_info()["expand"]),
+        )
+        for child in frame.pack_slaves()
+    ]
+
+
+def test_eng1_tk_pack_options_are_per_child(tk: Any, tk_root: Any) -> None:
+    node = tk.mount(
+        E(
+            "tkinter_Frame",
+            "f",
+            M("pack", _tk_label("header"), side="top", fill="x"),
+            M("pack", _tk_label("body"), side="left", fill="both", expand=True),
+            master=tk_root,
+        )
+    )
+    assert _pack_layout(node.widget) == [("header", "top", "x", 0), ("body", "left", "both", 1)]
+
+
+def test_eng1_tk_pack_option_change_is_applied(tk: Any, tk_root: Any) -> None:
+    def tree(side: str) -> UIElement:
+        return E("tkinter_Frame", "f", M("pack", _tk_label("a"), side=side), master=tk_root)
+
+    node = tk.mount(tree("left"))
+    tk.update(node, tree("right"))
+    assert [side for _text, side, _fill, _expand in _pack_layout(node.widget)] == ["right"]
+
+
+def test_eng1_tk_pack_children_keep_order_and_options_across_updates(tk: Any, tk_root: Any) -> None:
+    def tree(*children: tuple[str, str]) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            *(M("pack", _tk_label(text), side=side) for text, side in children),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree(("a", "top"), ("b", "left"), ("c", "top")))
+    tk.update(node, tree(("c", "top"), ("a", "bottom"), ("b", "left")))
+    assert [(text, side) for text, side, _fill, _expand in _pack_layout(node.widget)] == [
+        ("c", "top"),
+        ("a", "bottom"),
+        ("b", "left"),
+    ]
+    tk.update(node, tree(("a", "bottom")))
+    assert [(text, side) for text, side, _fill, _expand in _pack_layout(node.widget)] == [("a", "bottom")]
+
+
+def test_eng1_tk_grid_app_example_second_frame_fills_and_expands() -> None:
+    pytest.importorskip("tkinter")
+    from pathlib import Path
+    from runpy import run_path
+
+    runner = Path(__file__).resolve().parents[1] / "examples" / "run_grid_app_tkinter.py"
+    host, ctx = run_path(str(runner))["build_app_host"]()
+    try:
+        header_frame, grid_frame = host.root_widget.pack_slaves()
+        header_info = header_frame.pack_info()
+        grid_info = grid_frame.pack_info()
+        assert (str(header_info["fill"]), int(header_info["expand"])) == ("x", 0)
+        assert (str(grid_info["fill"]), int(grid_info["expand"])) == ("both", 1)
+    finally:
+        ctx.close_app_contexts()
+        host.close()
+
+
+# ===================================================================== ENG-3
+
+
+def test_eng3_tk_create_only_remount_inside_grid_cell(tk: Any, tk_root: Any) -> None:
+    import tkinter
+
+    variable = tkinter.StringVar(tk_root, "a")
+
+    def tree(value: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            M("grid", E("tkinter_OptionMenu", "om", variable=variable, value=value), row=0, column=0),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("a"))
+    first = node.widget.grid_slaves()[0]
+    tk.update(node, tree("b"))
+    (menu,) = node.widget.grid_slaves()
+    assert menu is not first
+    assert not first.winfo_exists()
+    assert (int(menu.grid_info()["row"]), int(menu.grid_info()["column"])) == (0, 0)
+
+
+def test_eng3_tk_container_replaced_in_place_then_identical_rerender(tk: Any, tk_root: Any) -> None:
+    def tree(kind: str) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            E(kind, "panel", M("grid", _tk_label("x"), row=0, column=0)),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree("tkinter_Frame"))
+    tk.update(node, tree("tkinter_LabelFrame"))
+    tk.update(node, tree("tkinter_LabelFrame"))
+    (panel,) = node.widget.pack_slaves()
+    assert panel.winfo_class() == "Labelframe"
+    assert [str(label.cget("text")) for label in panel.grid_slaves()] == ["x"]
+
+
+def test_eng3_qt_container_flips_keep_clicks_and_callbacks(qt: Any, qapp: Any) -> None:
+    clicks: list[str] = []
+    names = ("a", "b", "c", "d")
+
+    def tree(kind: str) -> UIElement:
+        return E(
+            "QWidget",
+            "root",
+            E(
+                "QVBoxLayout",
+                "outer",
+                E(
+                    kind,
+                    "box",
+                    E(
+                        "QVBoxLayout",
+                        "inner",
+                        *(
+                            E("QPushButton", name, text=name, on_clicked=lambda _checked=False, n=name: clicks.append(n))
+                            for name in names
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    node = qt.mount(tree("QGroupBox"))
+    flips = 60
+    for index in range(flips):
+        qt.update(node, tree("QFrame" if index % 2 == 0 else "QGroupBox"))
+        qapp.processEvents()
+        box = node.widget.layout().itemAt(0).widget()
+        buttons = [box.layout().itemAt(i).widget() for i in range(box.layout().count())]
+        assert [button.text() for button in buttons] == list(names)
+        for button in buttons:
+            button.click()
+    assert len(clicks) == flips * len(names)
+    engine = qt._engine
+    assert len(engine._event_callbacks) == len(names)
+    assert len(engine._connected_events) == len(names)
+
+
+# ===================================================================== ENG-4
+
+
+def test_eng4_qt_tab_widget_corner_widget_without_corner(qt: Any) -> None:
+    node = qt.mount(E("QTabWidget", "tabs", M("corner_widget", _qt_button("+"))))
+    corner = node.widget.cornerWidget()
+    assert corner is not None and corner.text() == "+"
+
+
+def test_eng4_qt_tab_widget_plain_child_uses_default_corner(qt: Any) -> None:
+    node = qt.mount(E("QTabWidget", "tabs", _qt_button("+")))
+    corner = node.widget.cornerWidget()
+    assert corner is not None and corner.text() == "+"
+
+
+class _CornerHost:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+
+    def set_corner(self, widget: object, corner: object = "default-corner") -> None:
+        self.calls.append((widget, corner))
+
+
+class _CornerChild:
+    pass
+
+
+@pytest.mark.parametrize("default_repr", ["...", "Qt.Corner.TopRightCorner"])
+def test_eng4_placeholder_keyed_default_is_omitted_from_the_call(default_repr: str) -> None:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import (
+        ChildPolicy,
+        MountParamSpec,
+        MountPointSpec,
+        TypeRef,
+        UiWidgetSpec,
+    )
+
+    module = __name__
+    specs = {
+        "Host": UiWidgetSpec(
+            kind="Host",
+            mounted_type_name=f"{module}._CornerHost",
+            constructor_params=frozendict(),
+            props=frozendict(),
+            methods=frozendict(),
+            child_policy=ChildPolicy.SINGLE,
+            mount_points=frozendict(
+                {
+                    "corner": MountPointSpec(
+                        name="corner",
+                        accepted_produced_type=TypeRef(f"{module}._CornerChild"),
+                        params=(
+                            MountParamSpec(
+                                name="corner",
+                                annotation=TypeRef("object"),
+                                keyed=True,
+                                default_repr=default_repr,
+                            ),
+                        ),
+                        max_children=1,
+                        apply_method_name="set_corner",
+                    )
+                }
+            ),
+            default_attach_mount_point_names=("corner",),
+        ),
+        "Child": UiWidgetSpec(
+            kind="Child",
+            mounted_type_name=f"{module}._CornerChild",
+            constructor_params=frozendict(),
+            props=frozendict(),
+            methods=frozendict(),
+            child_policy=ChildPolicy.NONE,
+        ),
+    }
+    engine = MountableEngine(specs)
+    node = engine.mount(E("Host", "host", E("Child", "child")))
+    (child_node,) = node.child_nodes
+    assert node.mountable.calls == [(child_node.mountable, "default-corner")]
+
+
+# ===================================================================== ENG-7
+
+
+def test_eng7_tk_checkbutton_rerender_restores_rejected_user_toggle(tk: Any, tk_root: Any) -> None:
+    def tree() -> UIElement:
+        return E("tkinter_Frame", "f", E("ttk_Checkbutton", "check", text="on", checked=False), master=tk_root)
+
+    node = tk.mount(tree())
+    (check,) = node.widget.pack_slaves()
+    check.invoke()
+    assert check.get_checked() is True
+    tk.update(node, tree())
+    assert check.get_checked() is False
+
+
+def test_eng7_tk_entry_rerender_restores_rejected_user_text(tk: Any, tk_root: Any) -> None:
+    def tree() -> UIElement:
+        return E("tkinter_Frame", "f", E("ttk_Entry", "entry", text="12"), master=tk_root)
+
+    node = tk.mount(tree())
+    (entry,) = node.widget.pack_slaves()
+    entry.insert("end", "x")
+    tk.update(node, tree())
+    assert entry.get() == "12"
+
+
+@dataclass
+class _ValueBox:
+    value: int = 0
+    label: str = ""
+    sets: list[tuple[str, object]] = field(default_factory=list)
+
+    def set_value(self, value: int) -> None:
+        self.sets.append(("value", value))
+        self.value = value
+
+    def get_value(self) -> int:
+        return self.value
+
+    def set_label(self, value: str) -> None:
+        self.sets.append(("label", value))
+        self.label = value
+
+    def get_label(self) -> str:
+        return self.label
+
+
+def _value_box_specs() -> dict[str, Any]:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import AccessorKind, ChildPolicy, PropMode, TypeRef, UiPropSpec, UiWidgetSpec
+
+    def prop(name: str, getter_kind: AccessorKind) -> UiPropSpec:
+        return UiPropSpec(
+            name=name,
+            annotation=TypeRef("object"),
+            mode=PropMode.CREATE_UPDATE,
+            setter_kind=AccessorKind.METHOD,
+            setter_name=f"set_{name}",
+            getter_kind=getter_kind,
+            getter_name=f"get_{name}",
+        )
+
+    return {
+        "ValueBox": UiWidgetSpec(
+            kind="ValueBox",
+            mounted_type_name=f"{__name__}._ValueBox",
+            constructor_params=frozendict(),
+            props=frozendict({"value": prop("value", AccessorKind.METHOD), "label": prop("label", AccessorKind.METHOD)}),
+            methods=frozendict(),
+            child_policy=ChildPolicy.NONE,
+        )
+    }
+
+
+def _read_method_getter(mountable: object, spec: Any, name: str) -> object:
+    return getattr(mountable, spec.props[name].getter_name)()
+
+
+def test_eng7_value_props_are_compared_against_the_live_getter() -> None:
+    engine = MountableEngine(_value_box_specs(), read_current_prop_value=_read_method_getter)
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == []
+
+    box.value = 5  # the user edits the widget; the app keeps value=1
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == [("value", 1)]
+    assert box.value == 1
+
+
+def test_eng7_is_value_prop_hook_limits_live_comparison() -> None:
+    engine = MountableEngine(
+        _value_box_specs(),
+        read_current_prop_value=_read_method_getter,
+        is_value_prop=lambda _mountable, _spec, prop: prop.name == "value",
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+    box.value = 5
+    box.label = "edited"
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == [("value", 1)]
+    assert box.label == "edited"
+
+
+# ===================================================================== ENG-8
+
+
+class _ShapeChild:
+    pass
+
+
+class _ShapeParent:
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def set_child_first(self, widget: object, corner: object = None) -> None:
+        self.calls.append(((widget, corner), {}))
+
+    def set_raising(self, widget: object, corner: object = None) -> None:
+        self.calls.append(((widget, corner), {}))
+        raise TypeError("raised inside set_raising")
+
+    def set_any(self, *args: object, **kwargs: object) -> None:
+        self.calls.append((args, kwargs))
+
+
+def _shape_state(method_name: str, *, call_shape: Any = None, values: dict[str, object] | None = None) -> Any:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import MountParamSpec, MountPointSpec, MountState, TypeRef
+    from pyrolyze.backends.mounts import MountedRef
+
+    extra = {} if call_shape is None else {"apply_call_shape": call_shape}
+    mount_point = MountPointSpec(
+        name=f"mp_{method_name}",
+        accepted_produced_type=TypeRef(f"{__name__}._ShapeChild"),
+        params=(
+            MountParamSpec(name="corner", annotation=TypeRef("object"), keyed=True),
+            MountParamSpec(name="span", annotation=TypeRef("int"), default_repr="1"),
+        ),
+        max_children=1,
+        apply_method_name=method_name,
+        **extra,
+    )
+    child = _ShapeChild()
+    values = {"corner": "top"} if values is None else values
+    return (
+        MountState(
+            mount_point=mount_point,
+            instance_key=mount_point.instance_key(values),
+            values=frozendict(values),
+            objects=(MountedRef(node_id="child", value=child),),
+        ),
+        child,
+    )
+
+
+def test_eng8_call_shape_comes_from_the_signature_not_trial_and_error() -> None:
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, child = _shape_state("set_child_first")
+    apply_mount_state(parent, old_state=None, new_state=state)
+    assert parent.calls == [((child, "top"), {})]
+
+
+def test_eng8_error_raised_inside_the_mount_method_is_not_retried() -> None:
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, _child = _shape_state("set_raising")
+    with pytest.raises(TypeError, match="raised inside set_raising"):
+        apply_mount_state(parent, old_state=None, new_state=state)
+    assert len(parent.calls) == 1
+
+
+def test_eng8_recorded_call_shape_is_used() -> None:
+    from pyrolyze.backends.model import MountCallShape
+    from pyrolyze.backends.mounts import apply_mount_state
+
+    parent = _ShapeParent()
+    state, child = _shape_state(
+        "set_any",
+        call_shape=MountCallShape(child_first=True, keyword_values=False),
+        values={"corner": "top", "span": 2},
+    )
+    apply_mount_state(parent, old_state=None, new_state=state)
+    assert parent.calls == [((child, "top", 2), {})]
+
+
+def test_eng8_missing_declared_mount_method_is_named_at_resolve_time() -> None:
+    from pyrolyze.backends.mounts import resolve_mount_ops
+
+    state, _child = _shape_state("set_missing")
+    with pytest.raises(AttributeError, match=r"_ShapeParent.*mp_set_missing.*set_missing"):
+        resolve_mount_ops(_ShapeParent, state.mount_point)

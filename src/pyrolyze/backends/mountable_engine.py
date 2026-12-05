@@ -19,13 +19,14 @@ from pyrolyze.api import (
     SlotSelector,
     UIElement,
 )
-from pyrolyze.backends.mounts import MountedRef, apply_mount_state
+from pyrolyze.backends.mounts import MountedRef, apply_mount_states
 from pyrolyze.backends.model import (
     AccessorKind,
     FillPolicy,
     MethodMode,
     MountPointSpec,
     MountState,
+    OMITTED_MOUNT_ARGUMENT,
     PropMode,
     TypeRef,
     UiEventSpec,
@@ -95,17 +96,33 @@ class MountableEngine:
         capture_placement: Callable[[object], object | None] | None = None,
         restore_placement: Callable[[object, object | None], None] | None = None,
         dispose_mountable: Callable[[object], None] | None = None,
+        is_value_prop: Callable[[object, UiWidgetSpec, UiPropSpec], bool] | None = None,
     ):
+        """``is_value_prop`` says which props hold a value the user can change in
+        the widget. For those, an update whose prop equals the last applied value
+        still re-applies it when the live getter (``read_current_prop_value``)
+        disagrees, so a rejected or clamped user edit is reverted. The default
+        treats props read through an adapter method or Python property
+        (``AccessorKind.METHOD`` / ``PYTHON_PROPERTY`` getters) as value props.
+        """
         self._mountable_specs = mountable_specs
+        self._is_value_prop = is_value_prop or _default_is_value_prop
         self._mountable_types: dict[str, type[object]] = {}
         self._read_current_prop_value = read_current_prop_value
         self._connect_event_signal = connect_event_signal
         self._capture_placement = capture_placement
         self._restore_placement = restore_placement
         self._dispose_mountable = dispose_mountable
+        # Event bookkeeping is keyed by ``id(mountable)``; ``_event_mountables``
+        # holds the mountable itself, so an id is never reused while it has
+        # entries, and every lookup checks that the id still names that object.
         self._event_callbacks: dict[int, dict[str, Callable[..., None] | None]] = {}
         self._event_widget_specs: dict[int, UiWidgetSpec] = {}
         self._connected_events: set[tuple[int, str]] = set()
+        self._event_mountables: dict[int, object] = {}
+        # One frame per ``_mount_children`` call: mountables replaced in place
+        # whose disposal waits until that parent has re-applied its mount states.
+        self._deferred_disposals: list[list[object]] = []
 
     def mount(
         self,
@@ -173,7 +190,9 @@ class MountableEngine:
                 raise ValueError(f"readonly prop {name!r} may not be updated")
             if prop.mode is PropMode.CREATE_ONLY:
                 continue
-            if next_effective.get(name, MISSING) == value:
+            if next_effective.get(name, MISSING) == value and not self._live_value_differs(
+                node.mountable, spec, prop, value
+            ):
                 continue
             next_effective[name] = value
             changed_props[name] = value
@@ -209,6 +228,29 @@ class MountableEngine:
         node.effective_props = next_effective
         return node
 
+    def _live_value_differs(
+        self,
+        mountable: object,
+        spec: UiWidgetSpec,
+        prop: UiPropSpec,
+        value: Any,
+    ) -> bool:
+        if self._read_current_prop_value is None:
+            return False
+        if prop.getter_kind is None or prop.setter_kind is None:
+            return False
+        if prop.mode not in {PropMode.CREATE_UPDATE, PropMode.UPDATE_ONLY}:
+            return False
+        if not self._is_value_prop(mountable, spec, prop):
+            return False
+        live = self._read_current_prop_value(mountable, spec, prop.name)
+        if live is MISSING:
+            return False
+        try:
+            return not bool(live == value)
+        except Exception:
+            return True
+
     def _mount_node(
         self,
         *,
@@ -239,8 +281,16 @@ class MountableEngine:
         node: MountedMountableNode,
         replacement: MountedMountableNode,
     ) -> None:
+        """Swap ``replacement``'s mountable and subtree into ``node``.
+
+        The old children were not reused by the replacement, so their subtrees
+        are disposed. The old mountable is disposed only after the parent has
+        re-applied its mount states (which still name it), or at once when
+        ``node`` is a root.
+        """
+
         old_mountable = node.mountable
-        old_event_names = tuple(node.spec.events)
+        old_children = node.child_nodes
         placement = (
             None if self._capture_placement is None else self._capture_placement(old_mountable)
         )
@@ -250,14 +300,16 @@ class MountableEngine:
         node.mountable = replacement.mountable
         node.effective_props = replacement.effective_props
         node.child_nodes = replacement.child_nodes
+        node.mount_states = replacement.mount_states
         if self._restore_placement is not None:
             self._restore_placement(node.mountable, placement)
-        if self._dispose_mountable is not None:
+        for child in old_children:
+            self._dispose_node_subtree(child)
+        self._forget_mountable_events(old_mountable)
+        if self._deferred_disposals:
+            self._deferred_disposals[-1].append(old_mountable)
+        elif self._dispose_mountable is not None:
             self._dispose_mountable(old_mountable)
-        self._event_callbacks.pop(id(old_mountable), None)
-        self._event_widget_specs.pop(id(old_mountable), None)
-        for event_name in old_event_names:
-            self._connected_events.discard((id(old_mountable), event_name))
 
     def _spec_for(self, kind: str) -> UiWidgetSpec:
         spec = self._mountable_specs.get(kind)
@@ -444,6 +496,9 @@ class MountableEngine:
     ) -> None:
         if not spec.events:
             return
+        if self._event_mountables.get(id(mountable)) is not mountable:
+            self._forget_event_id(id(mountable))
+            self._event_mountables[id(mountable)] = mountable
         callbacks = self._event_callbacks.setdefault(id(mountable), {})
         for event_name, event_spec in spec.events.items():
             callback = effective_props.get(event_name)
@@ -474,6 +529,8 @@ class MountableEngine:
         event_spec: UiEventSpec,
     ) -> Callable[..., None]:
         def dispatch(*args: Any) -> None:
+            if self._event_mountables.get(id(mountable)) is not mountable:
+                return
             callback = self._event_callbacks.get(id(mountable), {}).get(event_spec.name)
             if callback is None:
                 return
@@ -572,6 +629,29 @@ class MountableEngine:
     ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
         if not children and not old_mount_states and not old_child_nodes:
             return [], {}
+        self._deferred_disposals.append([])
+        try:
+            return self._mount_children_in_frame(
+                parent,
+                spec,
+                children,
+                parent_slot_id=parent_slot_id,
+                old_child_nodes=old_child_nodes,
+                old_mount_states=old_mount_states,
+            )
+        finally:
+            self._dispose_deferred(self._deferred_disposals.pop())
+
+    def _mount_children_in_frame(
+        self,
+        parent: object,
+        spec: UiWidgetSpec,
+        children: tuple[EmittedNode, ...],
+        *,
+        parent_slot_id: Any | None,
+        old_child_nodes: list[MountedMountableNode] | None,
+        old_mount_states: Mapping[tuple[object, ...], MountState] | None,
+    ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
         natural_inputs = self._build_natural_mount_inputs(children)
         routed_inputs = self._build_mount_advert_dag(spec, natural_inputs)
         flattened_children = self._flatten_native_mount_attachments(spec, routed_inputs)
@@ -622,26 +702,7 @@ class MountableEngine:
         mount_states: Mapping[tuple[object, ...], MountState],
         old_mount_states: Mapping[tuple[object, ...], MountState] | None,
     ) -> None:
-        if old_mount_states is not None:
-            for instance_key, old_state in old_mount_states.items():
-                if instance_key in mount_states:
-                    continue
-                apply_mount_state(
-                    parent,
-                    old_state=old_state,
-                    new_state=MountState(
-                        mount_point=old_state.mount_point,
-                        instance_key=old_state.instance_key,
-                        values=old_state.values,
-                        objects=(),
-                    ),
-                )
-        for instance_key, state in mount_states.items():
-            apply_mount_state(
-                parent,
-                old_state=None if old_mount_states is None else old_mount_states.get(instance_key),
-                new_state=state,
-            )
+        apply_mount_states(parent, old_states=old_mount_states, new_states=mount_states)
 
     def _flatten_child_attachments(
         self,
@@ -925,11 +986,29 @@ class MountableEngine:
         for child in node.child_nodes:
             self._dispose_node_subtree(child)
         mountable = node.mountable
-        self._event_callbacks.pop(id(mountable), None)
-        self._event_widget_specs.pop(id(mountable), None)
-        for event_name in node.spec.events:
-            self._connected_events.discard((id(mountable), event_name))
+        self._forget_mountable_events(mountable)
         if self._dispose_mountable is not None:
+            self._dispose_mountable(mountable)
+
+    def _forget_mountable_events(self, mountable: object) -> None:
+        """Drop the event bookkeeping of ``mountable``."""
+
+        key = id(mountable)
+        if self._event_mountables.get(key, mountable) is not mountable:
+            return  # the id now names a live object that registered after it
+        self._forget_event_id(key)
+
+    def _forget_event_id(self, key: int) -> None:
+        self._event_mountables.pop(key, None)
+        callbacks = self._event_callbacks.pop(key, None) or {}
+        spec = self._event_widget_specs.pop(key, None)
+        for event_name in (*callbacks, *(() if spec is None else spec.events)):
+            self._connected_events.discard((key, event_name))
+
+    def _dispose_deferred(self, mountables: list[object]) -> None:
+        if self._dispose_mountable is None:
+            return
+        for mountable in mountables:
             self._dispose_mountable(mountable)
 
     def _build_mount_states(
@@ -950,10 +1029,14 @@ class MountableEngine:
                     "objects": [],
                 },
             )
+            # Instances group children by keyed params only; each child keeps
+            # its own non-keyed values (``pack`` options). The state's
+            # ``values`` stay those of its first child.
             bucket["objects"].append(
                 MountedRef(
                     node_id=child.key.slot_id if child.key.slot_id is not None else index,
                     value=child.mountable,
+                    mount_values=frozendict(values),
                 )
             )
 
@@ -1051,10 +1134,19 @@ class MountableEngine:
         return mount_point.instance_key(resolved_values)
 
     def _mount_param_default_value(self, default_repr: str) -> Any:
+        """The value of an omitted keyed parameter, or ``OMITTED_MOUNT_ARGUMENT``.
+
+        A placeholder (``...``) or unevaluable default is never passed to the
+        toolkit; the argument is left out so the toolkit's own default applies.
+        """
+
         try:
-            return ast.literal_eval(default_repr)
-        except Exception:
-            return default_repr
+            value = ast.literal_eval(default_repr)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return OMITTED_MOUNT_ARGUMENT
+        if value is Ellipsis:
+            return OMITTED_MOUNT_ARGUMENT
+        return value
 
     def _mount_point_accepts_child(
         self,
@@ -1196,6 +1288,10 @@ class MountableEngine:
             return None
         self._mountable_types[expr] = resolved
         return resolved
+
+
+def _default_is_value_prop(_mountable: object, _spec: UiWidgetSpec, prop: UiPropSpec) -> bool:
+    return prop.getter_kind in {AccessorKind.METHOD, AccessorKind.PYTHON_PROPERTY}
 
 
 def _method_backed_source_props(spec: UiWidgetSpec) -> set[str]:

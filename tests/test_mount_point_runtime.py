@@ -10,6 +10,7 @@ from pyrolyze.backends.mounts import (
     MountedRef,
     OrderedMountStateBuilder,
     apply_mount_state,
+    apply_mount_states,
     choose_mount_applier,
     resolve_mount_ops,
 )
@@ -593,3 +594,46 @@ def test_apply_mount_state_detaches_removed_tk_pack_child_without_repacking_surv
     assert [op[0] for op in first.operations] == ["pack_forget"]
     assert second.operations == []
     assert third.operations == []
+
+
+def test_apply_mount_states_syncs_every_instance_of_a_geometry_manager_together() -> None:
+    parent = _FakePackParent()
+    mount_point = replace(
+        _tk_pack_mount_point(),
+        params=(
+            MountParamSpec(name="side", annotation=TypeRef("str"), keyed=True),
+            MountParamSpec(name="fill", annotation=TypeRef("str")),
+        ),
+    )
+    top = _FakePackChild("top")
+    left = _FakePackChild("left")
+    other = _FakePackChild("other")
+
+    def state(side: str, *children: tuple[_FakePackChild, str]) -> MountState:
+        return MountState(
+            mount_point=mount_point,
+            instance_key=mount_point.instance_key({"side": side}),
+            values=frozendict({"fill": children[0][1]}),
+            objects=tuple(
+                MountedRef(node_id=child.name, value=child, mount_values=frozendict({"fill": fill}))
+                for child, fill in children
+            ),
+        )
+
+    first = {
+        ("pack", "top"): state("top", (top, "x"), (other, "y")),
+        ("pack", "left"): state("left", (left, "both")),
+    }
+    apply_mount_states(parent, old_states=None, new_states=first)
+    assert [(child.name, child.pack_kwargs["side"], child.pack_kwargs["fill"]) for child in parent.children] == [
+        ("top", "top", "x"),
+        ("other", "top", "y"),
+        ("left", "left", "both"),
+    ]
+
+    second = {("pack", "top"): state("top", (top, "x"), (other, "none"))}
+    apply_mount_states(parent, old_states=first, new_states=second)
+    assert [(child.name, child.pack_kwargs["fill"]) for child in parent.children] == [
+        ("top", "x"),
+        ("other", "none"),
+    ]
