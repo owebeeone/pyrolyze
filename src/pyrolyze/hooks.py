@@ -4,12 +4,37 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 
+from pyrolyze.runtime._equality import values_changed, values_equal
+
 
 T = TypeVar("T")
 
 
 if TYPE_CHECKING:
     from pyrolyze.runtime import AppContextKey, ExternalStoreRef, SlotRuntimeContext, UseEffectRequest
+
+
+_HOOK_CURSOR_KEY = "pyrolyze.hooks.cursor"
+
+
+def _hook_local_key(ctx: SlotRuntimeContext, base: str) -> str:
+    """Return the slot-local key for this hook call within the current invocation.
+
+    The runtime passes a fresh runtime context to each invocation of a slot,
+    so hook calls are numbered in call order per context object. Two
+    ``use_state`` calls forwarded through one custom hook therefore get two
+    keys, and the numbering restarts on the next invocation (hooks must be
+    called in the same order on every render).
+    """
+    cursor = cast("list[Any] | None", ctx.get_local(_HOOK_CURSOR_KEY))
+    if cursor is None or cursor[0] is not ctx:
+        # Hold the context itself, not its id: the id of a released context
+        # can be reused by the next one.
+        cursor = [ctx, 0]
+        ctx.set_local(_HOOK_CURSOR_KEY, cursor)
+    index = cast(int, cursor[1])
+    cursor[1] = index + 1
+    return f"{base}#{index}"
 
 
 def use_state(
@@ -20,15 +45,15 @@ def use_state(
     if __pyrolyze_ctx is None:
         raise RuntimeError("use_state() requires a pyrolyze slot runtime context")
 
-    value_key = "use_state.value"
-    setter_key = "use_state.setter"
+    value_key = _hook_local_key(__pyrolyze_ctx, "use_state.value")
+    setter_key = _hook_local_key(__pyrolyze_ctx, "use_state.setter")
     value = cast(T, __pyrolyze_ctx.get_or_init_local(value_key, lambda: initial))
 
     def build_setter() -> Callable[[T | Callable[[T], T]], None]:
         def setter(next_value: T | Callable[[T], T]) -> None:
             current = cast(T, __pyrolyze_ctx.get_local(value_key, initial))
             resolved = next_value(current) if callable(next_value) else next_value
-            if resolved != current:
+            if values_changed(current, resolved):
                 __pyrolyze_ctx.set_local(value_key, resolved)
                 __pyrolyze_ctx.slot.invoke_dirty = True
                 __pyrolyze_ctx.invalidate()
@@ -45,20 +70,23 @@ def use_state(
 def use_memo(
     factory: Callable[[], T],
     *,
-    deps: list[Any] | tuple[Any, ...] = (),
+    deps: list[Any] | tuple[Any, ...],
     __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
 ) -> T:
     """Return ``factory()``, recomputed only when ``deps`` change.
 
-    The value is held by the calling slot for as long as it stays mounted, so
-    it also serves to keep an object alive for the component's lifetime.
-    Dependencies match when each one is identical to, or equal to, its
-    previous value.
+    ``deps`` is required: pass ``()`` to compute the value once for the
+    slot's lifetime. The value is held by the calling slot for as long as it
+    stays mounted, so it also serves to keep an object alive for the
+    component's lifetime. Dependencies match when each one is identical to,
+    or equal to, its previous value.
     """
+    if deps is None:
+        raise TypeError("use_memo() requires deps; pass deps=() to compute the value once")
     if __pyrolyze_ctx is None:
         raise RuntimeError("use_memo() requires a pyrolyze slot runtime context")
 
-    memo_key = "use_memo.entry"
+    memo_key = _hook_local_key(__pyrolyze_ctx, "use_memo.entry")
     next_deps = tuple(deps)
     entry = cast("tuple[tuple[Any, ...], T] | None", __pyrolyze_ctx.get_local(memo_key))
     if entry is not None and _same_deps(entry[0], next_deps):
@@ -69,9 +97,7 @@ def use_memo(
 
 
 def _same_deps(previous: tuple[Any, ...], current: tuple[Any, ...]) -> bool:
-    return len(previous) == len(current) and all(
-        old is new or old == new for old, new in zip(previous, current)
-    )
+    return values_equal(previous, current)
 
 
 def use_effect(
@@ -80,8 +106,16 @@ def use_effect(
     deps: list[Any] | tuple[Any, ...] | None = None,
     __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
 ) -> UseEffectRequest:
+    """Run ``effect`` after commit.
+
+    With ``deps=None`` (the default) the effect runs after every render. With
+    a sequence of deps it runs on mount and whenever a dependency changes;
+    ``deps=()`` runs it once on mount.
+    """
     from pyrolyze.runtime import UseEffectRequest
 
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_effect() requires a pyrolyze slot runtime context")
     return UseEffectRequest(
         effect_fn=effect,
         deps=None if deps is None else tuple(deps),
@@ -95,6 +129,8 @@ def use_mount(
 ) -> UseEffectRequest:
     from pyrolyze.runtime import UseEffectRequest
 
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_mount() requires a pyrolyze slot runtime context")
     return UseEffectRequest(
         effect_fn=cast(Callable[[], Callable[[], None] | None], effect),
         deps=(),
@@ -106,10 +142,28 @@ def use_unmount(
     *,
     __pyrolyze_ctx: SlotRuntimeContext = cast(Any, None),
 ) -> UseEffectRequest:
+    """Run ``cleanup`` when the calling slot unmounts.
+
+    The callback passed on the latest render is the one that runs, so it sees
+    the latest values it closes over.
+    """
     from pyrolyze.runtime import UseEffectRequest
 
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_unmount() requires a pyrolyze slot runtime context")
+    latest = cast(
+        "list[Callable[[], None]]",
+        __pyrolyze_ctx.get_or_init_local(
+            _hook_local_key(__pyrolyze_ctx, "use_unmount.cleanup"), lambda: [cleanup]
+        ),
+    )
+    latest[0] = cleanup
+
+    def run_latest() -> None:
+        latest[0]()
+
     def effect_fn() -> Callable[[], None]:
-        return cleanup
+        return run_latest
 
     return UseEffectRequest(effect_fn=effect_fn, deps=())
 

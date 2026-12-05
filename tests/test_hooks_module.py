@@ -153,7 +153,7 @@ def test_use_memo_requires_slot_runtime_context() -> None:
     from pyrolyze.hooks import use_memo
 
     try:
-        use_memo(lambda: 1)
+        use_memo(lambda: 1, deps=())
     except RuntimeError as error:
         assert "use_memo() requires a pyrolyze slot runtime context" in str(error)
     else:
@@ -171,9 +171,16 @@ def test_use_effect_helpers_return_runtime_requests() -> None:
 
         return cleanup
 
-    effect_request = use_effect(effect, deps=[1, "a"], __pyrolyze_ctx=None)
-    mount_request = use_mount(lambda: setup_log.append("mount"), __pyrolyze_ctx=None)
-    unmount_request = use_unmount(lambda: setup_log.append("unmount"), __pyrolyze_ctx=None)
+    from types import SimpleNamespace
+
+    from pyrolyze.runtime import SlotRuntimeContext
+
+    # Effect hooks now require a runtime context (RT-15); a bare slot with a
+    # locals map is enough to build the requests.
+    hook_ctx = SlotRuntimeContext(SimpleNamespace(_runtime_locals={}))
+    effect_request = use_effect(effect, deps=[1, "a"], __pyrolyze_ctx=hook_ctx)
+    mount_request = use_mount(lambda: setup_log.append("mount"), __pyrolyze_ctx=hook_ctx)
+    unmount_request = use_unmount(lambda: setup_log.append("unmount"), __pyrolyze_ctx=hook_ctx)
 
     assert isinstance(effect_request, UseEffectRequest)
     assert effect_request.deps == (1, "a")

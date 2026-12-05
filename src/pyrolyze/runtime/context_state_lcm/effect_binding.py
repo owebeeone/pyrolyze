@@ -15,6 +15,7 @@ import weakref
 
 from yidl_lifecycle.bindings_refcount import BindingBase
 
+from pyrolyze.runtime._equality import values_equal
 from pyrolyze.runtime.slot_call_semantics import SlotCallBinding, UseEffectRequest
 from .resource_ownership import _ResourceOwner
 
@@ -73,7 +74,7 @@ class _EffectBinding(SlotCallBinding):
             and not previous.resource.is_closed
             and previous.resource.started
             and request.deps is not None
-            and request.deps == previous.request.deps
+            and values_equal(previous.request.deps, request.deps)
         )
         completion.require_resource_owner()
         if reuse:

@@ -18,6 +18,7 @@ from .call_site_context import (
 from .slot_call_core import (
     SlotCallStateSnapshot,
     SlotCallCommitResult,
+    binding_reinvokes_every_render,
     call_with_optional_runtime_context,
     commit_slot_call_invocation,
     prepare_slot_call,
@@ -25,6 +26,7 @@ from .slot_call_core import (
     should_invoke_slot_call,
 )
 from .dirt import DM
+from ._equality import values_changed, values_equal
 from .slot_call_semantics import (
     ExternalStoreRef,
     SlotCallBinding,
@@ -141,7 +143,7 @@ def _structured_dirty_projection(*, previous: Any, current: Any, initialized: bo
             key: _structured_dirty_projection(previous=previous[key], current=current[key], initialized=True)
             for key in current
         }
-    return current != previous
+    return values_changed(previous, current)
 
 
 def _all_dirty_projection(value: Any) -> Any:
@@ -250,7 +252,10 @@ class _SlotExprRuntimeContextSlot:
         return self.evaluator.expr._pass_active and self.evaluator.current_pass_id == self.evaluator.expr._pass_id
 
     def _current_context(self) -> CallSiteContext | None:
-        return self.evaluator.expr.call_site_context_manager.get_current(self.slot_id)
+        # While the enclosing render transaction is open, the staged context is
+        # the one that will be committed; marking the committed one would be
+        # lost when the staged context replaces it.
+        return self.evaluator.expr.call_site_context_manager.get_visible(self.slot_id)
 
     def _set_persisted_invoke_dirty(self, value: bool) -> None:
         current_context = self._current_context()
@@ -641,6 +646,9 @@ class SlotCallEvaluator:
                 last_args=self._current_context.last_args.args if self._current_context is not None else (),
                 last_kwargs=self._current_context.last_args.kwargs if self._current_context is not None else (),
                 has_binding=current_binding is not None,
+                reinvoke_every_render=(
+                    current_binding is not None and binding_reinvokes_every_render(current_binding.binding)
+                ),
             ),
             prepared,
         )
@@ -675,7 +683,7 @@ class SlotCallEvaluator:
                 current_value = selected.exposed_value()
                 commit_result = SlotCallCommitResult(
                     current_value=current_value,
-                    result_dirty=not initialized or current_value != previous_value,
+                    result_dirty=not initialized or values_changed(previous_value, current_value),
                     binding=selected,
                     function_identity=prepared.raw_func,
                     schema=prepared.schema,
@@ -876,7 +884,8 @@ class SlotCallEvaluator:
         if (
             self._current_context.binding is binding
             and self._current_context.function_identity is function_identity
-            and self._current_context.last_args == last_args
+            and values_equal(self._current_context.last_args.args, last_args.args)
+            and values_equal(self._current_context.last_args.kwargs, last_args.kwargs)
             and self._current_context.site_metadata == site_metadata
         ):
             next_context = (

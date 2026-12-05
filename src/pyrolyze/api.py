@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace as dataclass_replace
 import inspect
+import linecache
 from typing import Annotated, Any, Callable, Generic, Iterable, Literal, ParamSpec, Protocol, TypeVar, cast
 
 from compat_sentinel import sentinel
@@ -44,6 +45,15 @@ MISSING = sentinel("MISSING")
 
 class CallFromNonPyrolyzeContext(RuntimeError):
     """Raised when a source-surface ref is called outside component execution."""
+
+
+class PyrolyzeNotCompiledError(RuntimeError):
+    """Raised when ``@pyrolyze`` runs on a function the compiler did not transform.
+
+    The compiler rewrites ``@pyrolyze`` functions while it imports a module,
+    so reaching the plain ``pyrolyze`` decorator means the module was not
+    transformed. The message names the likely cause.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,8 +297,62 @@ def keyed(items: Iterable[T], key: Callable[[T], Any]) -> KeyedIterable[T]:
 
 
 
+_PYROLYZE_MARKER = "#@pyrolyze"
+
+
+def _has_pyrolyze_marker(filename: str) -> bool | None:
+    """Whether ``filename`` carries the marker in its first two lines; ``None`` if unreadable."""
+    lines = [linecache.getline(filename, line_no) for line_no in (1, 2)]
+    if not any(lines):
+        return None
+    return any(line.strip() == _PYROLYZE_MARKER for line in lines)
+
+
+def _not_compiled_message(fn: Callable[..., Any]) -> str:
+    name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None) or repr(fn)
+    module_name = getattr(fn, "__module__", None)
+    code = getattr(fn, "__code__", None)
+    filename = getattr(code, "co_filename", None)
+    fn_globals = getattr(fn, "__globals__", None)
+    subject = f"@pyrolyze function {name!r}"
+    if module_name == "__main__":
+        return (
+            f"{subject} is defined in the __main__ script, which pyrolyze never transforms: "
+            "the compiler only rewrites modules as they are imported. Move the components "
+            f"into a module whose first two lines include {_PYROLYZE_MARKER!r} and import it "
+            "from the script."
+        )
+    where = f"module {module_name!r}" + (f" ({filename})" if filename else "")
+    if isinstance(fn_globals, dict) and "__pyr_module_id" in fn_globals:
+        return (
+            f"{subject} in {where} was not rewritten by the compiler. Its module was "
+            "transformed, so pyrolyze() was called at run time or on a function the "
+            "compiler does not rewrite; apply @pyrolyze as a decorator on a module-level "
+            "or class-level function."
+        )
+    has_marker = None if not filename else _has_pyrolyze_marker(filename)
+    if has_marker is False:
+        return (
+            f"{subject} is in {where}, which the compiler did not transform because it lacks "
+            f"the {_PYROLYZE_MARKER!r} marker. Add {_PYROLYZE_MARKER!r} as one of the first two "
+            "lines of the module."
+        )
+    return (
+        f"{subject} is in {where}, which was imported without the pyrolyze import hook, so "
+        "it was not transformed. Run `import pyrolyze` before importing this module, or "
+        "install the hook once per environment with `pyrolyze-import-hook-pth install` "
+        "(under pytest the pyrolyze plugin installs it)."
+    )
+
+
 def pyrolyze(fn: Callable[..., T]) -> Callable[..., T]:
-    raise Exception("pyrolyze compiler failed")
+    """Mark a reactive component.
+
+    The compiler replaces this decorator when it transforms a ``#@pyrolyze``
+    module; reaching this stub means the module was not transformed, and
+    :class:`PyrolyzeNotCompiledError` says why.
+    """
+    raise PyrolyzeNotCompiledError(_not_compiled_message(fn))
 
 
 def reactive_component(fn: Callable[..., T]) -> Callable[..., T]:
@@ -385,6 +449,7 @@ from .hooks import use_app_context, use_effect, use_grip, use_memo, use_mount, u
 
 __all__ = [
     "CallFromNonPyrolyzeContext",
+    "PyrolyzeNotCompiledError",
     "advertise_mount",
     "app_context_override",
     "call_native",

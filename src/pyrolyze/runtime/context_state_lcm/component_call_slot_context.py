@@ -55,15 +55,19 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     _call_bound_receiver: Any = managed(
         init=False, default=_BOUND_METHOD_SELF_MISSING, tx_key=PASS_TX_KEY
     )
-    _call_args: tuple[Any, ...] = managed(init=False, default=(), tx_key=PASS_TX_KEY)
+    # Call values are author props; compare them by identity so a value whose
+    # ``==`` has no truth value (an array) does not crash the field write.
+    _call_args: tuple[Any, ...] = managed(
+        init=False, default=(), tx_key=PASS_TX_KEY, compare="identity"
+    )
     _call_kwargs: dict[str, Any] | None = managed(
-        init=False, default=None, tx_key=PASS_TX_KEY
+        init=False, default=None, tx_key=PASS_TX_KEY, compare="identity"
     )
     _call_author_args: tuple[Any, ...] = managed(
-        init=False, default=(), tx_key=PASS_TX_KEY
+        init=False, default=(), tx_key=PASS_TX_KEY, compare="identity"
     )
     _call_author_kwargs: dict[str, Any] | None = managed(
-        init=False, default=None, tx_key=PASS_TX_KEY
+        init=False, default=None, tx_key=PASS_TX_KEY, compare="identity"
     )
     _call_dirty_state: DirtyStateContext | None = managed(
         init=False, default=None, tx_key=PASS_TX_KEY

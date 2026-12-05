@@ -7,6 +7,7 @@ from typing import Any, Callable, Literal, Mapping, Sequence
 from compat_sentinel import sentinel
 
 from pyrolyze.api import UIElement
+from pyrolyze.runtime._equality import values_changed, values_equal
 from pyrolyze.runtime.context import SlotId, SlotIdPath
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
@@ -439,9 +440,7 @@ def prop_values_equal(spec: UiPropSpec, previous: Any, current: Any) -> bool:
         return False
     if spec.diff_mode == "identity":
         return previous is current
-    if previous is current:
-        return True
-    return previous == current
+    return values_equal(previous, current)
 
 
 def event_values_equal(
@@ -801,7 +800,7 @@ def _can_reuse_node(
     for name, prop_spec in descriptor.props.items():
         if not prop_spec.affects_identity:
             continue
-        if current.spec.props[name] != next_spec.props[name]:
+        if values_changed(current.spec.props[name], next_spec.props[name]):
             return False
 
     return backend.can_reuse(current, next_spec)

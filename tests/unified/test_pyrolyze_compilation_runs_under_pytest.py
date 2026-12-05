@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from pyrolyze.api import pyrolyze
+from pyrolyze.api import PyrolyzeNotCompiledError, pyrolyze
 from pyrolyze.runtime import RenderContext, dirtyof
 
 
@@ -27,7 +27,7 @@ def test_stub_pyrolyze_decorator_raises_when_applied_directly() -> None:
     def _fn() -> None:
         return None
 
-    with pytest.raises(Exception, match="pyrolyze compiler failed"):
+    with pytest.raises(PyrolyzeNotCompiledError, match="not rewritten by the compiler"):
         pyrolyze(_fn)
 
 
