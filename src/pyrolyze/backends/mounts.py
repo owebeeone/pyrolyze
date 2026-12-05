@@ -274,6 +274,132 @@ def choose_mount_applier(
     return MountApplierPlan(kind="full_rebuild_fallback")
 
 
+def apply_mount_states(
+    parent: object,
+    *,
+    old_states: Mapping[tuple[object, ...], MountState] | None,
+    new_states: Mapping[tuple[object, ...], MountState],
+) -> None:
+    """Move one parent's mounted children from ``old_states`` to ``new_states``.
+
+    The states of one parent are applied together, in two passes. The first
+    detaches children of changed or removed single-child instances that are no
+    longer mounted anywhere on the parent; the second applies every changed
+    instance. A child that moves between instances (grid cells swapping, or a
+    keyed row shifting left after a deletion) is therefore never detached
+    after its new instance placed it. Unchanged instances are skipped.
+    """
+
+    previous = old_states or {}
+    for state in new_states.values():
+        _validate_mount_state(state)
+    still_mounted = {
+        id(ref.value)
+        for state in new_states.values()
+        for ref in state.objects
+    }
+    changed = {
+        key: state
+        for key, state in new_states.items()
+        if not mount_states_equal(previous.get(key), state)
+    }
+    removed = {key: state for key, state in previous.items() if key not in new_states}
+
+    # Pass 1: detach.
+    for key, old_state in (*removed.items(), *((key, previous[key]) for key in changed if key in previous)):
+        if old_state.mount_point.max_children == 1:
+            _detach_single_mount(
+                parent,
+                old_state,
+                still_mounted=still_mounted,
+                instance_removed=key in removed,
+            )
+            continue
+        if key in removed:
+            apply_mount_state(
+                parent,
+                old_state=old_state,
+                new_state=MountState(
+                    mount_point=old_state.mount_point,
+                    instance_key=old_state.instance_key,
+                    values=old_state.values,
+                    objects=(),
+                ),
+            )
+
+    # Pass 2: apply.
+    for key, state in changed.items():
+        if state.mount_point.max_children == 1:
+            _apply_single_mount_state(parent, state)
+            continue
+        apply_mount_state(parent, old_state=previous.get(key), new_state=state)
+
+
+def mount_states_equal(left: MountState | None, right: MountState | None) -> bool:
+    """Whether two states mount the same objects, by identity, with the same values."""
+
+    if left is None or right is None:
+        return left is right
+    if (
+        left.mount_point != right.mount_point
+        or left.instance_key != right.instance_key
+        or left.values != right.values
+        or len(left.objects) != len(right.objects)
+    ):
+        return False
+    return all(
+        _mounted_refs_equal(old_ref, new_ref)
+        for old_ref, new_ref in zip(left.objects, right.objects, strict=True)
+    )
+
+
+def _mounted_refs_equal(left: object, right: object) -> bool:
+    if not isinstance(left, MountedRef) or not isinstance(right, MountedRef):
+        return left is right
+    return left.node_id == right.node_id and left.value is right.value
+
+
+def _detach_single_mount(
+    parent: object,
+    old_state: MountState,
+    *,
+    still_mounted: set[int],
+    instance_removed: bool,
+) -> None:
+    if not old_state.objects:
+        return
+    old_value = old_state.objects[0].value
+    if id(old_value) in still_mounted:
+        return
+    resolved = resolve_mount_ops(type(parent), old_state.mount_point)
+    if resolved.detach is not None:
+        resolved.detach(parent, old_value)
+        return
+    if instance_removed and resolved.apply is not None:
+        # No detach op (``setCornerWidget``-style): clear the removed instance by
+        # applying no object. A changed instance is simply overwritten in pass 2.
+        resolved.apply(
+            parent,
+            MountState(
+                mount_point=old_state.mount_point,
+                instance_key=old_state.instance_key,
+                values=old_state.values,
+                objects=(),
+            ),
+        )
+
+
+def _apply_single_mount_state(parent: object, state: MountState) -> None:
+    resolved = resolve_mount_ops(type(parent), state.mount_point)
+    if resolved.apply is not None:
+        resolved.apply(parent, state)
+        return
+    if resolved.sync is not None:
+        resolved.sync(parent, (state,))
+        return
+    raise ValueError(f"mount point {state.mount_point.name!r} has no applicable ops")
+
+
 def apply_mount_state(
     parent: object,
     *,
@@ -285,6 +411,8 @@ def apply_mount_state(
     resolved = resolve_mount_ops(type(parent), new_state.mount_point)
 
     if new_state.mount_point.max_children == 1:
+        if mount_states_equal(old_state, new_state):
+            return
         old_value = None if old_state is None or not old_state.objects else old_state.objects[0].value
         new_value = None if not new_state.objects else new_state.objects[0].value
         if new_value is None:
@@ -720,6 +848,8 @@ __all__ = [
     "OrderedMountStateBuilder",
     "ResolvedMountOps",
     "apply_mount_state",
+    "apply_mount_states",
     "choose_mount_applier",
+    "mount_states_equal",
     "resolve_mount_ops",
 ]

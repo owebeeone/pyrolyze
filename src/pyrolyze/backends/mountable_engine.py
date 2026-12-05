@@ -19,7 +19,7 @@ from pyrolyze.api import (
     SlotSelector,
     UIElement,
 )
-from pyrolyze.backends.mounts import MountedRef, apply_mount_state
+from pyrolyze.backends.mounts import MountedRef, apply_mount_states
 from pyrolyze.backends.model import (
     AccessorKind,
     FillPolicy,
@@ -622,26 +622,7 @@ class MountableEngine:
         mount_states: Mapping[tuple[object, ...], MountState],
         old_mount_states: Mapping[tuple[object, ...], MountState] | None,
     ) -> None:
-        if old_mount_states is not None:
-            for instance_key, old_state in old_mount_states.items():
-                if instance_key in mount_states:
-                    continue
-                apply_mount_state(
-                    parent,
-                    old_state=old_state,
-                    new_state=MountState(
-                        mount_point=old_state.mount_point,
-                        instance_key=old_state.instance_key,
-                        values=old_state.values,
-                        objects=(),
-                    ),
-                )
-        for instance_key, state in mount_states.items():
-            apply_mount_state(
-                parent,
-                old_state=None if old_mount_states is None else old_mount_states.get(instance_key),
-                new_state=state,
-            )
+        apply_mount_states(parent, old_states=old_mount_states, new_states=mount_states)
 
     def _flatten_child_attachments(
         self,
