@@ -1,4 +1,25 @@
-"""Shared offline native generation; promotion requires exclusive maintenance."""
+"""Shared offline native generation; promotion requires exclusive maintenance.
+
+Discovers the toolkit's classes, overlays the backend's learnings (for
+example ``pyrolyze_qt6.learnings``) and writes a grouped catalog into a fresh
+``--staging-dir``. With ``--promote-to`` the generation runs in a worker
+process and the staged tree then replaces the catalog through a recoverable
+promotion; nothing else may import or build that catalog meanwhile.
+
+An accepted catalog (``--accepted-catalog``, defaulting to ``--promote-to``
+when it exists, or ``--accepted-source``) fixes the public names and their
+kind names. Without ``--regenerate`` its spec text is preserved verbatim;
+with ``--regenerate`` specs and callables are emitted afresh from discovery.
+``--recover --promote-to <catalog>`` finishes or rolls back an interrupted
+promotion and exits.
+
+The inventory records the generating Python and toolkit binding versions under
+``generated_with``; they are informational and not part of the generation
+identity. A learning's ``mounted_type_name`` mounts an adapter subclass (for
+example ``pyrolyze_qt6.mount_adapters.QTabWidgetMount``) instead of the
+discovered class, and its mount point learnings may declare parameters that
+discovery cannot see.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +49,8 @@ def generation_environment(root_module: str) -> dict[str, str]:
 
 def main(argv: Sequence[str] | None = None, *, root_module: str,
          command_module: str) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--maximum-kinds", type=int)
     parser.add_argument("--staging-dir", type=Path)
     parser.add_argument("--promote-to", type=Path)
