@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import copy
 import importlib
+import importlib.util
 import inspect
 from dataclasses import dataclass, field
 from typing import Annotated, Any, cast, get_args, get_origin, get_type_hints
@@ -47,6 +48,9 @@ class _LoweringState:
     in_class_scope: bool
     context_name: str
     shared: _LoweringShared
+    # Every name the component binds in its own scope (parameters included,
+    # method receiver excluded). A local with no recorded dirt is dirty.
+    local_names: frozenset[str] = frozenset()
 
     def next_slot_id(self, *, reason: ast.AST) -> tuple[int, ast.expr, list[ast.stmt]]:
         slot_index = self.shared.slot_index
@@ -108,6 +112,7 @@ class _LoweringState:
             in_class_scope=self.in_class_scope,
             context_name=self.context_name if context_name is None else context_name,
             shared=self.shared,
+            local_names=self.local_names,
         )
 
 
@@ -209,11 +214,16 @@ def _is_packed_native_factory(
 
 
 def _function_parameter_names(function: ast.FunctionDef, *, qual_prefix: str) -> tuple[str, ...]:
-    args = list(function.args.args)
-    if _method_kind(function, qual_prefix=qual_prefix) in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*function.args.posonlyargs, *args, *function.args.kwonlyargs]
-    return tuple(argument.arg for argument in source_args)
+    return tuple(argument.arg for argument in _source_parameters(function, qual_prefix=qual_prefix))
+
+
+def _source_parameters(function: ast.FunctionDef, *, qual_prefix: str) -> list[ast.arg]:
+    """Named parameters a caller supplies: the method receiver is dropped
+    from whichever positional list holds it."""
+    positional = [*function.args.posonlyargs, *function.args.args]
+    if _method_kind(function, qual_prefix=qual_prefix) in {"instance", "class"} and positional:
+        positional = positional[1:]
+    return [*positional, *function.args.kwonlyargs]
 
 
 def _next_call_site_id(shared: _LoweringShared) -> int:
@@ -269,7 +279,7 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
         imported_component_param_names,
         imported_component_event_params,
         imported_return_kinds,
-    ) = _collect_imported_annotated_symbols(plan.module_ast)
+    ) = _collect_imported_annotated_symbols(plan.module_ast, package=_module_package(plan))
     slotted_helper_names = _collect_slotted_helper_names(
         plan.module_ast,
         slotted_decorator_names=slotted_decorator_names,
@@ -306,10 +316,12 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
             component_event_params.setdefault(node.name, event_names)
     callable_return_kinds = _collect_local_callable_return_kinds(plan.module_ast)
     callable_return_kinds.update(imported_return_kinds)
+    # ``View.cell(...)`` names a method component directly; components local
+    # to a function body are not reachable by a dotted name.
     top_level_component_names = {
         component.public_name
         for component in plan.component_plans
-        if "." not in component.public_name
+        if "<locals>" not in component.public_name.split(".")
     }
     top_level_component_names.update(imported_component_names)
     legacy_container_names = _collect_legacy_container_names(plan.module_ast)
@@ -596,6 +608,29 @@ def _lower_component_body(
     in_class_scope: bool,
     shared: _LoweringShared,
 ) -> list[ast.stmt]:
+    receiver_aliases = _receiver_component_aliases(
+        component,
+        qual_prefix=qual_prefix,
+        component_names=top_level_component_names,
+    )
+    if receiver_aliases:
+        top_level_component_names = {*top_level_component_names, *receiver_aliases}
+        component_param_names = {
+            **component_param_names,
+            **{
+                alias: component_param_names[target]
+                for alias, target in receiver_aliases.items()
+                if target in component_param_names
+            },
+        }
+        component_event_params = {
+            **component_event_params,
+            **{
+                alias: component_event_params[target]
+                for alias, target in receiver_aliases.items()
+                if target in component_event_params
+            },
+        }
     state = _LoweringState(
         module_name=module_name,
         reactive_decorator_names=reactive_decorator_names,
@@ -612,12 +647,38 @@ def _lower_component_body(
         in_class_scope=in_class_scope,
         context_name="__pyr_ctx",
         shared=shared,
+        local_names=_component_local_names(component, qual_prefix=qual_prefix),
     )
-    lowered = _lower_block(component.body, state=state)
+    body = list(component.body)
+    if body and isinstance(body[-1], ast.Return) and body[-1].value is None:
+        # Only a trailing bare ``return`` is a no-op; any other one exits early.
+        body.pop()
+    lowered = _lower_block(body, state=state)
     lowered = [_initialize_dm_statement(), *lowered]
     if not lowered:
         lowered.append(ast.Pass())
     return lowered
+
+
+def _receiver_component_aliases(
+    component: ast.FunctionDef,
+    *,
+    qual_prefix: str,
+    component_names: set[str],
+) -> dict[str, str]:
+    """Map ``self.row`` / ``cls.row`` to the sibling method component ``View.row``."""
+    if _method_kind(component, qual_prefix=qual_prefix) not in {"instance", "class"}:
+        return {}
+    positional = [*component.args.posonlyargs, *component.args.args]
+    if not positional:
+        return {}
+    receiver = positional[0].arg
+    member_prefix = f"{qual_prefix}."
+    return {
+        f"{receiver}.{name[len(member_prefix):]}": name
+        for name in component_names
+        if name.startswith(member_prefix) and "." not in name[len(member_prefix):]
+    }
 
 
 def _lower_block(
@@ -633,8 +694,6 @@ def _lower_block(
 
 def _lower_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.stmt]:
     if isinstance(statement, ast.Pass):
-        return []
-    if isinstance(statement, ast.Return) and statement.value is None:
         return []
     if isinstance(statement, ast.If):
         return _lower_if(statement, state=state)
@@ -661,27 +720,89 @@ def _lower_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.
             module_name=state.module_name,
             suggested_fix="defer_to_later_phase",
         )
+    # Walrus targets bind once the statement has run, so their dirt is
+    # recorded after it (before it would read the previous render's values).
+    walrus_pairs = (
+        []
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Return, ast.Raise))
+        else _walrus_dirt_pairs(statement, state=state)
+    )
+    lowered = _lower_simple_statement(statement, state=state)
+    return [*lowered, *_record_bindings(walrus_pairs, state=state, reason=statement)]
+
+
+def _lower_simple_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.stmt]:
     if isinstance(statement, ast.Assign):
         return _lower_assign(statement, state=state)
     if isinstance(statement, ast.AnnAssign):
         return _lower_ann_assign(statement, state=state)
+    if isinstance(statement, ast.AugAssign):
+        return _lower_aug_assign(statement, state=state)
     if isinstance(statement, ast.Delete):
         return _lower_delete(statement, state=state)
     if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
         return _lower_expr_call(statement, state=state)
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        # A nested definition is as dirty as the enclosing locals it reads.
+        # The expression is evaluated where the name is used, so a closure
+        # over a name rebound after the ``def`` still sees the latest dirt.
+        state.dirty_by_name[statement.name] = _closure_dirty_expr(statement, state=state)
+        return [copy.deepcopy(statement)]
+    if isinstance(statement, (ast.Import, ast.ImportFrom)):
+        for name in _scope_bound_names([statement]):
+            state.dirty_by_name[name] = ast.Constant(False)
+        return [copy.deepcopy(statement)]
 
     return [copy.deepcopy(statement)]
 
 
 def _lower_if(statement: ast.If, *, state: _LoweringState) -> list[ast.stmt]:
-    body = _lower_block(statement.body, state=state.child(dirty_by_name=dict(state.dirty_by_name)))
-    orelse = _lower_block(statement.orelse, state=state.child(dirty_by_name=dict(state.dirty_by_name)))
+    test_bindings = _record_bindings(
+        _walrus_dirt_pairs(statement.test, state=state),
+        state=state,
+        reason=statement,
+    )
+    branch_bound = [
+        name
+        for name in _scope_bound_names([*statement.body, *statement.orelse])
+        if name in state.local_names
+    ]
+    if any(name in branch_bound for name in _loaded_names([statement.test])):
+        # The branches rebind what the test reads; its dirt after the ``if``
+        # no longer describes the choice that was made.
+        test_dirt: ast.expr = ast.Constant(True)
+    else:
+        test_dirt = _dirty_expr_for_value(statement.test, state.dirty_by_name, state.local_names)
+    body_state = state.child(dirty_by_name=dict(state.dirty_by_name))
+    orelse_state = state.child(dirty_by_name=dict(state.dirty_by_name))
+    body = _lower_block(statement.body, state=body_state)
+    orelse = _lower_block(statement.orelse, state=orelse_state)
+    if test_bindings:
+        body = [*copy.deepcopy(test_bindings), *body]
+        orelse = [*copy.deepcopy(test_bindings), *orelse]
+    # Either branch may have run: a name keeps every dirt it could have.
+    _merge_branch_dirt(
+        state.dirty_by_name,
+        [body_state.dirty_by_name, orelse_state.dirty_by_name],
+        local_names=state.local_names,
+    )
     lowered = ast.If(
         test=copy.deepcopy(statement.test),
         body=body or [ast.Pass()],
         orelse=orelse,
     )
-    return [copy_reason_location(lowered, statement)]
+    # Which branch ran is itself an input: a name bound under the test is
+    # dirty whenever the test is.
+    control_pairs: list[tuple[str, ast.expr]] = []
+    if not _is_false_expr(test_dirt):
+        for name in branch_bound:
+            name_dirt = _dirt_for_name(name, state.dirty_by_name, state.local_names)
+            if name_dirt is not None:
+                control_pairs.append((name, _or_expression([name_dirt, copy.deepcopy(test_dirt)])))
+    return [
+        copy_reason_location(lowered, statement),
+        *_record_bindings(control_pairs, state=state, reason=statement),
+    ]
 
 
 def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list[ast.stmt]:
@@ -704,8 +825,14 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
                 module_name=state.module_name,
                 suggested_fix="remove_as_or_use_plain_context_manager",
             )
+        context_dirt = _dirty_expr_for_value(item.context_expr, state.dirty_by_name, state.local_names)
+        as_pairs = [
+            *_walrus_dirt_pairs(item.context_expr, state=state),
+            *_target_dirt_pairs(item.optional_vars, None, context_dirt, state=state),
+        ]
+        as_bindings = _record_bindings(as_pairs, state=state, reason=statement)
         lowered = copy.deepcopy(statement)
-        lowered.body = _lower_block(statement.body, state=state)
+        lowered.body = [*as_bindings, *_lower_block(statement.body, state=state)]
         return [copy_reason_location(lowered, statement)]
     if not isinstance(item.context_expr, ast.Call):
         raise error_from_node(
@@ -737,6 +864,7 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
     )
     container_ctx_name = _context_name_for_slot(slot_index)
     container_handle_name = f"{container_ctx_name}_h"
+    pre_body_dirt = dict(state.dirty_by_name)
     child_state = state.child(context_name=container_ctx_name)
     lowered_body = _lower_block(statement.body, state=child_state)
     call_name = _call_name(context_expr)
@@ -745,29 +873,14 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
     dirty_keywords: list[ast.keyword] = []
     extra_dirty_keywords: list[ast.keyword] = []
     if param_names is not None:
-        for param_name, arg in zip(param_names, context_expr.args):
-            dirty_keywords.append(
-                ast.keyword(
-                    arg=param_name,
-                    value=_dirty_expr_for_value(arg, state.dirty_by_name),
-                )
-            )
-        for keyword in context_expr.keywords:
-            if keyword.arg is None:
-                continue
-            dirty_keywords.append(
-                ast.keyword(
-                    arg=keyword.arg,
-                    value=_dirty_expr_for_value(keyword.value, state.dirty_by_name),
-                )
-            )
+        dirty_keywords = _param_dirty_keywords(context_expr, param_names, state=state)
     else:
         extra_dirty_keywords = [
             ast.keyword(arg="_pyr_param_names", value=ast.Constant(None)),
             ast.keyword(
                 arg="_pyr_args_dirty",
                 value=ast.Tuple(
-                    elts=[_dirty_expr_for_value(arg, state.dirty_by_name) for arg in context_expr.args],
+                    elts=[_dirty_expr_for_value(arg, state.dirty_by_name, state.local_names) for arg in context_expr.args],
                     ctx=ast.Load(),
                 ),
             ),
@@ -776,7 +889,7 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
                 value=ast.Dict(
                     keys=[ast.Constant(keyword.arg) for keyword in context_expr.keywords if keyword.arg is not None],
                     values=[
-                        _dirty_expr_for_value(keyword.value, state.dirty_by_name)
+                        _dirty_expr_for_value(keyword.value, state.dirty_by_name, state.local_names)
                         for keyword in context_expr.keywords
                         if keyword.arg is not None
                     ],
@@ -827,8 +940,8 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
     )
     guard = _or_expression(
         [
-            _dirty_expr_for_value(context_expr, state.dirty_by_name),
-            _dirty_expr_for_statements(statement.body, state.dirty_by_name),
+            _dirty_expr_for_value(context_expr, state.dirty_by_name, state.local_names),
+            _dirty_expr_for_statements(statement.body, pre_body_dirt, state.local_names),
             ast.Call(
                 func=ast.Attribute(
                     value=state.context_ref(),
@@ -876,6 +989,7 @@ def _lower_mount_with(
         )
 
     mount_ctx_name = _context_name_for_slot(slot_index)
+    pre_body_dirt = dict(state.dirty_by_name)
     child_state = state.child(context_name=mount_ctx_name)
     lowered_body = _lower_block(statement.body, state=child_state)
     directive_with = ast.With(
@@ -904,8 +1018,8 @@ def _lower_mount_with(
     )
     guard = _or_expression(
         [
-            _dirty_expr_for_value(call, state.dirty_by_name),
-            _dirty_expr_for_statements(statement.body, state.dirty_by_name),
+            _dirty_expr_for_value(call, state.dirty_by_name, state.local_names),
+            _dirty_expr_for_statements(statement.body, pre_body_dirt, state.local_names),
             ast.Call(
                 func=ast.Attribute(
                     value=state.context_ref(),
@@ -951,6 +1065,7 @@ def _lower_app_context_override_with(
         )
 
     override_ctx_name = _context_name_for_slot(slot_index)
+    pre_body_dirt = dict(state.dirty_by_name)
     child_state = state.child(context_name=override_ctx_name)
     lowered_body = _lower_block(statement.body, state=child_state)
     keys_tuple = ast.Tuple(elts=[copy.deepcopy(key) for key in keys], ctx=ast.Load())
@@ -977,8 +1092,8 @@ def _lower_app_context_override_with(
     )
     guard = _or_expression(
         [
-            _dirty_expr_for_value(call, state.dirty_by_name),
-            _dirty_expr_for_statements(statement.body, state.dirty_by_name),
+            _dirty_expr_for_value(call, state.dirty_by_name, state.local_names),
+            _dirty_expr_for_statements(statement.body, pre_body_dirt, state.local_names),
             ast.Call(
                 func=ast.Attribute(
                     value=state.context_ref(),
@@ -1050,9 +1165,9 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
     )
     item_guard = _or_expression(
         [
-            _dirty_expr_for_value(iter_call.args[0], state.dirty_by_name),
-            _dirty_expr_for_value(key_arg, state.dirty_by_name),
-            _dirty_expr_for_statements(statement.body, loop_dirty_by_name),
+            _dirty_expr_for_value(iter_call.args[0], state.dirty_by_name, state.local_names),
+            _dirty_expr_for_value(key_arg, state.dirty_by_name, state.local_names),
+            _dirty_expr_for_statements(statement.body, loop_dirty_by_name, state.local_names),
             ast.Call(
                 func=ast.Attribute(
                     value=ast.Name(id=item_ctx_name, ctx=ast.Load()),
@@ -1106,9 +1221,14 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
     )
     guard = _or_expression(
         [
-            _dirty_expr_for_value(iter_call.args[0], state.dirty_by_name),
-            _dirty_expr_for_value(key_arg, state.dirty_by_name),
-            _dirty_expr_for_statements(statement.body, state.dirty_by_name),
+            _dirty_expr_for_value(iter_call.args[0], state.dirty_by_name, state.local_names),
+            _dirty_expr_for_value(key_arg, state.dirty_by_name, state.local_names),
+            _dirty_expr_for_statements(
+                statement.body,
+                state.dirty_by_name,
+                state.local_names,
+                also_bound=tuple(_bound_names(statement.target)),
+            ),
             ast.Call(
                 func=ast.Attribute(
                     value=state.context_ref(),
@@ -1125,7 +1245,7 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
         items=[
             ast.withitem(
                 context_expr=ast.Call(
-                    func=ast.Name(id="__pyr_keyed_loop_scope", ctx=ast.Load()),
+                    func=_support_reference("__pyr_keyed_loop_scope", in_class_scope=state.in_class_scope),
                     args=[loop_for.iter],
                     keywords=[],
                 ),
@@ -1141,7 +1261,7 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
 
 def _lower_assign(statement: ast.Assign, *, state: _LoweringState) -> list[ast.stmt]:
     if len(statement.targets) != 1:
-        return [copy.deepcopy(statement)]
+        return _lower_plain_assign(statement, state=state)
 
     target = statement.targets[0]
     if _contains_slot_expr_call(statement.value, state=state):
@@ -1157,23 +1277,39 @@ def _lower_assign(statement: ast.Assign, *, state: _LoweringState) -> list[ast.s
     if isinstance(statement.value, ast.Call) and _is_slotted_helper_call(statement.value, state=state):
         return _lower_slotted_assign(statement, target=target, call=statement.value, state=state)
 
-    lowered = [copy.deepcopy(statement)]
-    if isinstance(target, ast.Name):
-        dirty_expr = _dirty_expr_for_value(statement.value, state.dirty_by_name)
-        lowered.append(
-            copy_reason_location(
-                ast.Assign(
-                    targets=[_dm_bind_store_target(target.id)],
-                    value=dirty_expr,
-                ),
-                statement,
-            )
-        )
-        state.dirty_by_name[target.id] = _dm_bind_attr(target.id)
-        _update_callable_kind_from_assignment(target, statement.value, state=state)
+    _update_callable_kind_from_assignment(target, statement.value, state=state)
+    return _lower_plain_assign(statement, state=state)
 
+
+def _lower_plain_assign(statement: ast.Assign, *, state: _LoweringState) -> list[ast.stmt]:
+    value_dirt = _dirty_expr_for_value(statement.value, state.dirty_by_name, state.local_names)
+    pairs: list[tuple[str, ast.expr]] = []
+    for target in statement.targets:
+        pairs.extend(_target_dirt_pairs(target, statement.value, value_dirt, state=state))
+    lowered: list[ast.stmt] = [copy.deepcopy(statement)]
     ast.copy_location(lowered[0], statement)
+    lowered.extend(_record_bindings(pairs, state=state, reason=statement))
     return lowered
+
+
+def _lower_aug_assign(statement: ast.AugAssign, *, state: _LoweringState) -> list[ast.stmt]:
+    value_dirt = _dirty_expr_for_value(statement.value, state.dirty_by_name, state.local_names)
+    if isinstance(statement.target, ast.Name):
+        pairs = [
+            (
+                statement.target.id,
+                _or_expression(
+                    [
+                        _dirt_for_name(statement.target.id, state.dirty_by_name, state.local_names)
+                        or ast.Constant(False),
+                        value_dirt,
+                    ]
+                ),
+            )
+        ]
+    else:
+        pairs = _target_dirt_pairs(statement.target, None, value_dirt, state=state)
+    return [copy.deepcopy(statement), *_record_bindings(pairs, state=state, reason=statement)]
 
 
 def _lower_ann_assign(statement: ast.AnnAssign, *, state: _LoweringState) -> list[ast.stmt]:
@@ -1419,7 +1555,7 @@ def _transform_slot_expr(
                 values=[pair[1] for pair in value_pairs],
             ),
         )
-    return (copy.deepcopy(value), _dirty_expr_for_value(value, state.dirty_by_name))
+    return (copy.deepcopy(value), _dirty_expr_for_value(value, state.dirty_by_name, state.local_names))
 
 
 def _extract_slot_expr_call_site(
@@ -1437,7 +1573,10 @@ def _extract_slot_expr_call_site(
         for keyword in call.keywords
     ]
     call_index = state.next_call_site_id(reason=call)
-    call_id = f"v{call_index}"
+    # The runtime matches evaluator lambda parameters to call ids by name.
+    # The compiler-reserved prefix keeps them from capturing user names, and
+    # the trailing dunder keeps class bodies from mangling the parameters.
+    call_id = f"__pyr_v{call_index}__"
     _slot_index, slot_id_expr, slot_setup = state.next_slot_id(reason=call)
     dependency_names = tuple(existing.call_id for existing in call_sites)
     call_sites.append(
@@ -1462,8 +1601,17 @@ def _extract_slot_expr_call_site(
                 dependency_names,
                 ast.Call(
                     func=_support_reference("__pyr_slot_params_dirt", in_class_scope=state.in_class_scope),
-                    args=[pair[1] for pair in arg_pairs],
-                    keywords=[ast.keyword(arg=arg, value=dirty_expr) for arg, _value, dirty_expr in kw_pairs],
+                    args=[
+                        _spread_positional_dirt(value_expr, dirty_expr)
+                        for value_expr, dirty_expr in arg_pairs
+                    ],
+                    keywords=[
+                        ast.keyword(
+                            arg=arg,
+                            value=dirty_expr if arg is not None else _spread_keyword_dirt(value_expr, dirty_expr),
+                        )
+                        for arg, value_expr, dirty_expr in kw_pairs
+                    ],
                 ),
             ),
         )
@@ -1472,6 +1620,39 @@ def _extract_slot_expr_call_site(
     return (
         ast.Call(func=ast.Attribute(value=copy.deepcopy(evaluator_ref), attr="eval", ctx=ast.Load()), args=[], keywords=[]),
         ast.Call(func=ast.Attribute(value=evaluator_ref, attr="dirty", ctx=ast.Load()), args=[], keywords=[]),
+    )
+
+
+def _spread_positional_dirt(value_expr: ast.expr, dirty_expr: ast.expr) -> ast.expr:
+    """Give every element of ``*items`` its own dirt slot.
+
+    The runtime pairs dirt with arguments by position, so one flag for a
+    spread would shift every later argument onto the wrong flag.
+    """
+    if not isinstance(value_expr, ast.Starred):
+        return dirty_expr
+    return ast.Starred(
+        value=ast.ListComp(
+            elt=dirty_expr,
+            generators=[
+                ast.comprehension(
+                    target=ast.Name(id="__pyr_spread_item", ctx=ast.Store()),
+                    iter=copy.deepcopy(value_expr.value),
+                    ifs=[],
+                    is_async=0,
+                )
+            ],
+        ),
+        ctx=ast.Load(),
+    )
+
+
+def _spread_keyword_dirt(value_expr: ast.expr, dirty_expr: ast.expr) -> ast.expr:
+    """Dirt for ``**mapping``: the same keys, each carrying the mapping's dirt."""
+    return ast.Call(
+        func=ast.Attribute(value=ast.Name(id="dict", ctx=ast.Load()), attr="fromkeys", ctx=ast.Load()),
+        args=[copy.deepcopy(value_expr), dirty_expr],
+        keywords=[],
     )
 
 
@@ -1597,43 +1778,20 @@ def _lower_component_expr_call(
         )
 
     param_names = state.component_param_names.get(call_name)
-
-    if any(keyword.arg is None for keyword in call.keywords):
-        raise error_from_node(
-            statement,
-            code="PYR-E-PHASE5-COMPONENT-CALL",
-            message="Phase 05 does not yet lower starred keyword component calls",
-            module_name=state.module_name,
-            suggested_fix="use_explicit_component_arguments",
-        )
+    event_param_names = state.component_event_params.get(call_name, frozenset())
 
     _slot_index, slot_name, slot_setup = state.next_slot_id(reason=statement)
     dirty_keywords: list[ast.keyword] = []
     extra_dirty_keywords: list[ast.keyword] = []
     if param_names is not None:
-        for param_name, arg in zip(param_names, call.args):
-            dirty_keywords.append(
-                ast.keyword(
-                    arg=param_name,
-                    value=_dirty_expr_for_value(arg, state.dirty_by_name),
-                )
-            )
-        for keyword in call.keywords:
-            if keyword.arg is None:
-                continue
-            dirty_keywords.append(
-                ast.keyword(
-                    arg=keyword.arg,
-                    value=_dirty_expr_for_value(keyword.value, state.dirty_by_name),
-                )
-            )
+        dirty_keywords = _param_dirty_keywords(call, param_names, state=state)
     else:
         extra_dirty_keywords = [
             ast.keyword(arg="_pyr_param_names", value=ast.Constant(None)),
             ast.keyword(
                 arg="_pyr_args_dirty",
                 value=ast.Tuple(
-                    elts=[_dirty_expr_for_value(arg, state.dirty_by_name) for arg in call.args],
+                    elts=[_dirty_expr_for_value(arg, state.dirty_by_name, state.local_names) for arg in call.args],
                     ctx=ast.Load(),
                 ),
             ),
@@ -1642,7 +1800,7 @@ def _lower_component_expr_call(
                 value=ast.Dict(
                     keys=[ast.Constant(keyword.arg) for keyword in call.keywords if keyword.arg is not None],
                     values=[
-                        _dirty_expr_for_value(keyword.value, state.dirty_by_name)
+                        _dirty_expr_for_value(keyword.value, state.dirty_by_name, state.local_names)
                         for keyword in call.keywords
                         if keyword.arg is not None
                     ],
@@ -1650,7 +1808,6 @@ def _lower_component_expr_call(
             ),
         ]
 
-    event_param_names = state.component_event_params.get(call_name, frozenset())
     event_slot_setup, lowered_args, lowered_keywords = _lower_eventful_call_arguments(
         args=list(call.args),
         keywords=list(call.keywords),
@@ -1683,9 +1840,9 @@ def _lower_component_expr_call(
     )
     guard = _or_expression(
         [
-            _dirty_expr_for_value(call.func, state.dirty_by_name),
-            *[_dirty_expr_for_value(arg, state.dirty_by_name) for arg in call.args],
-            *[_dirty_expr_for_value(keyword.value, state.dirty_by_name) for keyword in call.keywords],
+            _dirty_expr_for_value(call.func, state.dirty_by_name, state.local_names),
+            *[_dirty_expr_for_value(arg, state.dirty_by_name, state.local_names) for arg in call.args],
+            *[_dirty_expr_for_value(keyword.value, state.dirty_by_name, state.local_names) for keyword in call.keywords],
             ast.Call(
                 func=ast.Attribute(
                     value=state.context_ref(),
@@ -1699,6 +1856,47 @@ def _lower_component_expr_call(
     )
     lowered = ast.If(test=guard, body=[component_call], orelse=_retain_slot(state, slot_name))
     return [*slot_setup, *event_slot_setup, copy_reason_location(lowered, statement)]
+
+
+def _param_dirty_keywords(
+    call: ast.Call,
+    param_names: tuple[str, ...],
+    *,
+    state: _LoweringState,
+) -> list[ast.keyword]:
+    """Map each argument's dirt onto the parameter it fills.
+
+    From the first ``*args`` on, positions are only known at run time, and
+    ``**kwargs`` can fill any parameter, so every parameter not given
+    explicitly takes the dirt of all spread arguments.
+    """
+    dirty_keywords: list[ast.keyword] = []
+    covered: set[str] = set()
+    spread_dirt: list[ast.expr] = []
+    # Surplus positionals go to ``*args``; they must not land on a
+    # keyword-only name that is also passed by keyword.
+    keyword_names = {keyword.arg for keyword in call.keywords if keyword.arg is not None}
+    for index, arg in enumerate(call.args):
+        arg_dirt = _dirty_expr_for_value(arg, state.dirty_by_name, state.local_names)
+        if spread_dirt or isinstance(arg, ast.Starred):
+            spread_dirt.append(arg_dirt)
+            continue
+        if index < len(param_names) and param_names[index] not in keyword_names:
+            covered.add(param_names[index])
+            dirty_keywords.append(ast.keyword(arg=param_names[index], value=arg_dirt))
+    for keyword in call.keywords:
+        keyword_dirt = _dirty_expr_for_value(keyword.value, state.dirty_by_name, state.local_names)
+        if keyword.arg is None:
+            spread_dirt.append(keyword_dirt)
+            continue
+        covered.add(keyword.arg)
+        dirty_keywords.append(ast.keyword(arg=keyword.arg, value=keyword_dirt))
+    if spread_dirt:
+        merged = _or_expression(spread_dirt)
+        for param_name in param_names:
+            if param_name not in covered:
+                dirty_keywords.append(ast.keyword(arg=param_name, value=copy.deepcopy(merged)))
+    return dirty_keywords
 
 
 def _retain_slot(state: _LoweringState, slot_name: ast.expr) -> list[ast.stmt]:
@@ -1871,17 +2069,23 @@ def _private_args_for_component(
             kwarg=ast.arg(arg="kwds"),
             defaults=[],
         )
-        if method_kind in {"instance", "class"} and original.args.args:
-            args.args = [copy.deepcopy(original.args.args[0]), ctx_arg, dirty_arg]
+        positional = [*original.args.posonlyargs, *original.args.args]
+        if method_kind in {"instance", "class"} and positional:
+            args.args = [copy.deepcopy(positional[0]), ctx_arg, dirty_arg]
         else:
             args.args = [ctx_arg, dirty_arg]
         return args
 
     args = copy.deepcopy(original.args)
-    if method_kind in {"instance", "class"} and args.args:
-        args.args = [args.args[0], ctx_arg, dirty_arg, *args.args[1:]]
+    # Insert after the receiver, at the head of whichever positional list
+    # holds it. Defaults align from the end, so they stay on their names.
+    has_receiver = method_kind in {"instance", "class"} and bool(args.posonlyargs or args.args)
+    if args.posonlyargs:
+        head = args.posonlyargs[:1] if has_receiver else []
+        args.posonlyargs = [*head, ctx_arg, dirty_arg, *args.posonlyargs[len(head):]]
     else:
-        args.args = [ctx_arg, dirty_arg, *args.args]
+        head = args.args[:1] if has_receiver else []
+        args.args = [*head, ctx_arg, dirty_arg, *args.args[len(head):]]
     return args
 
 
@@ -1953,14 +2157,9 @@ def _initial_dirty_map(
     *,
     qual_prefix: str,
 ) -> dict[str, ast.expr]:
-    method_kind = _method_kind(component, qual_prefix=qual_prefix)
-    args = list(component.args.args)
-    if method_kind in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*component.args.posonlyargs, *args, *component.args.kwonlyargs]
     return {
         argument.arg: _dm_bind_attr(argument.arg)
-        for argument in source_args
+        for argument in _source_parameters(component, qual_prefix=qual_prefix)
     }
 
 
@@ -2013,12 +2212,7 @@ def _runtime_global_name(name: str) -> ast.Subscript:
 
 def _component_parameter_names(component: ComponentTransformPlan) -> tuple[str, ...]:
     qual_prefix = component.public_name.rpartition(".")[0]
-    node = component.node
-    args = list(node.args.args)
-    if _method_kind(node, qual_prefix=qual_prefix) in {"instance", "class"} and args:
-        args = args[1:]
-    source_args = [*node.args.posonlyargs, *args, *node.args.kwonlyargs]
-    return tuple(argument.arg for argument in source_args)
+    return _function_parameter_names(component.node, qual_prefix=qual_prefix)
 
 
 def _parameter_callable_kinds(component: ast.FunctionDef) -> dict[str, str]:
@@ -2065,51 +2259,348 @@ def _collect_legacy_container_names(module_ast: ast.Module) -> set[str]:
     return names
 
 
-def _dirty_expr_for_value(value: ast.AST, dirty_by_name: dict[str, ast.expr]) -> ast.expr:
+def _dirty_expr_for_value(
+    value: ast.AST,
+    dirty_by_name: dict[str, ast.expr],
+    local_names: frozenset[str],
+) -> ast.expr:
     if isinstance(value, ast.Tuple):
         return ast.Tuple(
-            elts=[_dirty_expr_for_value(element, dirty_by_name) for element in value.elts],
+            elts=[_dirty_expr_for_value(element, dirty_by_name, local_names) for element in value.elts],
             ctx=ast.Load(),
         )
     if isinstance(value, ast.List):
         return ast.List(
-            elts=[_dirty_expr_for_value(element, dirty_by_name) for element in value.elts],
+            elts=[_dirty_expr_for_value(element, dirty_by_name, local_names) for element in value.elts],
             ctx=ast.Load(),
         )
     if isinstance(value, ast.Dict):
         return ast.Dict(
             keys=[copy.deepcopy(key) if key is not None else None for key in value.keys],
-            values=[_dirty_expr_for_value(element, dirty_by_name) for element in value.values],
+            values=[_dirty_expr_for_value(element, dirty_by_name, local_names) for element in value.values],
         )
-    dirty_parts: list[ast.expr] = []
-    seen_names: set[str] = set()
-    for node in ast.walk(value):
-        if not isinstance(node, ast.Name):
-            continue
-        dirty_expr = dirty_by_name.get(node.id)
-        if dirty_expr is None or node.id in seen_names:
-            continue
-        seen_names.add(node.id)
-        dirty_parts.append(copy.deepcopy(dirty_expr))
-    return _or_expression(dirty_parts)
+    return _dirty_expr_for_names(_loaded_names([value]), dirty_by_name, local_names)
 
 
 def _dirty_expr_for_statements(
     statements: list[ast.stmt],
     dirty_by_name: dict[str, ast.expr],
+    local_names: frozenset[str],
+    *,
+    also_bound: tuple[str, ...] = (),
+) -> ast.expr:
+    # Names the block binds itself take their dirt from what it reads, so
+    # only the ones already tracked outside the block contribute.
+    bound_inside = {*_scope_bound_names(statements), *also_bound} - set(dirty_by_name)
+    names = [name for name in _loaded_names(statements) if name not in bound_inside]
+    return _dirty_expr_for_names(names, dirty_by_name, local_names)
+
+
+def _dirty_expr_for_names(
+    names: list[str],
+    dirty_by_name: dict[str, ast.expr],
+    local_names: frozenset[str],
 ) -> ast.expr:
     dirty_parts: list[ast.expr] = []
-    seen_names: set[str] = set()
-    for statement in statements:
-        for node in ast.walk(statement):
-            if not isinstance(node, ast.Name):
-                continue
-            dirty_expr = dirty_by_name.get(node.id)
-            if dirty_expr is None or node.id in seen_names:
-                continue
-            seen_names.add(node.id)
-            dirty_parts.append(copy.deepcopy(dirty_expr))
+    for name in names:
+        dirty_expr = _dirt_for_name(name, dirty_by_name, local_names)
+        if dirty_expr is not None:
+            dirty_parts.append(dirty_expr)
     return _or_expression(dirty_parts)
+
+
+def _loaded_names(nodes: list[ast.AST]) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for root in nodes:
+        for node in ast.walk(root):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in seen:
+                seen.add(node.id)
+                names.append(node.id)
+    return names
+
+
+def _dirt_for_name(
+    name: str,
+    dirty_by_name: dict[str, ast.expr],
+    local_names: frozenset[str],
+) -> ast.expr | None:
+    dirty_expr = dirty_by_name.get(name)
+    if dirty_expr is not None:
+        return copy.deepcopy(dirty_expr)
+    if name in local_names:
+        return _unknown_local_dirt(name)
+    return None
+
+
+def _unknown_local_dirt(name: str) -> ast.expr:
+    # ``__pyr_dm.bind.<name>`` reads as True until something records it;
+    # private names raise instead, so they are plainly dirty.
+    if name.startswith("_"):
+        return ast.Constant(True)
+    return _dm_bind_attr(name)
+
+
+def _record_bindings(
+    pairs: list[tuple[str, ast.expr]],
+    *,
+    state: _LoweringState,
+    reason: ast.AST,
+) -> list[ast.stmt]:
+    """Store the dirt of freshly bound names in ``__pyr_dm.bind``.
+
+    Several names are stored by one tuple assignment so every dirt value is
+    read before any of them is overwritten (``x, y = y, x``).
+    """
+    if not pairs:
+        return []
+    for name, _dirty_expr in pairs:
+        state.dirty_by_name[name] = _dm_bind_attr(name)
+    if len(pairs) == 1:
+        name, dirty_expr = pairs[0]
+        binding = ast.Assign(targets=[_dm_bind_store_target(name)], value=dirty_expr)
+    else:
+        binding = ast.Assign(
+            targets=[
+                ast.Tuple(
+                    elts=[_dm_bind_store_target(name) for name, _dirty_expr in pairs],
+                    ctx=ast.Store(),
+                )
+            ],
+            value=ast.Tuple(elts=[dirty_expr for _name, dirty_expr in pairs], ctx=ast.Load()),
+        )
+    return [copy_reason_location(binding, reason)]
+
+
+def _target_dirt_pairs(
+    target: ast.expr,
+    value: ast.expr | None,
+    value_dirt: ast.expr,
+    *,
+    state: _LoweringState,
+) -> list[tuple[str, ast.expr]]:
+    if isinstance(target, ast.Name):
+        return [(target.id, copy.deepcopy(value_dirt))]
+    if isinstance(target, ast.Starred):
+        return _target_dirt_pairs(target.value, None, value_dirt, state=state)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if (
+            isinstance(value, (ast.Tuple, ast.List))
+            and len(value.elts) == len(target.elts)
+            and not any(isinstance(node, ast.Starred) for node in [*target.elts, *value.elts])
+        ):
+            pairs: list[tuple[str, ast.expr]] = []
+            for element_target, element_value in zip(target.elts, value.elts):
+                pairs.extend(
+                    _target_dirt_pairs(
+                        element_target,
+                        element_value,
+                        _dirty_expr_for_value(element_value, state.dirty_by_name, state.local_names),
+                        state=state,
+                    )
+                )
+            return pairs
+        pairs = []
+        for element_target in target.elts:
+            pairs.extend(_target_dirt_pairs(element_target, None, value_dirt, state=state))
+        return pairs
+    if isinstance(target, (ast.Attribute, ast.Subscript)):
+        # Storing into an object changes the local that holds it.
+        root = target
+        parts: list[ast.expr] = [value_dirt]
+        while isinstance(root, (ast.Attribute, ast.Subscript)):
+            if isinstance(root, ast.Subscript):
+                parts.append(_dirty_expr_for_value(root.slice, state.dirty_by_name, state.local_names))
+            root = root.value
+        if not isinstance(root, ast.Name) or root.id not in state.local_names:
+            return []
+        root_dirt = _dirt_for_name(root.id, state.dirty_by_name, state.local_names) or ast.Constant(False)
+        return [(root.id, _or_expression([root_dirt, *[copy.deepcopy(part) for part in parts]]))]
+    return []
+
+
+def _walrus_dirt_pairs(node: ast.AST, *, state: _LoweringState) -> list[tuple[str, ast.expr]]:
+    pairs: list[tuple[str, ast.expr]] = []
+    for named in _scope_walrus_nodes(node):
+        if isinstance(named.target, ast.Name):
+            pairs.append(
+                (
+                    named.target.id,
+                    _dirty_expr_for_value(named.value, state.dirty_by_name, state.local_names),
+                )
+            )
+    return pairs
+
+
+def _scope_walrus_nodes(node: ast.AST) -> list[ast.NamedExpr]:
+    found: list[ast.NamedExpr] = []
+    pending: list[ast.AST] = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, ast.NamedExpr):
+            found.append(current)
+        for child in ast.iter_child_nodes(current):
+            if isinstance(child, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(current, (ast.If, ast.With, ast.For)) and isinstance(child, ast.stmt):
+                continue
+            pending.append(child)
+    found.reverse()
+    return found
+
+
+def _merge_branch_dirt(
+    target: dict[str, ast.expr],
+    branches: list[dict[str, ast.expr]],
+    *,
+    local_names: frozenset[str],
+) -> None:
+    names: list[str] = []
+    for branch in branches:
+        for name in branch:
+            if name not in names:
+                names.append(name)
+    for name in names:
+        candidates: list[ast.expr] = []
+        dumps: list[str] = []
+        for branch in branches:
+            candidate = branch.get(name)
+            if candidate is None:
+                candidate = _unknown_local_dirt(name) if name in local_names else ast.Constant(True)
+            dumped = ast.dump(candidate)
+            if dumped not in dumps:
+                dumps.append(dumped)
+                candidates.append(candidate)
+        if len(candidates) == 1:
+            target[name] = candidates[0]
+        elif any(_is_true_expr(candidate) for candidate in candidates):
+            target[name] = ast.Constant(True)
+        else:
+            target[name] = _or_expression([copy.deepcopy(candidate) for candidate in candidates])
+
+
+def _closure_dirty_expr(
+    definition: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+    *,
+    state: _LoweringState,
+) -> ast.expr:
+    own_names: set[str] = {definition.name}
+    if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        arguments = definition.args
+        own_names.update(
+            argument.arg
+            for argument in [
+                *arguments.posonlyargs,
+                *arguments.args,
+                *arguments.kwonlyargs,
+                *([arguments.vararg] if arguments.vararg is not None else []),
+                *([arguments.kwarg] if arguments.kwarg is not None else []),
+            ]
+        )
+    own_names.update(_scope_bound_names(definition.body))
+    free_names = [name for name in _loaded_names([definition]) if name not in own_names]
+    return _dirty_expr_for_names(free_names, state.dirty_by_name, state.local_names)
+
+
+class _ScopeBinderCollector(ast.NodeVisitor):
+    """Collect the names a block binds in its own function scope."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = []
+        self.declared_outside: set[str] = set()
+
+    def _add(self, name: str) -> None:
+        if name not in self.names:
+            self.names.append(name)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self._add(node.id)
+
+    def _visit_definition_header(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self._add(node.name)
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for default in [*node.args.defaults, *[d for d in node.args.kw_defaults if d is not None]]:
+            self.visit(default)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_definition_header(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_definition_header(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._add(node.name)
+        for expression in [*node.decorator_list, *node.bases, *[keyword.value for keyword in node.keywords]]:
+            self.visit(expression)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        for default in [*node.args.defaults, *[d for d in node.args.kw_defaults if d is not None]]:
+            self.visit(default)
+
+    def _visit_comprehension(self, node: ast.AST) -> None:
+        # Comprehension variables are private; only walrus targets leak.
+        for named in _scope_walrus_nodes(node):
+            if isinstance(named.target, ast.Name):
+                self._add(named.target.id)
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension(node)
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        self._visit_comprehension(node)
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension(node)
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension(node)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self._add(alias.asname or alias.name.split(".")[0])
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        for alias in node.names:
+            if alias.name != "*":
+                self._add(alias.asname or alias.name)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.name is not None:
+            self._add(node.name)
+        self.generic_visit(node)
+
+    def visit_Global(self, node: ast.Global) -> None:
+        self.declared_outside.update(node.names)
+
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+        self.declared_outside.update(node.names)
+
+
+def _scope_bound_names(statements: list[ast.stmt]) -> list[str]:
+    collector = _ScopeBinderCollector()
+    for statement in statements:
+        collector.visit(statement)
+    return [name for name in collector.names if name not in collector.declared_outside]
+
+
+def _component_local_names(component: ast.FunctionDef, *, qual_prefix: str) -> frozenset[str]:
+    arguments = component.args
+    # The receiver is the component's identity, not a reactive input.
+    names = {
+        argument.arg
+        for argument in [
+            *_source_parameters(component, qual_prefix=qual_prefix),
+            *([arguments.vararg] if arguments.vararg is not None else []),
+            *([arguments.kwarg] if arguments.kwarg is not None else []),
+        ]
+    }
+    collector = _ScopeBinderCollector()
+    for statement in component.body:
+        collector.visit(statement)
+    names.update(collector.names)
+    return frozenset(names - collector.declared_outside)
 
 
 def _event_handler_expression(
@@ -2129,7 +2620,7 @@ def _event_handler_expression(
         keywords=[
             ast.keyword(
                 arg="dirty",
-                value=_dirty_expr_for_value(callback, state.dirty_by_name),
+                value=_dirty_expr_for_value(callback, state.dirty_by_name, state.local_names),
             ),
             ast.keyword(arg="callback", value=copy.deepcopy(callback)),
         ],
@@ -2347,6 +2838,10 @@ def _is_false_expr(expression: ast.expr) -> bool:
     return isinstance(expression, ast.Constant) and expression.value is False
 
 
+def _is_true_expr(expression: ast.expr) -> bool:
+    return isinstance(expression, ast.Constant) and expression.value is True
+
+
 def _is_none_literal(expression: ast.AST) -> bool:
     return isinstance(expression, ast.Constant) and expression.value is None
 
@@ -2460,28 +2955,50 @@ def _collect_mount_helper_names(module_ast: ast.Module) -> set[str]:
 
 def _collect_imported_annotated_symbols(
     module_ast: ast.Module,
+    *,
+    package: str | None = None,
 ) -> tuple[set[str], set[str], dict[str, tuple[str, ...]], dict[str, frozenset[str]], dict[str, str]]:
-    slotted_names: set[str] = set()
-    component_names: set[str] = set()
-    component_param_names: dict[str, tuple[str, ...]] = {}
-    component_event_params: dict[str, frozenset[str]] = {}
-    return_kinds: dict[str, str] = {}
+    collected = _ImportedSymbols()
 
     # Manifest enumeration must not realize unused lazy definitions. Include
     # member-value references and nested bodies, not just direct call targets.
     referenced_members: dict[str, set[str]] = {}
+    referenced_chains: set[str] = set()
     for node in ast.walk(module_ast):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             referenced_members.setdefault(node.value.id, set()).add(node.attr)
+        if isinstance(node, ast.Attribute):
+            chain = _call_qualified_name(node)
+            if chain is not None:
+                referenced_chains.add(chain)
 
+    chain_roots = {chain.partition(".")[0] for chain in referenced_chains}
+    imported_modules: dict[str, Any] = {}
     for statement in module_ast.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                # Import only what the module reaches through attributes.
+                if (alias.asname or alias.name.split(".")[0]) not in chain_roots:
+                    continue
+                if alias.asname is not None:
+                    imported = _import_module_or_none(alias.name)
+                    local_name = alias.asname
+                else:
+                    # ``import a.b`` binds ``a``; ``a.b.c`` is reached through it.
+                    if _import_module_or_none(alias.name) is None:
+                        continue
+                    local_name = alias.name.split(".")[0]
+                    imported = _import_module_or_none(local_name)
+                if imported is not None:
+                    imported_modules[local_name] = imported
+            continue
         if not isinstance(statement, ast.ImportFrom):
             continue
-        if statement.level != 0 or statement.module is None:
+        source_module = _resolve_import_from_module(statement, package=package)
+        if source_module is None:
             continue
-        try:
-            imported_module = importlib.import_module(statement.module)
-        except Exception:
+        imported_module = _import_module_or_none(source_module)
+        if imported_module is None:
             continue
 
         for alias in statement.names:
@@ -2489,127 +3006,209 @@ def _collect_imported_annotated_symbols(
                 continue
             imported_value = getattr(imported_module, alias.name, None)
             if imported_value is None:
+                # ``from pkg import submodule`` imports the submodule.
+                imported_value = _import_module_or_none(f"{source_module}.{alias.name}")
+            if imported_value is None:
                 continue
 
             local_name = alias.asname or alias.name
-            resolved_hints = _resolve_runtime_type_hints(imported_value)
-            if getattr(imported_value, "_pyrolyze_slotted", False) or _is_slot_backed_imported_helper(
+            if inspect.ismodule(imported_value):
+                imported_modules[local_name] = imported_value
+                continue
+            _record_imported_symbol(
+                local_name,
                 imported_value,
-                resolved_hints=resolved_hints,
-            ):
-                slotted_names.add(local_name)
+                referenced_members=referenced_members,
+                collected=collected,
+            )
 
-            if getattr(imported_value, "_pyrolyze_meta", None) is None:
-                callable_kind = _callable_kind_from_runtime_annotation(
-                    resolved_hints.get(
-                        "return",
-                        getattr(imported_value, "__annotations__", {}).get("return", inspect.Signature.empty),
+    # Components reached as module attributes: ``widgets.badge(...)``.
+    for chain in sorted(referenced_chains):
+        root, _, rest = chain.partition(".")
+        value = imported_modules.get(root)
+        if value is None or not rest:
+            continue
+        for part in rest.split("."):
+            value = getattr(value, part, None) if inspect.ismodule(value) else None
+            if value is None:
+                break
+        if value is None or inspect.ismodule(value):
+            continue
+        _record_imported_symbol(chain, value, referenced_members={}, collected=collected)
+
+    return (
+        collected.slotted_names,
+        collected.component_names,
+        collected.component_param_names,
+        collected.component_event_params,
+        collected.return_kinds,
+    )
+
+
+@dataclass(slots=True)
+class _ImportedSymbols:
+    slotted_names: set[str] = field(default_factory=set)
+    component_names: set[str] = field(default_factory=set)
+    component_param_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    component_event_params: dict[str, frozenset[str]] = field(default_factory=dict)
+    return_kinds: dict[str, str] = field(default_factory=dict)
+
+
+def _import_module_or_none(name: str) -> Any:
+    try:
+        return importlib.import_module(name)
+    except Exception:
+        return None
+
+
+def _resolve_import_from_module(statement: ast.ImportFrom, *, package: str | None) -> str | None:
+    if statement.level == 0:
+        return statement.module
+    if not package:
+        return None
+    relative = "." * statement.level + (statement.module or "")
+    try:
+        return importlib.util.resolve_name(relative, package)
+    except (ImportError, ValueError):
+        return None
+
+
+def _module_package(plan: ModuleTransformPlan) -> str:
+    filename = plan.filename.replace("\\", "/")
+    if filename.rpartition("/")[2] == "__init__.py":
+        return plan.module_name
+    return plan.module_name.rpartition(".")[0]
+
+
+def _record_imported_symbol(
+    local_name: str,
+    imported_value: Any,
+    *,
+    referenced_members: dict[str, set[str]],
+    collected: _ImportedSymbols,
+) -> None:
+    slotted_names = collected.slotted_names
+    component_names = collected.component_names
+    component_param_names = collected.component_param_names
+    component_event_params = collected.component_event_params
+    return_kinds = collected.return_kinds
+    resolved_hints = _resolve_runtime_type_hints(imported_value)
+    if getattr(imported_value, "_pyrolyze_slotted", False) or _is_slot_backed_imported_helper(
+        imported_value,
+        resolved_hints=resolved_hints,
+    ):
+        slotted_names.add(local_name)
+
+    if getattr(imported_value, "_pyrolyze_meta", None) is None:
+        callable_kind = _callable_kind_from_runtime_annotation(
+            resolved_hints.get(
+                "return",
+                getattr(imported_value, "__annotations__", {}).get("return", inspect.Signature.empty),
+            )
+        )
+        if callable_kind is not None:
+            return_kinds[local_name] = callable_kind
+        if any(_runtime_annotation_is_event_handler(hint) for hint in resolved_hints.values()):
+            try:
+                signature = inspect.signature(imported_value)
+            except (TypeError, ValueError):
+                signature = None
+            if signature is not None:
+                parameters = tuple(
+                    parameter for parameter in signature.parameters.values()
+                    if parameter.kind in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                )
+                component_param_names[local_name] = tuple(parameter.name for parameter in parameters)
+                component_event_params[local_name] = frozenset(
+                    parameter.name for parameter in parameters
+                    if _runtime_annotation_is_event_handler(
+                        resolved_hints.get(parameter.name, parameter.annotation)
                     )
                 )
-                if callable_kind is not None:
-                    return_kinds[local_name] = callable_kind
-                if any(_runtime_annotation_is_event_handler(hint) for hint in resolved_hints.values()):
-                    try:
-                        signature = inspect.signature(imported_value)
-                    except (TypeError, ValueError):
-                        signature = None
-                    if signature is not None:
-                        parameters = tuple(
-                            parameter for parameter in signature.parameters.values()
-                            if parameter.kind in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                        )
-                        component_param_names[local_name] = tuple(parameter.name for parameter in parameters)
-                        component_event_params[local_name] = frozenset(
-                            parameter.name for parameter in parameters
-                            if _runtime_annotation_is_event_handler(
-                                resolved_hints.get(parameter.name, parameter.annotation)
-                            )
-                        )
-            else:
-                component_names.add(local_name)
+    else:
+        component_names.add(local_name)
+        try:
+            signature = inspect.signature(imported_value)
+        except (TypeError, ValueError):
+            signature = None
+
+        if signature is not None:
+            component_param_names[local_name] = tuple(
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind
+                in {
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                }
+                and not _is_component_runtime_context_annotation(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+            )
+            component_event_params[local_name] = frozenset(
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind
+                in {
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                }
+                and not _is_component_runtime_context_annotation(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+                and _runtime_annotation_is_event_handler(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+            )
+
+    if inspect.isclass(imported_value):
+        ui_interface = getattr(imported_value, "UI_INTERFACE", None)
+        if ui_interface is not None:
+            for public_name in sorted(referenced_members.get(local_name, ())):
+                if public_name not in ui_interface.entries:
+                    continue
+                attribute_value = getattr(imported_value, public_name, None)
+                if attribute_value is None:
+                    continue
+                qualified_name = f"{local_name}.{public_name}"
+                component_names.add(qualified_name)
                 try:
-                    signature = inspect.signature(imported_value)
+                    attribute_signature = inspect.signature(attribute_value)
                 except (TypeError, ValueError):
-                    signature = None
-
-                if signature is not None:
-                    component_param_names[local_name] = tuple(
-                        parameter.name
-                        for parameter in signature.parameters.values()
-                        if parameter.kind
-                        in {
-                            inspect.Parameter.POSITIONAL_ONLY,
-                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            inspect.Parameter.KEYWORD_ONLY,
-                        }
-                        and not _is_component_runtime_context_annotation(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
+                    continue
+                attribute_hints = _resolve_runtime_type_hints(attribute_value)
+                param_names = tuple(
+                    parameter.name
+                    for parameter in attribute_signature.parameters.values()
+                    if parameter.kind
+                    in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                )
+                event_names = frozenset(
+                    parameter.name
+                    for parameter in attribute_signature.parameters.values()
+                    if parameter.kind
+                    in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                    and _runtime_annotation_is_event_handler(
+                        attribute_hints.get(parameter.name, parameter.annotation)
                     )
-                    component_event_params[local_name] = frozenset(
-                        parameter.name
-                        for parameter in signature.parameters.values()
-                        if parameter.kind
-                        in {
-                            inspect.Parameter.POSITIONAL_ONLY,
-                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            inspect.Parameter.KEYWORD_ONLY,
-                        }
-                        and not _is_component_runtime_context_annotation(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
-                        and _runtime_annotation_is_event_handler(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
-                    )
+                )
+                component_param_names[qualified_name] = param_names
+                component_event_params[qualified_name] = event_names
 
-            if inspect.isclass(imported_value):
-                ui_interface = getattr(imported_value, "UI_INTERFACE", None)
-                if ui_interface is not None:
-                    for public_name in sorted(referenced_members.get(local_name, ())):
-                        if public_name not in ui_interface.entries:
-                            continue
-                        attribute_value = getattr(imported_value, public_name, None)
-                        if attribute_value is None:
-                            continue
-                        qualified_name = f"{local_name}.{public_name}"
-                        component_names.add(qualified_name)
-                        try:
-                            attribute_signature = inspect.signature(attribute_value)
-                        except (TypeError, ValueError):
-                            continue
-                        attribute_hints = _resolve_runtime_type_hints(attribute_value)
-                        param_names = tuple(
-                            parameter.name
-                            for parameter in attribute_signature.parameters.values()
-                            if parameter.kind
-                            in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                        )
-                        event_names = frozenset(
-                            parameter.name
-                            for parameter in attribute_signature.parameters.values()
-                            if parameter.kind
-                            in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                            and _runtime_annotation_is_event_handler(
-                                attribute_hints.get(parameter.name, parameter.annotation)
-                            )
-                        )
-                        component_param_names[qualified_name] = param_names
-                        component_event_params[qualified_name] = event_names
-
-    return slotted_names, component_names, component_param_names, component_event_params, return_kinds
 
 
 def _resolve_runtime_type_hints(value: Any) -> dict[str, Any]:

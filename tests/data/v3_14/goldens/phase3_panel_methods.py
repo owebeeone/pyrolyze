@@ -22,7 +22,7 @@ class Panel:
     def __pyr_Panel__show(self, __pyr_ctx, __pyr_dirty_state, label: str):
         with __pyr_ctx.pass_scope():
             __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_1'], lambda v1: v1.eval(), lambda v1: v1.dirty()).slot_call('v1', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_2']).apply_dirt_sink(__pyr_dm).evaluate('value')
+            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_1'], lambda __pyr_v1__: __pyr_v1__.eval(), lambda __pyr_v1__: __pyr_v1__.dirty()).slot_call('__pyr_v1__', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_2']).apply_dirt_sink(__pyr_dm).evaluate('value')
             record(self.prefix + ':' + value)
 
     @globals()['__pyr_component_ref'](globals()['__pyr_ComponentMetadata']('Panel.show', __pyr_Panel__show))
@@ -32,7 +32,7 @@ class Panel:
     def __pyr_Panel__build(cls, __pyr_ctx, __pyr_dirty_state, label: str):
         with __pyr_ctx.pass_scope():
             __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_3'], lambda v2: v2.eval(), lambda v2: v2.dirty()).slot_call('v2', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_4']).apply_dirt_sink(__pyr_dm).evaluate('value')
+            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_3'], lambda __pyr_v2__: __pyr_v2__.eval(), lambda __pyr_v2__: __pyr_v2__.dirty()).slot_call('__pyr_v2__', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_4']).apply_dirt_sink(__pyr_dm).evaluate('value')
             record(cls.__name__ + ':' + value)
 
     @classmethod
@@ -43,7 +43,7 @@ class Panel:
     def __pyr_Panel__static(__pyr_ctx, __pyr_dirty_state, label: str):
         with __pyr_ctx.pass_scope():
             __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_5'], lambda v3: v3.eval(), lambda v3: v3.dirty()).slot_call('v3', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_6']).apply_dirt_sink(__pyr_dm).evaluate('value')
+            value = __pyr_ctx.slot_expr(globals()['__pyr_slot_5'], lambda __pyr_v3__: __pyr_v3__.eval(), lambda __pyr_v3__: __pyr_v3__.dirty()).slot_call('__pyr_v3__', globals()['__pyr_LiteralFunctionProvider'](upper), lambda: globals()['__pyr_slot_params'](label), lambda: globals()['__pyr_slot_params_dirt'](__pyr_dm.bind.label), slot_id=globals()['__pyr_slot_6']).apply_dirt_sink(__pyr_dm).evaluate('value')
             record('static:' + value)
 
     @staticmethod

@@ -14,8 +14,8 @@ def use_grip(key: str) -> str:
 def __pyr_panel(__pyr_ctx, __pyr_dirty_state, flag: bool):
     with __pyr_ctx.pass_scope():
         __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-        k = __pyr_ctx.slot_expr(__pyr_slot_1, lambda v1: v1.eval(), lambda v1: v1.dirty()).slot_call('v1', __pyr_LiteralFunctionProvider(use_grip), lambda: __pyr_slot_params('A'), lambda: __pyr_slot_params_dirt(False), slot_id=__pyr_slot_2).apply_dirt_sink(__pyr_dm).evaluate('k')
-        v = __pyr_ctx.slot_expr(__pyr_slot_3, lambda v2: 10 if flag else v2.eval(), lambda v2: __pyr_dm.bind.flag or (False if flag else v2.dirty())).slot_call('v2', __pyr_LiteralFunctionProvider(use_grip), lambda: __pyr_slot_params(k), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.k), slot_id=__pyr_slot_4).apply_dirt_sink(__pyr_dm).evaluate('v')
+        k = __pyr_ctx.slot_expr(__pyr_slot_1, lambda __pyr_v1__: __pyr_v1__.eval(), lambda __pyr_v1__: __pyr_v1__.dirty()).slot_call('__pyr_v1__', __pyr_LiteralFunctionProvider(use_grip), lambda: __pyr_slot_params('A'), lambda: __pyr_slot_params_dirt(False), slot_id=__pyr_slot_2).apply_dirt_sink(__pyr_dm).evaluate('k')
+        v = __pyr_ctx.slot_expr(__pyr_slot_3, lambda __pyr_v2__: 10 if flag else __pyr_v2__.eval(), lambda __pyr_v2__: __pyr_dm.bind.flag or (False if flag else __pyr_v2__.dirty())).slot_call('__pyr_v2__', __pyr_LiteralFunctionProvider(use_grip), lambda: __pyr_slot_params(k), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.k), slot_id=__pyr_slot_4).apply_dirt_sink(__pyr_dm).evaluate('v')
 
 @__pyr_component_ref(__pyr_ComponentMetadata('panel', __pyr_panel))
 def panel(flag: bool) -> None:
