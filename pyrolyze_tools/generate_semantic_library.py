@@ -14,7 +14,6 @@ import sys
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import importlib
-import importlib.util
 import inspect
 import keyword
 import pkgutil
@@ -177,28 +176,27 @@ def discover_widget_classes(
     ]
 
 
+# Each toolkit's learnings overlay lives in its standalone backend distribution.
+_BACKEND_LEARNINGS_MODULES: frozendict[str, str] = frozendict(
+    {
+        "PySide6": "pyrolyze_qt6.learnings",
+        "tkinter": "pyrolyze_tk.learnings",
+        "dearpygui": "pyrolyze_dearpygui.learnings",
+    }
+)
+
+
 def load_learnings(root_module_name: str) -> frozendict[str, UiWidgetLearning]:
-    backend_package = root_module_name.split(".", 1)[0].lower()
-    module_name = f"pyrolyze.backends.{backend_package}.learnings"
-    try:
-        module = importlib.import_module(module_name)
-    except Exception:
-        learnings_path = (
-            Path(__file__).resolve().parents[1]
-            / "src"
-            / "pyrolyze"
-            / "backends"
-            / backend_package
-            / "learnings.py"
-        )
-        if not learnings_path.exists():
-            return frozendict()
-        spec = importlib.util.spec_from_file_location(module_name, learnings_path)
-        if spec is None or spec.loader is None:
-            return frozendict()
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    learnings = getattr(module, "LEARNINGS", frozendict())
+    """Return the backend learnings overlay for ``root_module_name``.
+
+    A toolkit without a backend overlay has no learnings. For a toolkit with
+    one, import and attribute errors propagate: generating a catalog without
+    its learnings would silently drop the curated surface.
+    """
+    module_name = _BACKEND_LEARNINGS_MODULES.get(root_module_name.split(".", 1)[0])
+    if module_name is None:
+        return frozendict()
+    learnings = importlib.import_module(module_name).LEARNINGS
     if isinstance(learnings, frozendict):
         return learnings
     return frozendict(learnings)
@@ -1268,35 +1266,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
     _docs_root_pkg = Path(__file__).resolve().parents[1]
-    _gen_docs_roots = {"PySide6", "tkinter"}
-    if args.gen_docs and args.module.split(".", 1)[0] not in _gen_docs_roots:
-        parser.error(
-            "--gen-docs requires MODULE under PySide6.* or tkinter.* "
-            "(e.g. PySide6.QtWidgets, tkinter, tkinter.ttk)"
-        )
+    _gen_docs_roots = {"PySide6": "pyside6", "tkinter": "tkinter"}
+    root_mod = args.module.split(".", 1)[0]
+    write_reference_docs = None
+    if args.gen_docs:
+        if root_mod not in _gen_docs_roots:
+            parser.error(
+                "--gen-docs requires MODULE under PySide6.* or tkinter.* "
+                "(e.g. PySide6.QtWidgets, tkinter, tkinter.ttk)"
+            )
+        # The reference-docs writer ships only with the core pyrolyze checkout;
+        # resolve it before generating anything.
+        try:
+            docs_module = importlib.import_module("pyrolyze_tools.ui_library_reference_docs")
+        except ImportError:
+            parser.error(
+                "--gen-docs needs pyrolyze_tools.ui_library_reference_docs, which is only "
+                "in the core pyrolyze checkout; run the generator from there"
+            )
+        write_reference_docs = getattr(docs_module, f"write_{_gen_docs_roots[root_mod]}_reference_docs")
     widgets = discover_widget_classes(
         args.module,
         widget_base_specs=tuple(args.widget_bases) if args.widget_bases else None,
     )
     write_generated_library(args.module, widgets, output_dir=args.output_dir)
-    if args.gen_docs:
-        learnings = load_learnings(args.module)
-        resolved = apply_learnings(widgets, learnings)
-        root_mod = args.module.split(".", 1)[0]
-        if root_mod == "PySide6":
-            from pyrolyze_tools.ui_library_reference_docs import write_pyside6_reference_docs
-
-            docs_out = args.docs_out or (
-                _docs_root_pkg / "docs" / "reference" / "generated" / "pyside6"
-            )
-            write_pyside6_reference_docs(args.module, resolved, docs_out)
-        else:
-            from pyrolyze_tools.ui_library_reference_docs import write_tkinter_reference_docs
-
-            docs_out = args.docs_out or (
-                _docs_root_pkg / "docs" / "reference" / "generated" / "tkinter"
-            )
-            write_tkinter_reference_docs(args.module, resolved, docs_out)
+    if write_reference_docs is not None:
+        resolved = apply_learnings(widgets, load_learnings(args.module))
+        docs_out = args.docs_out or (
+            _docs_root_pkg / "docs" / "reference" / "generated" / _gen_docs_roots[root_mod]
+        )
+        write_reference_docs(args.module, resolved, docs_out)
     return 0
 
 
