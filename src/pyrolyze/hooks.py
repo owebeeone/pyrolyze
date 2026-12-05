@@ -114,6 +114,8 @@ def use_effect(
     """
     from pyrolyze.runtime import UseEffectRequest
 
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_effect() requires a pyrolyze slot runtime context")
     return UseEffectRequest(
         effect_fn=effect,
         deps=None if deps is None else tuple(deps),
@@ -127,6 +129,8 @@ def use_mount(
 ) -> UseEffectRequest:
     from pyrolyze.runtime import UseEffectRequest
 
+    if __pyrolyze_ctx is None:
+        raise RuntimeError("use_mount() requires a pyrolyze slot runtime context")
     return UseEffectRequest(
         effect_fn=cast(Callable[[], Callable[[], None] | None], effect),
         deps=(),
@@ -146,15 +150,14 @@ def use_unmount(
     from pyrolyze.runtime import UseEffectRequest
 
     if __pyrolyze_ctx is None:
-        latest: list[Callable[[], None]] = [cleanup]
-    else:
-        latest = cast(
-            "list[Callable[[], None]]",
-            __pyrolyze_ctx.get_or_init_local(
-                _hook_local_key(__pyrolyze_ctx, "use_unmount.cleanup"), lambda: [cleanup]
-            ),
-        )
-        latest[0] = cleanup
+        raise RuntimeError("use_unmount() requires a pyrolyze slot runtime context")
+    latest = cast(
+        "list[Callable[[], None]]",
+        __pyrolyze_ctx.get_or_init_local(
+            _hook_local_key(__pyrolyze_ctx, "use_unmount.cleanup"), lambda: [cleanup]
+        ),
+    )
+    latest[0] = cleanup
 
     def run_latest() -> None:
         latest[0]()
