@@ -11,9 +11,9 @@ from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef
 from pyrolyze.runtime.slot_expr import SlotExpr
-from ._base import StateMgrBase, USE_OWNER, _resolve_render_context_state_mgr_initvar
+from ._base import StateMgrBase, _resolve_render_context_state_mgr_initvar
 from .completion_lookup import _completion_of, _note_membership_change, _require_completion
-from ._support import PendingEventHandlerBinding, REFRACTOR_CLASSES, SlotOwnershipError, _AppContextOverrideHandle, _CommittedUiEntry, _ContextSlotExprHost, _DirectiveCallHandle, _RuntimeCallSite, _component_call_key, _native_emission_slot_identity, _resolve_runtime_component_func, _resolve_runtime_site_call, _unwrap, _unwrap_native_value
+from ._support import PUBLIC_CONTEXTS, PendingEventHandlerBinding, SlotOwnershipError, _AppContextOverrideHandle, _CommittedUiEntry, _ContextSlotExprHost, _DirectiveCallHandle, _RuntimeCallSite, _component_call_key, _native_emission_slot_identity, _resolve_runtime_component_func, _resolve_runtime_site_call, _unwrap, _unwrap_native_value
 
 
 T = TypeVar("T")
@@ -267,22 +267,17 @@ class ContextBaseStateMgr(StateMgrBase):
         self,
         slot_id: Any,
         slot_type: type[T],
-        *,
-        parent_facade: Any = USE_OWNER,
     ) -> T:
-        return self.ensure_resolved_slot(self.resolve_slot_id(slot_id), slot_type, parent_facade=parent_facade)
+        return self.ensure_resolved_slot(self.resolve_slot_id(slot_id), slot_type)
 
     def ensure_resolved_slot(
         self,
         slot_id: Any,
         slot_type: type[T],
-        *,
-        parent_facade: Any = USE_OWNER,
     ) -> T:
         completion = _require_completion(self)
         owner = completion.active
         completion.require_slot_type(slot_type)
-        parent_facade = self._resolve_owner_arg(parent_facade)
         root_context_state_mgr = self.root_context_state_mgr()
         root_context = root_context_state_mgr.owner
         existing = root_context_state_mgr.get_registered_slot(slot_id)
@@ -297,7 +292,7 @@ class ContextBaseStateMgr(StateMgrBase):
         if existing is not None and not isinstance(existing, slot_type):
             completion.reject("slot replacement is not admitted by SC2")
         if existing is None:
-            slot = slot_type(render_context=root_context, parent=parent_facade, slot_id=slot_id)
+            slot = slot_type(render_context=root_context, parent=self, slot_id=slot_id)
             existing = slot
         next_children = dict(self.children_state)
         next_children[slot_id] = existing
@@ -314,16 +309,10 @@ class ContextBaseStateMgr(StateMgrBase):
     def materialize_pending_event_handler(
         self,
         binding: PendingEventHandlerBinding,
-        *,
-        parent_facade: Any = USE_OWNER,
     ) -> Callable[..., None]:
-        event_handler_slot_context_cls = REFRACTOR_CLASSES.event_handler_slot_context_cls
-        if event_handler_slot_context_cls is None:
-            raise RuntimeError("event handler slot context class is not configured")
         slot = self.ensure_resolved_slot(
             binding.slot_id,
-            event_handler_slot_context_cls,
-            parent_facade=parent_facade,
+            PUBLIC_CONTEXTS.event_handler,
         )
         return slot.stage_callback(callback=binding.callback, dirty=binding.dirty)
 
@@ -379,19 +368,13 @@ class ContextBaseStateMgr(StateMgrBase):
         slot_id: Any,
         value_lambda: Callable[..., Any],
         dirty_lambda: Callable[..., Any],
-        *,
-        slot_context_facade: Any = USE_OWNER,
     ) -> Any:
-        slot_context_facade = self._resolve_owner_arg(slot_context_facade)
         self.require_active_scope()
-        slot_expr_slot_context_cls = REFRACTOR_CLASSES.slot_expr_slot_context_cls
-        if slot_expr_slot_context_cls is None:
-            raise RuntimeError("slot expr slot context class is not configured")
-        expr_slot = self.ensure_slot(slot_id, slot_expr_slot_context_cls, parent_facade=slot_context_facade)
+        expr_slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.slot_expr)
         execution = _require_completion(self).expression_execution(expr_slot)
         expression = (
             SlotExpr(value_lambda, dirty_lambda)
-            .apply_slot_context(slot_context_facade)
+            .apply_slot_context(self)
             .apply_host_factory(
                 lambda call_site_slot_id: _ContextSlotExprHost(
                     expr_slot,
@@ -433,7 +416,7 @@ class ContextBaseStateMgr(StateMgrBase):
         self.require_active_scope()
         return slot is None or slot.invoke_dirty
 
-    def retain_slot(self, slot_id: Any, *, parent_facade: Any = USE_OWNER) -> None:
+    def retain_slot(self, slot_id: Any) -> None:
         self.require_active_scope()
         owner = _require_completion(self).active
         resolved = self.resolve_slot_id(slot_id)
@@ -443,16 +426,13 @@ class ContextBaseStateMgr(StateMgrBase):
             owner._require_identity()
         if slot is None:
             raise RuntimeError("cannot retain a missing slot")
-        self.ensure_resolved_slot(resolved, type(slot), parent_facade=parent_facade)
+        self.ensure_resolved_slot(resolved, type(slot))
         # No execution occurred: acknowledge only work already handled.
         slot._pass_requested_revision = slot._handled_revision
 
-    def visit_slot_and_dirty(self, slot_id: Any, *, parent_facade: Any = USE_OWNER) -> bool:
+    def visit_slot_and_dirty(self, slot_id: Any) -> bool:
         self.require_active_scope()
-        slot_context_cls = REFRACTOR_CLASSES.slot_context_cls
-        if slot_context_cls is None:
-            raise RuntimeError("slot context class is not configured")
-        slot = self.ensure_slot(slot_id, slot_context_cls, parent_facade=parent_facade)
+        slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.slot_context)
         return slot.invoke_dirty
 
     def keyed_loop(
@@ -461,17 +441,15 @@ class ContextBaseStateMgr(StateMgrBase):
         values: list[T],
         *,
         key_fn: Callable[[T], Any],
-        parent_facade: Any = USE_OWNER,
     ) -> Any:
         self.require_active_scope()
-        return _require_completion(self).keyed_loop(self, slot_id, values, key_fn, parent_facade)
+        return _require_completion(self).keyed_loop(self, slot_id, values, key_fn)
 
     def container_call(
         self,
         slot_id: Any,
         container_fn: Callable[..., Any],
         *args: Any,
-        parent_facade: Any = USE_OWNER,
         dirty_state: Any = None,
         _pyr_param_names: tuple[str, ...] | None = None,
         _pyr_args_dirty: tuple[Any, ...] | None = None,
@@ -481,7 +459,6 @@ class ContextBaseStateMgr(StateMgrBase):
         self.require_active_scope()
         return _require_completion(self).container_call(
             self, slot_id, container_fn, args, kwargs,
-            parent=self._resolve_owner_arg(parent_facade),
             dirty_state=dirty_state, param_names=_pyr_param_names,
             args_dirty=_pyr_args_dirty, kwargs_dirty=_pyr_kwargs_dirty,
         )
@@ -491,14 +468,10 @@ class ContextBaseStateMgr(StateMgrBase):
         slot_id: Any,
         directive_fn: Callable[..., Any],
         *args: Any,
-        parent_facade: Any = USE_OWNER,
         **kwargs: Any,
     ) -> Any:
         self.require_active_scope()
-        directive_slot_context_cls = REFRACTOR_CLASSES.directive_slot_context_cls
-        if directive_slot_context_cls is None:
-            raise RuntimeError("directive slot context class is not configured")
-        slot = self.ensure_slot(slot_id, directive_slot_context_cls, parent_facade=parent_facade)
+        slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.directive)
         return _DirectiveCallHandle(slot=slot, directive_fn=directive_fn, args=args, kwargs=kwargs)
 
     def open_app_context_override(
@@ -506,13 +479,9 @@ class ContextBaseStateMgr(StateMgrBase):
         slot_id: Any,
         keys: tuple[Any, ...],
         *values: Any,
-        parent_facade: Any = USE_OWNER,
     ) -> Any:
         self.require_active_scope()
-        app_context_override_slot_context_cls = REFRACTOR_CLASSES.app_context_override_slot_context_cls
-        if app_context_override_slot_context_cls is None:
-            raise RuntimeError("app-context override slot context class is not configured")
-        slot = self.ensure_slot(slot_id, app_context_override_slot_context_cls, parent_facade=parent_facade)
+        slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.app_context_override)
         return _AppContextOverrideHandle(slot=slot, keys=keys, values=values)
 
     def component_call(
@@ -520,7 +489,6 @@ class ContextBaseStateMgr(StateMgrBase):
         slot_id: Any,
         component: Callable[..., Any],
         *args: Any,
-        parent_facade: Any = USE_OWNER,
         dirty_state: Any = None,
         _pyr_param_names: tuple[str, ...] | None = None,
         _pyr_args_dirty: tuple[Any, ...] | None = None,
@@ -528,14 +496,11 @@ class ContextBaseStateMgr(StateMgrBase):
         **kwargs: Any,
     ) -> Any:
         self.require_active_scope()
-        component_call_slot_context_cls = REFRACTOR_CLASSES.component_call_slot_context_cls
-        if component_call_slot_context_cls is None:
-            raise RuntimeError("component call slot context class is not configured")
         completion = _require_completion(self)
         with completion.attempt_scope():
             owner = completion.active
             site = _RuntimeCallSite(
-                self.resolve_slot_id(slot_id), self._resolve_owner_arg(parent_facade)
+                self.resolve_slot_id(slot_id), self
             )
             raw_component, raw_args, raw_kwargs, site_metadata = _resolve_runtime_site_call(
                 site,
@@ -555,7 +520,7 @@ class ContextBaseStateMgr(StateMgrBase):
             if metadata is None or runtime_func is None:
                 raise TypeError("component_call expects a ComponentRef with _pyrolyze_meta._func")
             slot = self.ensure_resolved_slot(
-                site.slot_id, component_call_slot_context_cls, parent_facade=parent_facade
+                site.slot_id, PUBLIC_CONTEXTS.component_call
             )
             slot.site_metadata = site_metadata
             slot.invoke(
@@ -575,13 +540,9 @@ class ContextBaseStateMgr(StateMgrBase):
         *,
         dirty: bool,
         callback: Callable[..., Any],
-        parent_facade: Any = USE_OWNER,
     ) -> Any:
         self.require_active_scope()
-        event_handler_slot_context_cls = REFRACTOR_CLASSES.event_handler_slot_context_cls
-        if event_handler_slot_context_cls is None:
-            raise RuntimeError("event handler slot context class is not configured")
-        slot = self.ensure_slot(slot_id, event_handler_slot_context_cls, parent_facade=parent_facade)
+        slot = self.ensure_slot(slot_id, PUBLIC_CONTEXTS.event_handler)
         return slot.stage_callback(callback=callback, dirty=dirty)
 
     def event_handler_binding(self, slot_id: Any, *, dirty: bool, callback: Callable[..., Any]) -> Any:

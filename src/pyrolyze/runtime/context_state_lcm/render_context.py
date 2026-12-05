@@ -7,7 +7,6 @@ from .lifecycle_adapter import TransactionManager
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
-from ._base import USE_OWNER
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
 from .completion_lookup import _completion_of, _require_completion
@@ -134,11 +133,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             completion.note_render_root(self)
         self._slots_by_id.clear()
 
-    def mount(self, boundary_facade: Any = USE_OWNER, callback: Callable[[], None] | None = None) -> None:
+    def mount(self, callback: Callable[[], None]) -> None:
         self._require_owned_render()
-        boundary_facade = self._resolve_owner_arg(boundary_facade)
-        if callback is None:
-            raise RuntimeError("mount callback is required")
         self._mounted_callback = callback
         self._unmounted = False
         scheduler_root = self._scheduler_root_state_mgr
@@ -148,13 +144,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         was_running = scheduler_root._flush_running
         scheduler_root._flush_running = True
         try:
-            self._run_boundary(boundary_facade)
+            self._run_boundary()
         finally:
             scheduler_root._flush_running = was_running
             if not was_running:
                 scheduler_root._post_flush_if_needed(was_pending=False)
 
-    def unmount(self, boundary_facade: Any = USE_OWNER) -> None:
+    def unmount(self) -> None:
         """Retire the whole mounted tree now, without waiting for garbage collection.
 
         Runs one empty render pass through the normal completion path, so every
@@ -166,7 +162,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         """
         if self._owner_slot_state_mgr is not None:
             raise RuntimeError("only a root render context can be unmounted")
-        boundary_facade = self._resolve_owner_arg(boundary_facade)
         callback = self._mounted_callback
         if callback is None:
             return
@@ -180,7 +175,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._mounted_callback = retire_all
         self._flush_running = True
         try:
-            self._run_boundary(boundary_facade)
+            self._run_boundary()
         except BaseException:
             self._mounted_callback = callback
             raise
@@ -192,13 +187,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         for boundary in (*scheduler.queue, *scheduler.deferred):
             scheduler.remove(boundary)
 
-    def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
+    def _run_boundary(self) -> None:
         with _require_completion(self).attempt_scope():
-            self._run_field_only_boundary(boundary_facade)
+            self._run_field_only_boundary()
 
-    def _run_field_only_boundary(self, boundary_facade: Any) -> None:
+    def _run_field_only_boundary(self) -> None:
         self._require_owned_render()
-        boundary_facade = self._resolve_owner_arg(boundary_facade)
         callback = self._mounted_callback
         if callback is None:
             raise RuntimeError("render context is not mounted")
@@ -206,7 +200,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._capture_pass_revision()
         if owner_slot is not None:
             owner_slot._capture_pass_revision()
-        self._scheduler.enter_active(boundary_facade)
+        self._scheduler.enter_active(self)
         if trace_enabled(TraceChannel.BOUNDARY):
             emit_trace(
                 TraceChannel.BOUNDARY,
@@ -225,7 +219,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 emit_trace(TraceChannel.BOUNDARY, "error", boundary=self._debug_boundary_id())
             raise
         finally:
-            self._scheduler.exit_active(boundary_facade)
+            self._scheduler.exit_active(self)
             if trace_enabled(TraceChannel.BOUNDARY):
                 emit_trace(TraceChannel.BOUNDARY, "end", boundary=self._debug_boundary_id())
 
@@ -351,13 +345,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         owner_slot_state_mgr.ui_state = self.ui_state
         owner_slot_state_mgr._parent_state_mgr.refresh_committed_ui_from_children()
 
-    def walk_context_graph(self, boundary_facade: Any = USE_OWNER, listener: object | None = None) -> None:
-        boundary_facade = self._resolve_owner_arg(boundary_facade)
+    def walk_context_graph(self, listener: object | None = None) -> None:
         if listener is None:
             raise RuntimeError("listener is required")
         if REFRACTOR_RUNTIME.walk_context_graph is None:
             raise RuntimeError("context graph walker is not configured")
-        REFRACTOR_RUNTIME.walk_context_graph(boundary_facade, listener)
+        REFRACTOR_RUNTIME.walk_context_graph(self, listener)
 
     def close_app_contexts(self) -> None:
         self._scheduler_root_state_mgr._app_context_store.close_all()
@@ -380,9 +373,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
         return False
 
-    def _remove_from_scheduler(self, boundary_facade: Any = USE_OWNER) -> None:
-        boundary_facade = self._resolve_owner_arg(boundary_facade)
-        self._scheduler.remove(boundary_facade)
+    def _remove_from_scheduler(self) -> None:
+        self._scheduler.remove(self)
 
 
     def _post_flush_if_needed(self, *, was_pending: bool) -> None:
@@ -470,7 +462,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             if note_invalidation is not None:
                 note_invalidation(owner_slot_state_mgr)
 
-        boundary_state_mgr._scheduler.request(boundary_state_mgr.owner)
+        boundary_state_mgr._scheduler.request(boundary_state_mgr)
         scheduler_root._post_flush_if_needed(was_pending=was_pending)
         if trace_enabled(TraceChannel.INVALIDATION):
             emit_trace(

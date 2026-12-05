@@ -42,6 +42,7 @@ from pyrolyze.runtime.slot_call_semantics import (
 )
 from pyrolyze.runtime.slot_identity import SlotIdPath
 from ._support import (
+    PUBLIC_CONTEXTS,
     _ContainerCallHandle,
     _DirectiveCallHandle,
     _KeyedLoopIterable,
@@ -140,10 +141,8 @@ def _graph_states_counted(
 
 
 def _require_fresh_render_root(root: RenderContextStateMgr) -> None:
-    from pyrolyze.runtime.context_lifecycle import RenderContext
-
     if (
-        type(root) is not RenderContext
+        type(root) is not PUBLIC_CONTEXTS.render_context
         or root.owner is not root
         or root._scheduler_root_state_mgr is not root
         or root._owner_slot_state_mgr is not None
@@ -210,22 +209,6 @@ class _CompletionSnapshots:
     child_indexes: dict[tuple[bool, int], dict[int, int]] = field(default_factory=dict)
 
 
-_ADMITTED_SLOT_TYPE_NAMES = frozenset(
-    {
-        "SlotContext",
-        "LeafSlotContext",
-        "ComponentCallSlotContext",
-        "EventHandlerSlotContext",
-        "SlotCallSlotContext",
-        "ContainerSlotContext",
-        "SlotExprSlotContext",
-        "AppContextOverrideSlotContext",
-        "DirectiveSlotContext",
-        "KeyedLoopSlotContext",
-        "LoopItemSlotContext",
-    }
-)
-
 _SLOT_CALL_HANDLER_TYPES: tuple[type[Any], ...] = (
     SlotValueHandler,
     ExternalStoreHandler,
@@ -236,10 +219,21 @@ _SLOT_CALL_HANDLER_TYPES: tuple[type[Any], ...] = (
 
 
 def _admitted_slot_types() -> frozenset[type[Any]]:
-    from pyrolyze.runtime import context_lifecycle
-
+    public = PUBLIC_CONTEXTS
     return frozenset(
-        getattr(context_lifecycle, name) for name in _ADMITTED_SLOT_TYPE_NAMES
+        {
+            public.slot_context,
+            public.leaf,
+            public.component_call,
+            public.event_handler,
+            public.slot_call,
+            public.container,
+            public.slot_expr,
+            public.app_context_override,
+            public.directive,
+            public.keyed_loop,
+            public.loop_item,
+        }
     )
 
 
@@ -751,10 +745,7 @@ class _RenderCompletion:
         slot_id: Any,
         values: Any,
         key_fn: Callable[[Any], Any],
-        parent: Any,
     ) -> _KeyedLoopIterable[Any]:
-        from pyrolyze.runtime.context_lifecycle import KeyedLoopSlotContext
-
         self.require_resource_owner()
         assert self.active is not None
         owner = self.active
@@ -763,13 +754,10 @@ class _RenderCompletion:
             normalized = tuple(raw_values)
             owner._require_open()
             owner._require_identity()
-            slot = context.ensure_slot(
-                slot_id, KeyedLoopSlotContext, parent_facade=parent
-            )
+            slot = context.ensure_slot(slot_id, PUBLIC_CONTEXTS.keyed_loop)
             owner._require_identity()
             return _KeyedLoopIterable(
                 owner_state_mgr=slot,
-                parent_facade=slot,
                 values=normalized,
                 key_fn=key_fn,
                 execution=_KeyedLoopExecution(self, owner),
@@ -803,22 +791,16 @@ class _RenderCompletion:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         *,
-        parent: Any,
         dirty_state: Any,
         param_names: tuple[str, ...] | None,
         args_dirty: tuple[Any, ...] | None,
         kwargs_dirty: dict[str, Any] | None,
     ) -> AbstractContextManager[Any] | None:
-        from pyrolyze.runtime.context_lifecycle import (
-            ContainerSlotContext,
-            DirectiveSlotContext,
-        )
-
         self.require_resource_owner()
         assert self.active is not None
         owner = self.active
         with self.attempt_scope():
-            site = _RuntimeCallSite(context.resolve_slot_id(slot_id), parent)
+            site = _RuntimeCallSite(context.resolve_slot_id(slot_id), context)
             self._require_original(owner)
             func, raw_args, raw_kwargs, metadata = _resolve_runtime_site_call(
                 site, container_fn, args, kwargs
@@ -842,7 +824,7 @@ class _RenderCompletion:
                     kwargs=raw_kwargs,
                     context_param=mount_param,
                 )
-                slot_type = DirectiveSlotContext
+                slot_type = PUBLIC_CONTEXTS.directive
             else:
                 component, receiver = _component_call_key(func)
                 runtime_func = _resolve_runtime_component_func(
@@ -883,11 +865,9 @@ class _RenderCompletion:
                             kwargs=raw_kwargs,
                             context_param=native_param,
                         )
-                slot_type = ContainerSlotContext
+                slot_type = PUBLIC_CONTEXTS.container
             self._require_original(owner)
-            slot = context.ensure_resolved_slot(
-                site.slot_id, slot_type, parent_facade=parent
-            )
+            slot = context.ensure_resolved_slot(site.slot_id, slot_type)
             self._require_original(owner)
             slot._site_metadata = metadata
             handle.slot = slot

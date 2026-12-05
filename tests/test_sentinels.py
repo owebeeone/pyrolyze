@@ -13,8 +13,6 @@ import pytest
     [
         ("pyrolyze.api", "MISSING"),
         ("pyrolyze.runtime.app_context", "_APP_CONTEXT_MISSING"),
-        ("pyrolyze.runtime.context_state_lcm._base", "USE_OWNER"),
-        ("pyrolyze.runtime.context_state_lcm._base", "USE_FACTORY"),
         ("pyrolyze.runtime.context_state_lcm._support", "_BOUND_METHOD_SELF_MISSING"),
         ("pyrolyze.runtime.slot_call_core", "_CALLABLE_CACHE_MISSING"),
         ("pyrolyze.runtime.slot_call_semantics", "_EFFECT_DEPS_UNSET"),

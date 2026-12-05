@@ -5,11 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 from yidl_lifecycle.bindings import BindingBase
 
-from pyrolyze.runtime.slot_call_semantics import (
-    PyrolyzeMountAdvertisementBinding,
-    SlotCallBinding,
-)
-from ._base import USE_FACTORY, USE_OWNER
+from pyrolyze.runtime.slot_call_semantics import SlotCallBinding
 from ._support import _project_dirty_state, _resolve_runtime_site_call, _unwrap
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from .context_base import PASS_TX_KEY
@@ -96,8 +92,6 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         kwargs: dict[str, Any],
         *,
         result_shape: object | None = None,
-        host: Any = USE_OWNER,
-        runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> Any:
         completion = _require_completion(self)
         with completion.attempt_scope():
@@ -111,8 +105,6 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 args,
                 kwargs,
                 result_shape=result_shape,
-                host=host,
-                runtime_context_factory=runtime_context_factory,
                 owner=owner,
                 completion=completion,
             )
@@ -124,21 +116,11 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         kwargs: dict[str, Any],
         *,
         result_shape: object | None,
-        host: Any,
-        runtime_context_factory: Callable[[], Any] | object,
         owner: _RenderAttempt,
         completion: _RenderCompletion,
     ) -> Any:
-        host = self._resolve_owner_arg(host)
-        if runtime_context_factory is USE_FACTORY:
-            runtime_context_factory = lambda: self._slot_runtime_context_cls(host)
         resolved_func, resolved_args, resolved_kwargs, site_metadata = (
-            self.resolve_runtime_site_call(
-                func,
-                args,
-                kwargs,
-                host=host,
-            )
+            self.resolve_runtime_site_call(func, args, kwargs)
         )
         self._site_metadata = site_metadata
         if resolved_func is None:
@@ -151,14 +133,10 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         invocation = self._invocation_record()
         selection_changed = should_invoke
         if should_invoke:
-            next_result = self.call_with_optional_runtime_context(
-                prepared, runtime_context_factory
-            )
+            next_result = self.call_with_optional_runtime_context(prepared)
             owner._require_open()
             owner._require_identity()
-            commit_result = self.commit_slot_call_invocation(
-                prepared, next_result, host=host
-            )
+            commit_result = self.commit_slot_call_invocation(prepared, next_result)
             invocation = _SlotCallInvocation(
                 commit_result["function_identity"],
                 commit_result["schema"],
@@ -204,10 +182,8 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         func: Any,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        host: Any = USE_OWNER,
     ) -> tuple[Any | None, tuple[Any, ...], dict[str, Any], tuple[Any, ...]]:
-        host = self._resolve_owner_arg(host)
-        return _resolve_runtime_site_call(host, func, args, kwargs)
+        return _resolve_runtime_site_call(self, func, args, kwargs)
 
     def prepare_slot_call(
         self,
@@ -237,25 +213,19 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def call_with_optional_runtime_context(
         self,
         prepared: Any,
-        runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> Any:
-        if runtime_context_factory is USE_FACTORY:
-            host = self._owner_facade()
-            runtime_context_factory = lambda: self._slot_runtime_context_cls(host)
         return call_with_optional_runtime_context(
             prepared,
             cache_attr_name="_pyrolyze_slot_runtime_ctx_param",
             runtime_context_annotation=self._slot_runtime_context_cls,
-            runtime_context_factory=runtime_context_factory,
+            runtime_context_factory=lambda: self._slot_runtime_context_cls(self),
         )
 
     def commit_slot_call_invocation(
         self,
         prepared: Any,
         result: Any,
-        host: Any = USE_OWNER,
     ) -> dict[str, Any]:
-        host = self._resolve_owner_arg(host)
         previous_binding = self._binding
         completion = _require_completion(self)
         handler = completion.require_slot_call_result(result)
@@ -265,7 +235,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         # Recognition can execute user code. The approved handler, not a
         # second classification, must govern the actual bind.
         binding = completion.bind_slot_call_result(
-            handler, host, result, previous_binding
+            handler, self, result, previous_binding
         )
         try:
             value = binding.exposed_value()
@@ -295,9 +265,7 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
     def build_committed_ui(self) -> tuple[Any, ...]:
         binding = self._binding
-        if isinstance(
-            binding, (PyrolyzeMountAdvertisementBinding, _MountAdvertisementBinding)
-        ):
+        if isinstance(binding, _MountAdvertisementBinding):
             advertisement = binding.retained_advertisement()
             if advertisement is None:
                 return ()
@@ -307,31 +275,25 @@ class SlotCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def sync_binding_committed_ui(self) -> None:
         self.ui_state = self.build_committed_ui()
 
-    def queue_slot_call_invalidation(self, host: Any = USE_OWNER) -> None:
-        host = self._resolve_owner_arg(host)
+    def queue_slot_call_invalidation(self) -> None:
         self._render_context_state_mgr.queue_invalidation_from(
-            host, include_source=False
+            self, include_source=False
         )
 
     def mark_slot_call_refresh_only(self) -> None:
-        raise RuntimeError(
-            "mark_slot_call_refresh_only() requires explicit facade host"
-        )
+        self.queue_slot_call_invalidation()
 
     def enqueue_slot_call_post_commit(self, callback: Callable[[], None]) -> None:
         self._render_context_state_mgr.enqueue_post_commit(callback)
 
-    def publish_slot_call_mount_advertisement(
-        self, request: Any, host: Any = USE_OWNER
-    ) -> Any:
-        host = self._resolve_owner_arg(host)
-        return self._render_context_state_mgr.publish_mount_advertisement(host, request)
+    def publish_slot_call_mount_advertisement(self, request: Any) -> Any:
+        return self._render_context_state_mgr.publish_mount_advertisement(self, request)
 
     def withdraw_slot_call_mount_advertisement(self) -> None:
         self._render_context_state_mgr.withdraw_mount_advertisement(self._slot_id)
 
     def _mark_binding_dirty(self) -> None:
-        raise RuntimeError("_mark_binding_dirty() requires explicit facade host")
+        self.queue_slot_call_invalidation()
 
     def commit_binding(self) -> None:
         binding = self._binding

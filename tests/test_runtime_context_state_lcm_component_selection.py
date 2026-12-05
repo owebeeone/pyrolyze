@@ -88,13 +88,16 @@ def test_failed_initial_selection_is_not_retained() -> None:
     assert root.current.children_state == {}
 
 
-def test_factory_failure_does_not_install_partial_selection() -> None:
+def test_factory_failure_does_not_install_partial_selection(monkeypatch) -> None:
+    from pyrolyze.runtime.context_state_lcm._support import PUBLIC_CONTEXTS
+
     root = runtime.RenderContext()
     retained = []
 
     def fail_factory(**kwargs: object) -> object:
         raise ValueError("factory failed")
 
+    monkeypatch.setattr(PUBLIC_CONTEXTS, "render_context", fail_factory)
     with pytest.raises(ValueError, match="factory failed"):
         with root.pass_scope():
             slot = root._ensure_slot(
@@ -102,9 +105,7 @@ def test_factory_failure_does_not_install_partial_selection() -> None:
                 runtime.ComponentCallSlotContext,
             )
             retained.append(slot)
-            slot.invoke(
-                lambda context: None, (), {}, render_context_factory=fail_factory
-            )
+            slot.invoke(lambda context: None, (), {})
     selection = retained[0].current._selection
     assert (selection.identity, selection.schema, selection.child) == (
         None,

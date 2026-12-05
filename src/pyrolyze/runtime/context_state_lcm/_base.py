@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Self
 
-from compat_sentinel import sentinel
-
 from pyrolyze.runtime.slot_kinds import ContextKind
 from .completion_lookup import (
     _completion_of,
@@ -20,10 +18,6 @@ from .lifecycle_adapter import (
     managed,
     managed_context,
 )
-
-USE_OWNER = sentinel("USE_OWNER")
-USE_FACTORY = sentinel("USE_FACTORY")
-
 
 def unavailable() -> None:
     raise NotImplementedError("context_bare_refactor state manager scaffold")
@@ -169,12 +163,6 @@ class StateMgrBase:
     @property
     def _transaction_manager(self) -> TransactionManager:
         return self._y_get_transaction_manager()
-
-    def _owner_facade(self) -> Any:
-        return object.__getattribute__(self, "owner")
-
-    def _resolve_owner_arg(self, value: Any) -> Any:
-        return self._owner_facade() if value is USE_OWNER else value
 
     def children_by_slot_id(self) -> dict[Any, Any]:
         return {}

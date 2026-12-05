@@ -3,9 +3,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from pyrolyze.api import MountDirective, SlotSelector
-from ._base import USE_FACTORY, USE_OWNER
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
-from .completion_lookup import _completion_of, _require_completion
+from .completion_lookup import _require_completion
 from .lifecycle_adapter import managed, managed_context
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
 
@@ -23,20 +22,11 @@ class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
         directive_fn: Callable[..., Any],
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        *,
-        host: Any = USE_OWNER,
-        runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> tuple[SlotSelector, ...]:
         completion = _require_completion(self)
         with completion.attempt_scope():
             owner = completion.active
-            result = self.evaluate(
-                directive_fn,
-                args,
-                kwargs,
-                host=host,
-                runtime_context_factory=runtime_context_factory,
-            )
+            result = self.evaluate(directive_fn, args, kwargs)
             selectors = self._validate_selectors(result.value)
             assert owner is not None
             owner._require_open()

@@ -34,23 +34,29 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-@dataclass(slots=True)
-class _RefactorClassRegistry:
-    context_base_cls: type[Any] | None = None
-    render_context_cls: type[Any] | None = None
-    slot_context_cls: type[Any] | None = None
-    event_handler_slot_context_cls: type[Any] | None = None
-    slot_expr_slot_context_cls: type[Any] | None = None
-    slot_call_slot_context_cls: type[Any] | None = None
-    directive_slot_context_cls: type[Any] | None = None
-    app_context_override_slot_context_cls: type[Any] | None = None
-    container_slot_context_cls: type[Any] | None = None
-    component_call_slot_context_cls: type[Any] | None = None
-    keyed_loop_slot_context_cls: type[Any] | None = None
-    loop_item_slot_context_cls: type[Any] | None = None
+class _PublicContextClasses:
+    """The public context classes, bound once by ``context_lifecycle``.
+
+    State managers construct and recognise public contexts, but the public
+    module imports the state managers, so the classes are bound late.
+    """
+
+    context_base: type[Any]
+    render_context: type[Any]
+    slot_context: type[Any]
+    event_handler: type[Any]
+    slot_expr: type[Any]
+    slot_call: type[Any]
+    directive: type[Any]
+    app_context_override: type[Any]
+    container: type[Any]
+    component_call: type[Any]
+    keyed_loop: type[Any]
+    loop_item: type[Any]
+    leaf: type[Any]
 
 
-REFRACTOR_CLASSES = _RefactorClassRegistry()
+PUBLIC_CONTEXTS = _PublicContextClasses()
 
 
 @dataclass(slots=True)
@@ -252,8 +258,7 @@ def _slot_site_path(node: object) -> SlotIdPath:
     if not isinstance(slot_id, SlotId):
         return SlotIdPath.empty()
     parent = getattr(node, "parent", None)
-    context_base_cls = REFRACTOR_CLASSES.context_base_cls
-    if context_base_cls is not None and isinstance(parent, context_base_cls):
+    if isinstance(parent, PUBLIC_CONTEXTS.context_base):
         parent_path = _native_emission_slot_identity(parent)
         if parent_path is not None:
             return parent_path.child(slot_id)
@@ -547,8 +552,7 @@ class _MountContainerCallHandle(AbstractContextManager[Any]):
         if not callable(host_enter):
             raise TypeError("mount() container helpers must return a context manager")
         entered = host_enter()
-        directive_slot_context_cls = REFRACTOR_CLASSES.directive_slot_context_cls
-        if directive_slot_context_cls is not None and isinstance(entered, directive_slot_context_cls):
+        if isinstance(entered, PUBLIC_CONTEXTS.directive):
             return entered
         return self.slot
 
@@ -766,7 +770,6 @@ def _all_dirty_projection(value: Any) -> Any:
 @dataclass(slots=True)
 class _KeyedLoopIterable(Generic[T]):
     owner_state_mgr: Any
-    parent_facade: Any
     values: tuple[T, ...]
     key_fn: Callable[[T], Any]
     execution: _KeyedLoopExecution
@@ -805,9 +808,6 @@ class _KeyedLoopIterable(Generic[T]):
             self.execution.completion.reject("original loop execution scope has exited")
 
     def _iter_items(self, *, scope: _LocalRenderScope | None = None) -> Iterator[Any]:
-        loop_item_slot_context_cls = REFRACTOR_CLASSES.loop_item_slot_context_cls
-        if loop_item_slot_context_cls is None:
-            raise RuntimeError("loop item slot context class is not configured")
         seen_keys: set[Any] = set()
         for value in self.values:
             self._require_iteration_scope(scope)
@@ -826,9 +826,7 @@ class _KeyedLoopIterable(Generic[T]):
                 key_path=(key,),
                 line_no=owner_slot_id.line_no,
             )
-            item = self.owner_state_mgr.ensure_slot(
-                item_slot, loop_item_slot_context_cls, parent_facade=self.parent_facade,
-            )
+            item = self.owner_state_mgr.ensure_slot(item_slot, PUBLIC_CONTEXTS.loop_item)
             self.execution.require_active()
             item.update_current(value)
             yield item
