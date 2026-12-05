@@ -14,6 +14,7 @@ import weakref
 
 from yidl_lifecycle.bindings_refcount import BindingBase
 
+from pyrolyze.runtime._equality import values_equal
 from pyrolyze.runtime.slot_call_semantics import (
     AsyncEffectHandle,
     SlotCallBinding,
@@ -22,14 +23,14 @@ from pyrolyze.runtime.slot_call_semantics import (
 from .resource_ownership import _ResourceOwner
 
 if TYPE_CHECKING:
-    from .async_effect_render import _AsyncEffectRenderCompletion
+    from .render_completion import _RenderCompletion
 
 
 @dataclass(eq=False, slots=True, weakref_slot=True)
 class _AsyncEffectResource(BindingBase):
     start_fn: Callable[[Callable[[], None]], AsyncEffectHandle | None] | None
     host_ref: weakref.ReferenceType[Any]
-    completion_ref: weakref.ReferenceType[_AsyncEffectRenderCompletion]
+    completion_ref: weakref.ReferenceType[_RenderCompletion]
     request_cleanup: Callable[[], None] | None
     cleanup: Callable[[], None] | None = field(default=None, init=False)
     handle: AsyncEffectHandle | None = field(default=None, init=False)
@@ -109,7 +110,7 @@ class _AsyncEffectBinding(SlotCallBinding):
     @classmethod
     def bind(
         cls,
-        completion: _AsyncEffectRenderCompletion,
+        completion: _RenderCompletion,
         host: Any,
         request: UseEffectAsyncRequest,
         previous: SlotCallBinding | None,
@@ -121,7 +122,7 @@ class _AsyncEffectBinding(SlotCallBinding):
             and previous.resource.started
             and previous.resource.host_ref() is host
             and request.deps is not None
-            and request.deps == previous.request.deps
+            and values_equal(previous.request.deps, request.deps)
         )
         completion.require_resource_owner()
         if reuse:

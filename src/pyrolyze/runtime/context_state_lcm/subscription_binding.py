@@ -21,26 +21,27 @@ import weakref
 
 from yidl_lifecycle.bindings_refcount import BindingBase as RefCountedBindingBase
 
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef, SlotCallBinding
 from .resource_ownership import _ResourceOwner
 from .override_lookup import _OverrideDrip, _OverrideRead, _OverrideReadReceipt
 
 if TYPE_CHECKING:
-    from .subscription_render import _SubscriptionRenderCompletion
+    from .render_completion import _RenderCompletion
 
 
 @dataclass(eq=False, slots=True, weakref_slot=True)
 class _StoreSubscription(RefCountedBindingBase):
     identity: object
     host_ref: weakref.ReferenceType[Any]
-    completion_ref: weakref.ReferenceType[_SubscriptionRenderCompletion]
+    completion_ref: weakref.ReferenceType[_RenderCompletion]
     unsubscribe: Callable[[], None] | None = field(default=None, init=False)
     revision: int = field(default=0, init=False)
 
     @classmethod
     def open(
         cls,
-        completion: _SubscriptionRenderCompletion,
+        completion: _RenderCompletion,
         host: Any,
         ref: ExternalStoreRef[Any],
     ) -> _ResourceOwner:
@@ -119,7 +120,7 @@ class _SubscriptionBinding(SlotCallBinding):
     @classmethod
     def bind(
         cls,
-        completion: _SubscriptionRenderCompletion,
+        completion: _RenderCompletion,
         host: Any,
         ref: ExternalStoreRef[Any],
         previous: SlotCallBinding | None,
@@ -156,7 +157,7 @@ class _SubscriptionBinding(SlotCallBinding):
 
     def refreshed(
         self,
-        completion: _SubscriptionRenderCompletion,
+        completion: _RenderCompletion,
     ) -> tuple[_SubscriptionBinding, bool] | None:
         if self.resource.revision == self.revision:
             return None
@@ -168,6 +169,6 @@ class _SubscriptionBinding(SlotCallBinding):
             else (self.ref.get(), None)
         )
         completion.require_resource_owner()
-        dirty = value != self.value
+        dirty = values_changed(self.value, value)
         completion.require_resource_owner()
         return type(self)(self.resource, self.ref, value, revision, receipt), dirty

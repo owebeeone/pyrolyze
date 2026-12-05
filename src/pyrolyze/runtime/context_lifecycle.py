@@ -7,11 +7,8 @@ __PYROLYZE_CONTEXT_IMPLEMENTATION__ = "lcm"
 from typing import Any, Callable, TypeVar
 
 from pyrolyze.api import (
-    MountDirective,
-    PyrolyzeMountAdvertisement,
     PyrolyzeMountAdvertisementRequest,
     SlotSelector,
-    UIElement,
 )
 
 from .app_context import (
@@ -39,8 +36,10 @@ from .context_state_lcm import (
     SlotContextStateMgr,
     SlotExprSlotContextStateMgr,
 )
-from .context_state_lcm.field_only_render import _require_fresh_render_root
-from .context_state_lcm.pass_state_render import _PassStateRenderCompletion
+from .context_state_lcm.render_completion import (
+    _RenderCompletion,
+    _require_fresh_render_root,
+)
 from .pyro_call import RuntimeSiteMetadata
 from .slot_expr import SlotExprLiteralContext
 from .slot_call_semantics import (
@@ -58,13 +57,7 @@ from .slot_kinds import ContextKind
 from .slot_identity import ModuleId, ModuleRegistry, SlotId, SlotIdPath, module_registry
 
 
-class _AdoptionRenderCompletion(_PassStateRenderCompletion):
-    __slots__ = ()
-    opaque_containers_enabled = True
-
-
 T = TypeVar("T")
-TESTING_ONLY = property
 
 
 class _ContextConstruction:
@@ -76,10 +69,6 @@ class _ContextConstruction:
         self._managed_context_cls.__init__(self, owner=self, **kwargs)
         if isinstance(self, SlotContextStateMgr):
             self.attach_to_graph()
-
-
-    def get_kind(self) -> ContextKind:
-        return ContextBaseStateMgr.context_kind(self)
 
 
 DirtyStateContext = _support.DirtyStateContext
@@ -95,13 +84,10 @@ PendingEventHandlerBinding = _support.PendingEventHandlerBinding
 _CommittedUiEntry = _support._CommittedUiEntry
 SlotRuntimeContext = _support.SlotRuntimeContext
 ContainerCallRuntimeContext = _support.ContainerCallRuntimeContext
-_PassScopeHandle = _support._PassScopeHandle
-_InvalidationScheduler = _support._InvalidationScheduler
 
 
 class ContextBase(_ContextConstruction, SlotExprLiteralContext, ContextBaseStateMgr):
     _managed_context_cls = ContextBaseStateMgr
-    _pass_scope_handle_cls = _PassScopeHandle
     _generation_tracker_key_const = GENERATION_TRACKER_KEY
     _runtime_context_kind = ContextKind.SLOT
     render_context: RenderContext
@@ -131,14 +117,14 @@ class ContextBase(_ContextConstruction, SlotExprLiteralContext, ContextBaseState
         return ContextBaseStateMgr.resolve_slot_id(self, slot_id)
 
     def _ensure_slot(self, slot_id: SlotId, slot_type: type[T]) -> T:
-        return ContextBaseStateMgr.ensure_slot(self, slot_id, slot_type, parent_facade=self)
+        return ContextBaseStateMgr.ensure_slot(self, slot_id, slot_type)
 
 
     def _materialize_pending_event_handler(
         self,
         binding: PendingEventHandlerBinding,
     ) -> Callable[..., None]:
-        return ContextBaseStateMgr.materialize_pending_event_handler(self, binding, parent_facade=self)
+        return ContextBaseStateMgr.materialize_pending_event_handler(self, binding)
 
 
     def _refresh_committed_ui_from_children(self) -> None:
@@ -294,19 +280,6 @@ class SlotCallSlotContext(RerunnableSlotContext, SlotCallSlotContextStateMgr):
         return self._site_metadata
 
 
-    def mark_slot_call_refresh_only(self) -> None:
-        SlotCallSlotContextStateMgr.queue_slot_call_invalidation(self, self)
-
-
-    def publish_slot_call_mount_advertisement(
-        self,
-        request: PyrolyzeMountAdvertisementRequest,
-    ) -> PyrolyzeMountAdvertisement:
-        return SlotCallSlotContextStateMgr.publish_slot_call_mount_advertisement(self, request, host=self)
-
-
-    def _mark_binding_dirty(self) -> None:
-        SlotCallSlotContextStateMgr.queue_slot_call_invalidation(self, self)
 
 
 class DirectiveSlotContext(SlotCallSlotContext, DirectiveSlotContextStateMgr):
@@ -334,7 +307,7 @@ class AppContextOverrideSlotContext(RerunnableSlotContext, AppContextOverrideSlo
     _structure_error_cls = AppContextOverrideStructureError
 
 
-    @TESTING_ONLY
+    @property
     def committed_values(self) -> tuple[Any, ...]:
         return self._committed_values
 
@@ -411,22 +384,6 @@ class LeafSlotContext(RerunnableSlotContext, LeafSlotContextStateMgr):
 
 class RenderContext(ContextBase, RenderContextStateMgr):
     _managed_context_cls = RenderContextStateMgr
-    _context_kind_cls = ContextKind
-    _mount_advertisement_cls = PyrolyzeMountAdvertisement
-
-    def mount(self, callback: Callable[[], None]) -> None:
-        RenderContextStateMgr.mount(self, self, callback)
-
-    def unmount(self) -> None:
-        """Retire the mounted tree: run its cleanups and unsubscribe now."""
-        RenderContextStateMgr.unmount(self, self)
-
-    def walk_context_graph(self, listener: object) -> None:
-        RenderContextStateMgr.walk_context_graph(self, self, listener)
-
-    @staticmethod
-    def _scheduler_factory() -> _InvalidationScheduler:
-        return _InvalidationScheduler()
 
     def __init__(
         self,
@@ -451,15 +408,15 @@ class RenderContext(ContextBase, RenderContextStateMgr):
         )
         if owner_slot is None and scheduler_root is None:
             _require_fresh_render_root(self)
-            self._field_only_completion = _AdoptionRenderCompletion(self)
+            self._field_only_completion = _RenderCompletion(self)
 
 
-    @TESTING_ONLY
+    @property
     def _scheduler_root(self) -> RenderContext:
         return self._scheduler_root_state_mgr.owner
 
 
-    @TESTING_ONLY
+    @property
     def _owner_slot(self) -> ComponentCallSlotContext | None:
         owner_slot_state_mgr = self._owner_slot_state_mgr
         return None if owner_slot_state_mgr is None else owner_slot_state_mgr.owner
@@ -482,21 +439,22 @@ class RenderContext(ContextBase, RenderContextStateMgr):
     ) -> PyrolyzeMountAdvertisement:
         return RenderContextStateMgr.publish_mount_advertisement(self, slot, request)
 
-    def _withdraw_mount_advertisement(self, slot_id: SlotId) -> None:
-        RenderContextStateMgr.withdraw_mount_advertisement(self, slot_id)
 
-_support.REFRACTOR_CLASSES.context_base_cls = ContextBase
-_support.REFRACTOR_CLASSES.render_context_cls = RenderContext
-_support.REFRACTOR_CLASSES.slot_context_cls = SlotContext
-_support.REFRACTOR_CLASSES.event_handler_slot_context_cls = EventHandlerSlotContext
-_support.REFRACTOR_CLASSES.slot_expr_slot_context_cls = SlotExprSlotContext
-_support.REFRACTOR_CLASSES.slot_call_slot_context_cls = SlotCallSlotContext
-_support.REFRACTOR_CLASSES.directive_slot_context_cls = DirectiveSlotContext
-_support.REFRACTOR_CLASSES.app_context_override_slot_context_cls = AppContextOverrideSlotContext
-_support.REFRACTOR_CLASSES.container_slot_context_cls = ContainerSlotContext
-_support.REFRACTOR_CLASSES.component_call_slot_context_cls = ComponentCallSlotContext
-_support.REFRACTOR_CLASSES.keyed_loop_slot_context_cls = KeyedLoopSlotContext
-_support.REFRACTOR_CLASSES.loop_item_slot_context_cls = LoopItemSlotContext
+_bind = _support.PUBLIC_CONTEXTS
+_bind.context_base = ContextBase
+_bind.render_context = RenderContext
+_bind.slot_context = SlotContext
+_bind.event_handler = EventHandlerSlotContext
+_bind.slot_expr = SlotExprSlotContext
+_bind.slot_call = SlotCallSlotContext
+_bind.directive = DirectiveSlotContext
+_bind.app_context_override = AppContextOverrideSlotContext
+_bind.container = ContainerSlotContext
+_bind.component_call = ComponentCallSlotContext
+_bind.keyed_loop = KeyedLoopSlotContext
+_bind.loop_item = LoopItemSlotContext
+_bind.leaf = LeafSlotContext
+del _bind
 
 
 __all__ = [

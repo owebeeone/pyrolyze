@@ -1,29 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from pyrolyze.api import MountDirective, SlotSelector
-from ._base import USE_FACTORY, USE_OWNER
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
-from .field_only_render import _field_only_completion
+from .completion_lookup import _require_completion
 from .lifecycle_adapter import managed, managed_context
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
-
-if TYPE_CHECKING:
-    from .completion_render import _CompletionRenderCompletion
 
 
 @managed_context
 class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
     _selectors: tuple[SlotSelector, ...] = managed(default=(), tx_key=PASS_TX_KEY)
-
-    def _directive_completion(self) -> _CompletionRenderCompletion | None:
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if getattr(completion, "directive_selection_enabled", False)
-            else None
-        )
 
     @property
     def _committed_selectors(self) -> tuple[SlotSelector, ...]:
@@ -34,27 +22,16 @@ class DirectiveSlotContextStateMgr(SlotCallSlotContextStateMgr):
         directive_fn: Callable[..., Any],
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        *,
-        host: Any = USE_OWNER,
-        runtime_context_factory: Callable[[], Any] | object = USE_FACTORY,
     ) -> tuple[SlotSelector, ...]:
-        completion = self._directive_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         with completion.attempt_scope():
             owner = completion.active
-            result = self.evaluate(
-                directive_fn,
-                args,
-                kwargs,
-                host=host,
-                runtime_context_factory=runtime_context_factory,
-            )
+            result = self.evaluate(directive_fn, args, kwargs)
             selectors = self._validate_selectors(result.value)
-            if owner is not None:
-                owner._require_open()
-                owner._require_identity()
-                self._selectors = selectors
+            assert owner is not None
+            owner._require_open()
+            owner._require_identity()
+            self._selectors = selectors
             return selectors
 
     @staticmethod

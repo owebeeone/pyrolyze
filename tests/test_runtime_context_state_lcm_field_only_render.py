@@ -304,7 +304,7 @@ def test_publication_only_registry_removal_restored_after_discard(
             root._ensure_slot(_id(2), runtime.ComponentCallSlotContext)
             with nested.publish_write_scope():
                 if clear:
-                    nested.clear_registered_slots()
+                    nested._slots_by_id.clear()
                 else:
                     nested.unregister_slot(_id(3))
                 raise ValueError("discard registry removal")
@@ -338,7 +338,7 @@ def test_colliding_direct_constructor_rejected_before_attachment(
 
     def replace() -> None:
         with root.publish_write_scope():
-            with pytest.raises(RuntimeError, match="replacement is not admitted"):
+            with pytest.raises(RuntimeError, match="already exists in this render"):
                 runtime.LeafSlotContext(root, root, _id(2), seen_in_pass=True)
 
     with pytest.raises(RenderAttemptAborted):

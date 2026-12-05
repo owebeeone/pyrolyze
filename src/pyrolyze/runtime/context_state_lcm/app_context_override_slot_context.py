@@ -4,12 +4,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 import weakref
 
-from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_LOOKUP, AppContextKey, AppContextLookup
+from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, AppContextKey, AppContextLookup
 from pyrolyze.runtime.drip import Drip
 
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _note_membership_change, _require_completion
 from .lifecycle_adapter import const, local_store, managed, managed_context
 from .override_lookup import (
     _OverrideSelection,
@@ -19,30 +19,8 @@ from .override_lookup import (
 )
 
 
-def _empty_authored_app_context_lookup() -> AppContextLookup:
-    return EMPTY_APP_CONTEXT_LOOKUP
-
-
 def _authored_app_context_drip() -> Drip[object]:
     return Drip(initial=APP_CONTEXT_MISSING, elide_policy="equality")
-
-
-@dataclass(slots=True)
-class _ParentAuthoredAppContextLookup(AppContextLookup):
-    parent_context: Any
-
-    def get(self, key: AppContextKey[Any]) -> Any:
-        return self.parent_context._effective_authored_app_context_lookup().get(key)
-
-    def has(self, key: AppContextKey[Any]) -> bool:
-        return self.parent_context._effective_authored_app_context_lookup().has(key)
-
-    def resolve_drip(self, key: AppContextKey[Any]) -> Drip[object] | None:
-        return (
-            self.parent_context._effective_authored_app_context_lookup().resolve_drip(
-                key
-            )
-        )
 
 
 @dataclass(slots=True, weakref_slot=True)
@@ -163,23 +141,13 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
         init=False, default_factory=_override_lookup, allow_self_factory=True
     )
 
-    def _override_completion(self) -> Any:
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if getattr(completion, "override_selection_enabled", False)
-            else None
-        )
-
     @property
     def _committed_values(self) -> tuple[Any, ...]:
         return self.current._override.values
 
 
     def stage_override(self, keys: tuple[Any, ...], values: tuple[Any, ...]) -> None:
-        completion = self._override_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         owner = completion.active
         try:
             completion.require_resource_owner()
@@ -217,15 +185,14 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
         super().rollback_pass()
 
     def deactivate(self) -> None:
-        completion = self._override_completion()
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
-        completion.require_resource_owner()
+        _require_completion(self).require_resource_owner()
         self._override = _OverrideSelection()
+        _note_membership_change(self)
         self.children_state = {}
         children = dict(self._parent_state_mgr.children_state)
         if children.get(self._slot_id) is self:
             children.pop(self._slot_id)
+            _note_membership_change(self._parent_state_mgr)
             self._parent_state_mgr.children_state = children
 
 

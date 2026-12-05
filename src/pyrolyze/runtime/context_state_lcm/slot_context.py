@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from contextlib import nullcontext
 from typing import Any, Self
 
 from pyrolyze.runtime.slot_kinds import ContextKind
 from ._base import StateMgrBase
+from .completion_lookup import _note_membership_change, _require_completion
 from .context_base import ContextBaseStateMgr
 
 
@@ -35,25 +35,20 @@ class SlotContextStateMgr(StateMgrBase):
     def _deactivate_write_scope(self) -> Any:
         if isinstance(self, ContextBaseStateMgr):
             return self.publish_write_scope()
-        render_context_state_mgr = getattr(self, "_render_context_state_mgr", None)
-        if render_context_state_mgr is not None and hasattr(render_context_state_mgr, "publish_write_scope"):
-            return render_context_state_mgr.publish_write_scope()
-        return nullcontext()
+        return self._render_context_state_mgr.publish_write_scope()
 
     def deactivate(self) -> None:
-        from .field_only_render import _field_only_completion
-
-        completion = _field_only_completion(self)
-        if completion is not None:
-            completion.require_retirement_allowed(self)
+        _require_completion(self).require_retirement_allowed(self)
         with self._deactivate_write_scope():
             children = self.children_state if isinstance(self, ContextBaseStateMgr) else self.children_by_slot_id()
             for child_state_mgr in list(children.values()):
                 child_state_mgr.deactivate()
+            _note_membership_change(self)
             self.children_state = {}
 
             self._render_context_state_mgr.unregister_slot(self._slot_id)
             parent_children = dict(self._parent_state_mgr.children_state)
             if parent_children.get(self._slot_id) is self:
                 parent_children.pop(self._slot_id, None)
+                _note_membership_change(self._parent_state_mgr)
                 self._parent_state_mgr.children_state = parent_children

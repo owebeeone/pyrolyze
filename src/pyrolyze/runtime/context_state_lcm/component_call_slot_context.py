@@ -6,9 +6,9 @@ from typing import Any, Callable
 from .lifecycle_adapter import const, managed, managed_context
 from pyrolyze.runtime.slot_kinds import ContextKind
 
-from ._base import USE_FACTORY, USE_OWNER, _copy_parent_state_mgr, _copy_slot_id
-from ._support import REFRACTOR_CLASSES
+from ._base import _copy_parent_state_mgr, _copy_slot_id
 from ._support import (
+    PUBLIC_CONTEXTS,
     _BOUND_METHOD_SELF_MISSING,
     _bind_pending_event_plain_value,
     _clean_dirty_state,
@@ -21,7 +21,7 @@ from ._support import (
 from pyrolyze.runtime.function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _note_membership_change, _require_completion
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 
 
@@ -90,13 +90,12 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         return self._selection
 
     def _set_selection(self, selection: _ComponentSelection) -> None:
-        completion = _field_only_completion(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_resource_owner()
         assert completion.active is not None
         completion.active._require_open()
         completion.active._require_identity()
+        _note_membership_change(self)
         self._selection = selection
 
     @property
@@ -121,22 +120,11 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         *,
-        owner_slot_facade: Any = USE_OWNER,
-        scheduler_root_facade: Any = USE_OWNER,
-        render_context_factory: Callable[..., Any] | object = USE_FACTORY,
         dirty_state: DirtyStateContext | None = None,
         _pyr_param_names: tuple[str, ...] | None = None,
         _pyr_args_dirty: tuple[Any, ...] | None = None,
         _pyr_kwargs_dirty: dict[str, Any] | None = None,
     ) -> Any:
-        owner_slot_facade = self._resolve_owner_arg(owner_slot_facade)
-        if scheduler_root_facade is USE_OWNER:
-            scheduler_root_facade = self._render_context_state_mgr._scheduler_root_state_mgr.owner
-        if render_context_factory is USE_FACTORY:
-            render_context_cls = REFRACTOR_CLASSES.render_context_cls
-            if render_context_cls is None:
-                raise RuntimeError("render context class is not configured")
-            render_context_factory = render_context_cls
         raw_component, _ = _unwrap(component)
         metadata, bound_receiver = _component_call_key(raw_component)
         runtime_func = _resolve_runtime_component_func(getattr(metadata, "_func", None))
@@ -159,13 +147,12 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
         schema = (len(args), tuple(sorted(kwargs)))
         if self._child_context_state_mgr is None or self._component_identity != identity_key or self._schema != schema:
-            completion = _field_only_completion(self)
             # Keep the accepted child alive until the outer decision. The
             # empty candidate allows construction of its replacement.
             self._set_selection(_ComponentSelection())
-            child_context = render_context_factory(
-                owner_slot=owner_slot_facade,
-                scheduler_root=scheduler_root_facade,
+            child_context = PUBLIC_CONTEXTS.render_context(
+                owner_slot=self,
+                scheduler_root=self._render_context_state_mgr._scheduler_root_state_mgr,
                 authored_app_context_lookup=self._parent_state_mgr.effective_authored_app_context_lookup(),
             )
             self._set_selection(
@@ -173,8 +160,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             )
 
         self._begin_owned_event_handler_pass()
-        completion = _field_only_completion(self)
-        invocation_owner = None if completion is None else completion.active
+        invocation_owner = _require_completion(self).active
         try:
             effective_param_names = _pyr_param_names or param_names
             if dirty_state is None and effective_param_names:
@@ -259,21 +245,19 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
 
 
     def deactivate(self) -> None:
-        completion = _field_only_completion(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_retirement_allowed(self)
         self._dispose_child_context()
+        _note_membership_change(self)
         self.children_state = {}
         children = dict(self._parent_state_mgr.children_state)
         if children.get(self._slot_id) is self:
             children.pop(self._slot_id)
+            _note_membership_change(self._parent_state_mgr)
             self._parent_state_mgr.children_state = children
 
     def _begin_owned_event_handler_pass(self) -> None:
-        completion = _field_only_completion(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.note_owned_event_handler_pass(self)
         for child in self.children_state.values():
             if child.context_kind() == ContextKind.EVENT_HANDLER:
@@ -352,9 +336,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 self._parent_state_mgr.refresh_committed_ui_from_children()
 
     def _dispose_child_context(self) -> None:
-        completion = _field_only_completion(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         completion.require_retirement_allowed(self)
         self._set_selection(_ComponentSelection())
         self._call_pending_dirty_state = None

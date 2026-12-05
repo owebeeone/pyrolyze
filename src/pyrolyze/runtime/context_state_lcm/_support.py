@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import os
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Generic, Iterator, TypeVar, cast
@@ -17,6 +16,7 @@ from pyrolyze.api import (
     validate_mount_selectors,
 )
 
+from .._equality import values_changed
 from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
@@ -24,40 +24,39 @@ from ..slot_call_semantics import ExternalStoreRef
 from ..slot_call_core import runtime_context_param_name
 from ..slot_kinds import ContextKind
 from ..slot_identity import SlotId, SlotIdPath
+from .completion_lookup import _completion_of, _require_completion
 
 if TYPE_CHECKING:
-    from .keyed_loop_render import _KeyedLoopExecution
+    from .render_completion import _KeyedLoopExecution
     from .render_attempt import _LocalRenderScope
 
 
 T = TypeVar("T")
 
 
-@dataclass(slots=True)
-class _RefactorClassRegistry:
-    context_base_cls: type[Any] | None = None
-    render_context_cls: type[Any] | None = None
-    slot_context_cls: type[Any] | None = None
-    event_handler_slot_context_cls: type[Any] | None = None
-    slot_expr_slot_context_cls: type[Any] | None = None
-    slot_call_slot_context_cls: type[Any] | None = None
-    directive_slot_context_cls: type[Any] | None = None
-    app_context_override_slot_context_cls: type[Any] | None = None
-    container_slot_context_cls: type[Any] | None = None
-    component_call_slot_context_cls: type[Any] | None = None
-    keyed_loop_slot_context_cls: type[Any] | None = None
-    loop_item_slot_context_cls: type[Any] | None = None
+class _PublicContextClasses:
+    """The public context classes, bound once by ``context_lifecycle``.
+
+    State managers construct and recognise public contexts, but the public
+    module imports the state managers, so the classes are bound late.
+    """
+
+    context_base: type[Any]
+    render_context: type[Any]
+    slot_context: type[Any]
+    event_handler: type[Any]
+    slot_expr: type[Any]
+    slot_call: type[Any]
+    directive: type[Any]
+    app_context_override: type[Any]
+    container: type[Any]
+    component_call: type[Any]
+    keyed_loop: type[Any]
+    loop_item: type[Any]
+    leaf: type[Any]
 
 
-REFRACTOR_CLASSES = _RefactorClassRegistry()
-
-
-@dataclass(slots=True)
-class _RefactorRuntimeRegistry:
-    walk_context_graph: Callable[[Any, Any], None] | None = None
-
-
-REFRACTOR_RUNTIME = _RefactorRuntimeRegistry()
+PUBLIC_CONTEXTS = _PublicContextClasses()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,7 +214,9 @@ class _ContextSlotExprHost:
         return self._proxy._render_context_state_mgr.publish_mount_advertisement(self._proxy, request)
 
     def withdraw_slot_call_mount_advertisement(self) -> None:
-        self._proxy._render_context_state_mgr.withdraw_mount_advertisement(self.slot_id)
+        # Advertisements are graph data published with the render; leaving
+        # the graph withdraws them.
+        return None
 
 
 def _dirty_state_truthy(value: Any) -> bool:
@@ -251,8 +252,7 @@ def _slot_site_path(node: object) -> SlotIdPath:
     if not isinstance(slot_id, SlotId):
         return SlotIdPath.empty()
     parent = getattr(node, "parent", None)
-    context_base_cls = REFRACTOR_CLASSES.context_base_cls
-    if context_base_cls is not None and isinstance(parent, context_base_cls):
+    if isinstance(parent, PUBLIC_CONTEXTS.context_base):
         parent_path = _native_emission_slot_identity(parent)
         if parent_path is not None:
             return parent_path.child(slot_id)
@@ -410,9 +410,7 @@ def _finish_context_pass(
 ) -> None:
     if not commit:
         if cause is not None:
-            from .field_only_render import _field_only_completion
-
-            completion = _field_only_completion(context)
+            completion = _completion_of(context)
             if completion is not None and completion.active is not None:
                 completion.active.fail(cause)
         context.rollback_pass()
@@ -423,25 +421,6 @@ def _finish_context_pass(
         if context.is_scope_active():
             context.rollback_pass()
         raise
-
-
-@dataclass(slots=True)
-class _PassScopeHandle:
-    context: Any
-    activate: bool = True
-
-    def __enter__(self) -> None:
-        if self.activate:
-            self.context.begin_pass()
-        return None
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        if self.activate:
-            if exc_type is None:
-                self.context.end_pass()
-            else:
-                self.context.rollback_pass()
-        return False
 
 
 class ContainerCallRuntimeContext:
@@ -562,17 +541,12 @@ class _MountContainerCallHandle(AbstractContextManager[Any]):
         if self.context_param not in bound_kwargs:
             bound_kwargs[self.context_param] = ContainerCallRuntimeContext(self.slot)
         self._host_context = self.container_fn(*bound_args, **bound_kwargs)
-        from .field_only_render import _field_only_completion
-
-        completion = _field_only_completion(self.slot)
-        if getattr(completion, "container_routing_enabled", False):
-            completion.require_container_host(self._host_context)
+        _require_completion(self.slot).require_container_host(self._host_context)
         host_enter = getattr(self._host_context, "__enter__", None)
         if not callable(host_enter):
             raise TypeError("mount() container helpers must return a context manager")
         entered = host_enter()
-        directive_slot_context_cls = REFRACTOR_CLASSES.directive_slot_context_cls
-        if directive_slot_context_cls is not None and isinstance(entered, directive_slot_context_cls):
+        if isinstance(entered, PUBLIC_CONTEXTS.directive):
             return entered
         return self.slot
 
@@ -778,7 +752,7 @@ def _structured_dirty_projection(
             _structured_dirty_projection(previous=prev_item, current=current_item, initialized=True)
             for prev_item, current_item in zip(previous, current, strict=False)
         )
-    return current != previous
+    return values_changed(previous, current)
 
 
 def _all_dirty_projection(value: Any) -> Any:
@@ -790,17 +764,13 @@ def _all_dirty_projection(value: Any) -> Any:
 @dataclass(slots=True)
 class _KeyedLoopIterable(Generic[T]):
     owner_state_mgr: Any
-    parent_facade: Any
     values: tuple[T, ...]
     key_fn: Callable[[T], Any]
-    execution: _KeyedLoopExecution | None = None
+    execution: _KeyedLoopExecution
     _execution_scope: _LocalRenderScope | None = field(default=None, init=False, repr=False)
 
     @contextmanager
     def pass_scope(self) -> Iterator[_KeyedLoopIterable[T]]:
-        if self.execution is None:
-            yield self
-            return
         with self.execution.scope(self.owner_state_mgr) as scope:
             self._execution_scope = scope
             try:
@@ -814,64 +784,44 @@ class _KeyedLoopIterable(Generic[T]):
         return self._iterate(self._execution_scope)
 
     def _iterate(self, scope: _LocalRenderScope | None) -> Iterator[Any]:
-        if self.execution is not None:
-            if scope is not None:
-                self._require_iteration_scope(scope)
-                yield from self._iter_items(scope=scope)
-                return
-            with self.pass_scope():
-                try:
-                    yield from self._iter_items(scope=self._execution_scope)
-                except GeneratorExit:
-                    # Disposal is not evidence of a failed loop body. Compiled
-                    # loops report body exceptions through their explicit scope.
-                    return
+        if scope is not None:
+            self._require_iteration_scope(scope)
+            yield from self._iter_items(scope=scope)
             return
-        self.owner_state_mgr.begin_pass()
-        try:
-            yield from self._iter_items()
-        except BaseException:
-            self.owner_state_mgr.rollback_pass()
-            raise
-        else:
-            self.owner_state_mgr.end_pass()
+        with self.pass_scope():
+            try:
+                yield from self._iter_items(scope=self._execution_scope)
+            except GeneratorExit:
+                # Disposal is not evidence of a failed loop body. Compiled
+                # loops report body exceptions through their explicit scope.
+                return
 
     def _require_iteration_scope(self, scope: _LocalRenderScope | None) -> None:
-        if self.execution is not None:
-            self.execution.require_active()
-            if scope is not None and self._execution_scope is not scope:
-                self.execution.completion.reject("original loop execution scope has exited")
+        self.execution.require_active()
+        if scope is not None and self._execution_scope is not scope:
+            self.execution.completion.reject("original loop execution scope has exited")
 
     def _iter_items(self, *, scope: _LocalRenderScope | None = None) -> Iterator[Any]:
-        loop_item_slot_context_cls = REFRACTOR_CLASSES.loop_item_slot_context_cls
-        if loop_item_slot_context_cls is None:
-            raise RuntimeError("loop item slot context class is not configured")
         seen_keys: set[Any] = set()
         for value in self.values:
             self._require_iteration_scope(scope)
             key = self.key_fn(value)
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             owner_slot_id = self.owner_state_mgr.current_slot_id()
             duplicate = key in seen_keys
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             if duplicate:
                 raise DuplicateKeyError(f"duplicate key {key!r} for loop slot {owner_slot_id!r}")
             seen_keys.add(key)
-            if self.execution is not None:
-                self.execution.require_active()
+            self.execution.require_active()
             item_slot = SlotId(
                 module_id=owner_slot_id.module_id,
                 slot_index=owner_slot_id.slot_index,
                 key_path=(key,),
                 line_no=owner_slot_id.line_no,
             )
-            item = self.owner_state_mgr.ensure_slot(
-                item_slot, loop_item_slot_context_cls, parent_facade=self.parent_facade,
-            )
-            if self.execution is not None:
-                self.execution.require_active()
+            item = self.owner_state_mgr.ensure_slot(item_slot, PUBLIC_CONTEXTS.loop_item)
+            self.execution.require_active()
             item.update_current(value)
             yield item
             self._require_iteration_scope(scope)

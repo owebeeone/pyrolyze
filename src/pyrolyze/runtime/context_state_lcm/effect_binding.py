@@ -20,13 +20,13 @@ from pyrolyze.runtime.slot_call_semantics import SlotCallBinding, UseEffectReque
 from .resource_ownership import _ResourceOwner
 
 if TYPE_CHECKING:
-    from .effect_render import _EffectRenderCompletion
+    from .render_completion import _RenderCompletion
 
 
 @dataclass(eq=False, slots=True)
 class _EffectResource(BindingBase):
     effect_fn: Callable[[], Callable[[], None] | None] | None
-    completion_ref: weakref.ReferenceType[_EffectRenderCompletion]
+    completion_ref: weakref.ReferenceType[_RenderCompletion]
     cleanup: Callable[[], None] | None = field(default=None, init=False)
     started: bool = field(default=False, init=False)
     cleanup_failure: BaseException | None = field(default=None, init=False)
@@ -64,7 +64,7 @@ class _EffectBinding(SlotCallBinding):
     @classmethod
     def bind(
         cls,
-        completion: _EffectRenderCompletion,
+        completion: _RenderCompletion,
         request: UseEffectRequest,
         previous: SlotCallBinding | None,
     ) -> _EffectBinding:

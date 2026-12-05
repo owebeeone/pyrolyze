@@ -12,13 +12,12 @@ from pyrolyze.runtime.context_state_lcm.slot_expr_slot_context import SlotExprSl
 from pyrolyze.runtime.slot_kinds import ContextKind
 
 
-def test_managed_context_can_own_itself_without_an_outer_facade() -> None:
+def test_managed_context_owns_itself() -> None:
     from pyrolyze.runtime.context_state_lcm._base import StateMgrBase
 
     context = StateMgrBase()
     assert context.owner is context
     assert context.current.owner is context
-    assert context._owner_facade() is context
     assert context._context_kind is ContextKind.SLOT
 
 
@@ -37,7 +36,6 @@ def test_public_render_context_is_itself_lifecycle_managed() -> None:
 class Owner:
     _context_kind = ContextKind.SLOT
     _generation_tracker_key_const = object()
-    _pass_scope_handle_cls = object
 
 
 class Graph:

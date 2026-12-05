@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
-from .field_only_render import _field_only_completion
+from .completion_lookup import _note_membership_change, _require_completion
 from .lifecycle_adapter import local_store, managed, managed_context
 from .slot_context import SlotContextStateMgr
 from ._support import _BOUND_METHOD_SELF_MISSING
@@ -31,9 +30,7 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
     def stage_callback(
         self, *, callback: Callable[..., Any], dirty: bool
     ) -> Callable[..., None]:
-        completion = _field_only_completion(self)
-        if completion is None:
-            raise RuntimeError("render completion is not configured")
+        completion = _require_completion(self)
         if completion.active is None or completion._completing:
             completion.reject("callback selection requires an active render execution")
         with completion.attempt_scope():
@@ -65,18 +62,17 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
         self._callback_key = None
 
     def deactivate(self) -> None:
-        completion = _field_only_completion(self)
-        if completion is not None:
-            completion.require_retirement_allowed(self)
+        completion = _require_completion(self)
+        completion.require_retirement_allowed(self)
         with self._deactivate_write_scope():
-            if completion is not None:
-                assert completion.active is not None
-                completion.active._require_identity()
+            assert completion.active is not None
+            completion.active._require_identity()
             self._stage_retirement()
             parent = self._parent_state_mgr
             children = dict(parent.children_state)
             if children.get(self._slot_id) is self:
                 children.pop(self._slot_id)
+                _note_membership_change(parent)
                 parent.children_state = children
 
     def _dispatch_callable(self) -> Callable[..., None]:
@@ -85,8 +81,6 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
             def dispatch(*args: Any, **kwargs: Any) -> None:
                 callback = self.current._callback
                 if callback is None:
-                    if os.environ.get("PYROLYZE_ENV") == "prod":
-                        return
                     raise RuntimeError("event handler is inactive")
                 callback(*args, **kwargs)
 

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Self
 
-from compat_sentinel import sentinel
-
 from pyrolyze.runtime.slot_kinds import ContextKind
+from .completion_lookup import (
+    _completion_of,
+    _construction_completion,
+    _nearest_render_state,
+)
 from .lifecycle_adapter import (
     TransactionManager,
     PASS_TX_KEY,
@@ -15,14 +18,6 @@ from .lifecycle_adapter import (
     managed,
     managed_context,
 )
-
-USE_OWNER = sentinel("USE_OWNER")
-USE_FACTORY = sentinel("USE_FACTORY")
-
-
-def unavailable() -> None:
-    raise NotImplementedError("context_bare_refactor state manager scaffold")
-
 
 def _default_context_kind(self: StateMgrBase) -> ContextKind:
     if self.owner is self:
@@ -94,18 +89,8 @@ class StateMgrBase:
     )
     _site_metadata: tuple[Any, ...] = local_store(default_factory=tuple)
 
-    def _pass_state_completion(self) -> Any:
-        from .field_only_render import _field_only_completion
-
-        completion = _field_only_completion(self)
-        return (
-            completion
-            if completion is not None and completion.pass_state_selection_enabled
-            else None
-        )
-
     def _capture_pass_revision(self) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if completion is not None:
             completion.require_resource_owner()
             self._pass_requested_revision = self._requested_revision
@@ -116,7 +101,7 @@ class StateMgrBase:
 
     @_invoke_dirty.setter
     def _invoke_dirty(self, value: bool) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if value:
             self._requested_revision += 1
         elif completion is None or completion.active is None:
@@ -133,7 +118,7 @@ class StateMgrBase:
 
     @_seen_in_pass.setter
     def _seen_in_pass(self, value: bool) -> None:
-        completion = self._pass_state_completion()
+        completion = _completion_of(self)
         if completion is not None:
             completion.require_resource_owner()
         self._pass_seen_in_pass = value
@@ -151,8 +136,6 @@ class StateMgrBase:
             kwargs.get("render_context_state_mgr"),
             kwargs.get("render_context"),
         )
-        from .field_only_render import _construction_completion, _nearest_render_state
-
         parent_state = kwargs.get("parent_state_mgr")
         render_completion = _construction_completion(render_state)
         parent_completion = _construction_completion(parent_state)
@@ -176,12 +159,6 @@ class StateMgrBase:
     @property
     def _transaction_manager(self) -> TransactionManager:
         return self._y_get_transaction_manager()
-
-    def _owner_facade(self) -> Any:
-        return object.__getattribute__(self, "owner")
-
-    def _resolve_owner_arg(self, value: Any) -> Any:
-        return self._owner_facade() if value is USE_OWNER else value
 
     def children_by_slot_id(self) -> dict[Any, Any]:
         return {}

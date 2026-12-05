@@ -164,8 +164,8 @@ def test_expression_callback_is_discarded_on_outer_failure() -> None:
 
 
 def test_incomplete_registry_reconciliation_blocks_observers(monkeypatch) -> None:
-    from pyrolyze.runtime.context_state_lcm.completion_render import (
-        _CompletionRenderCompletion,
+    from pyrolyze.runtime.context_state_lcm.render_completion import (
+        _RenderCompletion,
     )
 
     root, _ = root_and_id()
@@ -175,7 +175,7 @@ def test_incomplete_registry_reconciliation_blocks_observers(monkeypatch) -> Non
     def fail(self):
         raise error
 
-    monkeypatch.setattr(_CompletionRenderCompletion, "_reconcile_registry", fail)
+    monkeypatch.setattr(_RenderCompletion, "_reconcile_registry", fail)
     with pytest.raises(ValueError) as caught:
         with root.pass_scope():
             root._enqueue_post_commit(lambda: calls.append("observer"))

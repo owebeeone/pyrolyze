@@ -181,7 +181,7 @@ def test_store_notification_from_another_thread_is_applied_on_the_render_thread(
     assert rendered == ["cold", "hot"]
 
 
-def test_deactivated_handler_raises_in_debug_and_noops_in_prod(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deactivated_handler_raises_whatever_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = RenderContext()
 
     def render(show: bool, __pyr_dirty_state: DirtyStateContext) -> Callable[..., None] | None:
@@ -202,8 +202,10 @@ def test_deactivated_handler_raises_in_debug_and_noops_in_prod(monkeypatch: pyte
     with pytest.raises(RuntimeError, match="inactive"):
         dispatch()
 
+    # RT-18 (D4): PYROLYZE_ENV=prod no longer turns this into a no-op.
     monkeypatch.setenv("PYROLYZE_ENV", "prod")
-    assert dispatch() is None
+    with pytest.raises(RuntimeError, match="inactive"):
+        dispatch()
 
 
 def test_committed_ui_exposes_non_debug_snapshot_api() -> None:
