@@ -618,7 +618,11 @@ def _lower_component_body(
         shared=shared,
         local_names=_component_local_names(component, qual_prefix=qual_prefix),
     )
-    lowered = _lower_block(component.body, state=state)
+    body = list(component.body)
+    if body and isinstance(body[-1], ast.Return) and body[-1].value is None:
+        # Only a trailing bare ``return`` is a no-op; any other one exits early.
+        body.pop()
+    lowered = _lower_block(body, state=state)
     lowered = [_initialize_dm_statement(), *lowered]
     if not lowered:
         lowered.append(ast.Pass())
@@ -638,8 +642,6 @@ def _lower_block(
 
 def _lower_statement(statement: ast.stmt, *, state: _LoweringState) -> list[ast.stmt]:
     if isinstance(statement, ast.Pass):
-        return []
-    if isinstance(statement, ast.Return) and statement.value is None:
         return []
     if isinstance(statement, ast.If):
         return _lower_if(statement, state=state)

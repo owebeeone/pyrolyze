@@ -395,3 +395,30 @@ def comp(a):
         node.props["on_press"]()
     assert texts == ["first", "second"]
     assert namespace["log"] == ["first", "second"]
+
+
+# CMP-2: a bare ``return`` exits the component like ``return None``.
+
+
+@pytest.mark.parametrize("spelling", ["return", "return None"])
+def test_cmp2_early_return_guard_stops_the_render(spelling: str) -> None:
+    body = f"""
+@pyrolyze
+def comp(user):
+    if user is None:
+        label("anonymous")
+        {spelling}
+    label(user.upper())
+"""
+    seen = _render_passes(body, [({"user": True}, ("bob",)), ({"user": True}, (None,)), ({"user": True}, ("amy",))])
+    assert seen == [["BOB"], ["anonymous"], ["AMY"]]
+
+
+def test_cmp2_trailing_bare_return_is_harmless() -> None:
+    body = """
+@pyrolyze
+def comp(user):
+    label(user)
+    return
+"""
+    assert _render_passes(body, [({"user": True}, ("bob",)), ({"user": True}, ("amy",))]) == [["bob"], ["amy"]]
