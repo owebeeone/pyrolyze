@@ -1,180 +1,168 @@
 # PyRolyze
 
-PyRolyze is a compile-time reactive Python framework.
+PyRolyze is a compile-time reactive UI framework for Python. You write UI
+components as ordinary decorated Python functions; when their module is
+imported, the PyRolyze compiler rewrites them into explicit runtime calls, and
+the runtime re-runs only what changed and reconciles the result into native
+widgets (Qt 6 or Tkinter).
 
-Write declarative Python components, compile them into inspectable runtime code,
-and reconcile committed UI into native backends without hand-written update
-machinery.
-
-> [!WARNING]
-> Pre-release status: this repository is active and usable, but the package
-> version is currently a local split candidate (`0.0.0+backends.split`).
-> The release version and backend compatibility ranges will be selected during
-> release verification.
-
-## Why PyRolyze
-
-- Declarative source authoring with explicit opt-in (`#@pyrolyze`, `@pyrolyze`)
+- Declarative components with hooks such as `use_state` and `use_effect`
 - Compiler output that is inspectable and testable
-- Runtime model based on explicit context-graph ownership and invalidation
-- Version-aware AST kernel strategy for Python interpreter changes
+- A runtime that tracks ownership and invalidation explicitly, with no
+  hand-written update code
+- Native toolkit backends, installed as separate packages
 
-## Quick Start
+Supported Python versions: 3.12, 3.13, 3.14 and 3.15.
 
-### Prerequisites
+## Install
 
-- Python `3.12+`
-- [uv](https://docs.astral.sh/uv/)
+`pyrolyze` is the compiler and runtime. Install it with a backend:
 
-### Install
-
-Core contains the compiler, runtime, and backend interfaces. Each graphical
-backend is a separate distribution.
+```sh
+pip install pyrolyze pyrolyze-qt6   # Qt 6 through PySide6
+pip install pyrolyze pyrolyze-tk    # Tkinter (needs a Python build with Tcl/Tk)
+```
 
 | Backend | Distribution | Native author import |
 | --- | --- | --- |
 | Qt 6 | `pyrolyze-qt6` | `pyrolyze_qt6.generated_library` |
 | Tkinter | `pyrolyze-tk` | `pyrolyze_tk.generated_library` |
-| DearPyGui | `pyrolyze-dearpygui` | `pyrolyze_dearpygui.generated_library` |
-| AppKit | `pyrolyze-appkit` | `pyrolyze_appkit.generated_library` |
 
-For the local candidate, use the sibling checkouts from the workspace. From
-the Pyrolyze repo, create a clean environment and install core plus your choice
-of backend. The example installs Qt 6.
+## Enabling the compiler
 
-```bash
-uv venv --python 3.12
-uv pip install -e . -e ../pyrolyze-qt6
-.venv/bin/python examples/run_grid_app.py
-```
-
-Replace `../pyrolyze-qt6` with `../pyrolyze-tk` or
-`../pyrolyze-dearpygui` and use `--backend tkinter` or
-`--backend dearpygui` with the example. Tk needs a Python build with Tcl/Tk.
-AppKit requires macOS and has a native form example in its repository.
-
-### Run Tests
-
-Run the core integration suite in an environment containing the three
-existing backend candidate builds. Toolkit-specific suites live in the
-corresponding backend checkouts.
-
-```bash
-uv pip install -e ".[test]" -e ../pyrolyze-qt6 -e ../pyrolyze-tk -e ../pyrolyze-dearpygui
-.venv/bin/python -m pytest -q
-```
-
-## Sentinel Values
-
-PyRolyze uses published `compat-sentinel==0.1.2` for its own fixed sentinel
-values. Import the public omission value as `from pyrolyze.api import MISSING`
-and compare with `is MISSING`. `MissingType` remains available as an alias to
-the compatibility package's sentinel type for existing generated annotations;
-use the exported singleton rather than constructing another missing value.
-
-Private sentinels remain distinct module-owned values. Python's
-`dataclasses.MISSING` is retained where dataclass field construction requires
-that exact marker, and fresh per-operation identity tokens remain fresh objects.
-These markers are not aliases of Lifecycle's separate sentinel instances.
-
-## Minimal Example
+PyRolyze compiles a module when it is imported through its import hook, and
+only modules marked with a `#@pyrolyze` comment in their first two lines:
 
 ```python
 #@pyrolyze
-from pyrolyze.api import UIElement, call_native, pyrolyze, use_state
+from pyrolyze.api import pyrolyze, use_state
+```
+
+The hook has to be active before the module is imported:
+
+- **Plain `python`:** run `pyrolyze-import-hook-pth install` once in your
+  virtual environment. It writes a `pyrolyze_import_hook.pth` file into
+  `site-packages` that installs the hook at interpreter start-up.
+  `pyrolyze-import-hook-pth remove` takes it out again. To install the hook
+  from your own code instead, call
+  `pyrolyze.import_hook.install_startup_import_hook()` before importing any
+  marked module.
+- **pytest:** installing `pyrolyze` registers a pytest plugin that enables the
+  hook automatically. To run pytest without it, use `pytest -p no:pyrolyze`.
+
+The hook leaves unmarked modules alone and caches compiled bytecode next to the
+source, so later imports do not recompile.
+
+A script run directly (`python app.py`) is never compiled, because Python does
+not import the `__main__` script. Run the module with `python -m app` instead,
+or keep the components in a marked module and import it from the script.
+
+## Example: Qt 6
+
+Save as `counter_qt.py`, then run `python -m counter_qt` (with the hook
+installed as above):
+
+```python
+#@pyrolyze
+from PySide6.QtCore import QTimer
+
+from pyrolyze.api import pyrolyze, use_state
+from pyrolyze.runtime import RenderContext, dirtyof
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.native_host import create_host, reconcile_window_content
 
 
 @pyrolyze
 def counter() -> None:
     count, set_count = use_state(0)
-    call_native(UIElement)(
-        kind="button",
-        props={
-            "label": f"Count: {count}",
-            "enabled": True,
-            "tone": "default",
-            "visible": True,
-            "on_press": lambda: set_count(lambda current: current + 1),
-        },
-    )
+    with Qt.CQMainWindow(windowTitle="PyRolyze counter", minimumWidth=260):
+        with Qt.CQWidget():
+            with Qt.CQVBoxLayout():
+                Qt.CQLabel(f"Clicked {count} times")
+                Qt.CQPushButton("Click me", on_clicked=lambda: set_count(lambda n: n + 1))
+
+
+def main() -> int:
+    host, ctx = create_host(), RenderContext()
+
+    def show_committed_ui() -> None:
+        reconcile_window_content(host, ctx.committed_ui())
+
+    # State changes schedule a re-render on the Qt event loop.
+    ctx.set_flush_poster(lambda flush: QTimer.singleShot(0, lambda: (flush(), show_committed_ui())))
+    ctx.mount(lambda: counter._pyrolyze_meta._func(ctx, dirtyof()))
+    show_committed_ui()
+    try:
+        return host.exec()
+    finally:
+        ctx.close_app_contexts()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 ```
 
-The compiler lowers this source into explicit runtime calls, and the runtime
-decides what reruns and what committed UI changes.
+## Example: Tkinter
 
-## What Works Today
+Save as `counter_tk.py`, then run `python -m counter_tk`:
 
-- Source opt-in with `#@pyrolyze`
-- Component lowering with `@pyrolyze`
-- Slotted helper lowering with `@pyrolyze_slotted`
-- Versioned AST compiler kernels
-- Helper-source emission and checked-in golden tests
-- Runtime context graph with:
-  - plain-call slots
-  - container slots
-  - keyed loop slots
-  - component-call slots
-  - effect and external-store bindings
-  - invalidation scheduling
-  - committed UI tracking
-- Backend adapters for PySide6, Tkinter, and DearPyGui (optional `dpg` extra)
-- Graph capture and diff tooling for integrated tests
-- Versioned Python test runs through a uv-based harness
+```python
+#@pyrolyze
+from pyrolyze.api import mount, pyrolyze, use_state
+from pyrolyze.runtime import RenderContext, dirtyof
+from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
+from pyrolyze_tk.native_host import create_host, reconcile_window_content
 
-Packaged example:
 
-- [`examples/grid_app.py`](examples/grid_app.py)
+@pyrolyze
+def counter() -> None:
+    count, set_count = use_state(0)
+    with Tk.CTtkFrame(padding=12):
+        with mount(Tk.mounts.pack(pady=4)):
+            Tk.CTtkLabel(text=f"Clicked {count} times")
+            Tk.CTtkButton(text="Click me", on_command=lambda: set_count(lambda n: n + 1))
+
+
+def main() -> int:
+    host, ctx = create_host("PyRolyze counter"), RenderContext()
+
+    def show_committed_ui() -> None:
+        reconcile_window_content(host, ctx.committed_ui())
+
+    # State changes schedule a re-render on the Tk event loop.
+    ctx.set_flush_poster(lambda flush: host.root.after(0, lambda: (flush(), show_committed_ui())))
+    ctx.mount(lambda: counter._pyrolyze_meta._func(ctx, dirtyof()))
+    show_committed_ui()
+    try:
+        return host.run()
+    finally:
+        ctx.close_app_contexts()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+## Troubleshooting
+
+- **`PyrolyzeNotCompiledError` when a component is called:** its module was not
+  compiled. Check that `#@pyrolyze` is in the module's first two lines, that the
+  import hook is installed (`pyrolyze-import-hook-pth install`, or pytest with
+  the plugin enabled), and that the components are not in the script you ran
+  directly. The error message names the likely cause.
 
 ## Documentation
 
-Primary docs index:
+- [Documentation index](https://github.com/owebeeone/pyrolyze/blob/main/docs/README.md)
+- [What is PyRolyze](https://github.com/owebeeone/pyrolyze/blob/main/docs/overview/What_Is_PyRolyze.md)
+- [Authoring overview](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Authoring_Overview.md)
+- [Hooks and state](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Hooks_And_State.md)
+- [Mount and mount points](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Mount_And_Mount_Points.md)
+- [Testing PyRolyze code](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Testing_Pyrolyze_Code.md)
+- [Architecture](https://github.com/owebeeone/pyrolyze/blob/main/docs/design/Architecture.md)
+- [Contributor guide](https://github.com/owebeeone/pyrolyze/blob/main/docs/contributor/README.md)
 
-- [`docs/README.md`](docs/README.md)
+## License
 
-Suggested reading order:
-
-1. [`docs/overview/What_Is_PyRolyze.md`](docs/overview/What_Is_PyRolyze.md)
-2. [`docs/overview/System_Map.md`](docs/overview/System_Map.md)
-3. [`docs/user/Authoring_Overview.md`](docs/user/Authoring_Overview.md)
-4. [`docs/design/Architecture.md`](docs/design/Architecture.md)
-5. [`docs/contributor/Versioned_Test_Runs.md`](docs/contributor/Versioned_Test_Runs.md)
-
-## Maintainer and Contributor Workflow
-
-Contributor entry point:
-
-- [`docs/contributor/README.md`](docs/contributor/README.md)
-
-Versioned AST testing workflow:
-
-- [`tests/README.md`](tests/README.md)
-- [`docs/contributor/Versioned_Test_Runs.md`](docs/contributor/Versioned_Test_Runs.md)
-
-Quick commands:
-
-```bash
-uv run python tests/versioned_test_harness.py list-versions
-uv run python tests/versioned_test_harness.py regen-goldens
-uv run python tests/versioned_test_harness.py run-tests --python 3.14 --pytest-args -q
-uv run python tests/versioned_test_harness.py run-tests-all --pytest-args -q
-uv run python tests/versioned_test_harness.py run-tests-all --show-output --pytest-args -q
-```
-
-Current state:
-
-- Minimum supported runtime is Python `3.12`
-- Only kernel `v3_14` is checked in today
-- Python `3.12`, `3.13`, `3.14`, and `3.15.0a5` have all been verified against
-  that same `v3_14` kernel
-
-## Current Scope
-
-PyRolyze is intentionally focused.
-
-- The source contract is explicit and opt-in
-- The reconciler ships with a narrow v1 UI node model
-- Versioned AST support is treated as an explicit maintenance concern
-- Higher-level compiler features are still expanding
-
-The project prioritizes inspectable mechanics, strong testing, and clear
-maintenance boundaries.
+LGPL-2.1-or-later. See
+[LICENSE](https://github.com/owebeeone/pyrolyze/blob/main/LICENSE).

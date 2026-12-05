@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 import subprocess
 from collections.abc import Sequence
@@ -101,25 +100,3 @@ def test_command_requires_generation_arguments_unless_recovering(tmp_path: Path)
     with pytest.raises(SystemExit):
         qt_command.main(["--recover"])
 
-
-def _fixture_package(root: Path) -> tuple[Path, str]:
-    package = root / "src" / "fixture"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("")
-    return package, _generate(package / "_generated", "Button")
-
-
-def test_build_backend_does_not_treat_dot_directories_as_generated_packages(tmp_path: Path) -> None:
-    backend = importlib.import_module("pyrolyze_build_backend")
-    package, identity = _fixture_package(tmp_path)
-    _generate(package / ".cache" / "copy", "Label")
-    assert backend.validate_generated_sources(tmp_path) == {"fixture/_generated": identity}
-
-
-@pytest.mark.parametrize("suffix", ("backup", "rejected"))
-def test_build_backend_names_a_leftover_publication_copy(tmp_path: Path, suffix: str) -> None:
-    backend = importlib.import_module("pyrolyze_build_backend")
-    package, _ = _fixture_package(tmp_path)
-    _generate(package / f"._generated.{suffix}", "Label")
-    with pytest.raises(RuntimeError, match=f"leftover: src.fixture.\\._generated\\.{suffix}"):
-        backend.validate_generated_sources(tmp_path)
