@@ -143,8 +143,18 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if callback is None:
             raise RuntimeError("mount callback is required")
         self._mounted_callback = callback
-        self._scheduler_root_state_mgr._render_thread_id = get_ident()
-        self._run_boundary(boundary_facade)
+        scheduler_root = self._scheduler_root_state_mgr
+        scheduler_root._render_thread_id = get_ident()
+        # A mount is a render in progress: a flush pumped from inside it (a
+        # mount-time effect that runs the host event loop) must wait for it.
+        was_running = scheduler_root._flush_running
+        scheduler_root._flush_running = True
+        try:
+            self._run_boundary(boundary_facade)
+        finally:
+            scheduler_root._flush_running = was_running
+            if not was_running:
+                scheduler_root._post_flush_if_needed(was_pending=False)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
         completion = _field_only_completion(self)
@@ -230,10 +240,14 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 boundary = scheduler.pop_next()
                 if boundary is None:
                     break
+                # A boundary that raises is not re-queued: it keeps its dirty
+                # marks and reruns on its next invalidation, so a component
+                # that keeps failing cannot turn the flush into a busy loop.
                 boundary._run_boundary()
         finally:
             scheduler_root._flush_running = False
-        if scheduler_root._scheduler.has_pending_work():
+            # Re-post on every exit, so work queued behind a failed boundary
+            # (and every later update) still gets a flush.
             scheduler_root._post_flush_if_needed(was_pending=False)
         if trace_enabled(TraceChannel.FLUSH):
             emit_trace(
@@ -351,7 +365,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if scheduler_root._flush_posted or scheduler_root._flush_running:
             return
         scheduler_root._flush_posted = True
-        scheduler_root._flush_poster(lambda: scheduler_root.run_pending_invalidations())
+        scheduler_root._flush_poster(lambda: scheduler_root._run_posted_flush())
+
+    def _run_posted_flush(self) -> None:
+        # The posted callback is consumed even when it finds a render already
+        # running; that render re-posts any remaining work when it finishes.
+        self._flush_posted = False
+        self.run_pending_invalidations()
 
 
     def queue_invalidation_from(self, slot: object, *, include_source: bool = True) -> None:
