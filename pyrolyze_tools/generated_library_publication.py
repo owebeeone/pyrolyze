@@ -148,6 +148,20 @@ class GenerationPublication:
             self.recover()
             raise
 
+    def publish(self, candidate: Path) -> str:
+        """Promote ``candidate``, then remove the verified previous generation.
+
+        The backup is removed only once the promoted generation is admitted;
+        if cleanup fails the new generation stays active and the backup stays
+        for ``cleanup_backup``. Returns the promoted identity.
+        """
+        old_identity = validate_generation(self.active) if self.active.exists() else None
+        self.promote(candidate)
+        new_identity = require_admitted_generation(self.active)
+        if old_identity is not None:
+            self.cleanup_backup(old_identity)
+        return new_identity
+
     def recover(self) -> None:
         """Restore the verified old generation; repeated successful recovery is safe."""
         if self.marker.is_symlink():

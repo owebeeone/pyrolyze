@@ -92,6 +92,50 @@ def catalog_source_from_groups(directory: Path) -> str:
     return header + f"@ui_interface\nclass {facade.name}:\n" + body
 
 
+def _keyword_values(call: ast.expr) -> dict[str | None, ast.expr]:
+    if not isinstance(call, ast.Call):
+        raise ValueError("invalid emitted spec")
+    return {keyword.arg: keyword.value for keyword in call.keywords}
+
+
+def _frozendict_keys(call: ast.expr) -> set[str]:
+    if not isinstance(call, ast.Call) or not call.args or not isinstance(call.args[0], ast.Dict):
+        raise ValueError("invalid emitted spec mapping")
+    return {ast.literal_eval(key) for key in call.args[0].keys if key is not None}
+
+
+def require_method_source_props(sources: Mapping[str, str]) -> None:
+    """Reject group sources whose method source props have no prop spec (QT-1).
+
+    The engine admits only declared props, so a method whose source props are
+    undeclared can never be driven. Accepted catalogs emitted before the
+    generator declared them carry that defect; regenerate instead of preserving.
+    """
+    problems: list[str] = []
+    for name, source in sorted(sources.items()):
+        if not name.startswith("family_") or not name.endswith(".py"):
+            continue
+        specs = _specs(_library(ast.parse(source)))
+        for key, value in zip(specs.keys, specs.values, strict=True):
+            fields = _keyword_values(value)
+            declared = _frozendict_keys(fields["props"]) | _frozendict_keys(fields["constructor_params"])
+            methods = fields["methods"]
+            if not isinstance(methods, ast.Call) or not methods.args or not isinstance(methods.args[0], ast.Dict):
+                raise ValueError("invalid emitted method mapping")
+            for method in methods.args[0].values:
+                method_fields = _keyword_values(method)
+                missing = [prop for prop in ast.literal_eval(method_fields["source_props"]) if prop not in declared]
+                if missing:
+                    method_name = ast.literal_eval(method_fields["name"])
+                    problems.append(f"{ast.literal_eval(key)}.{method_name}: {', '.join(missing)}")
+    if problems:
+        shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+        raise ValueError(
+            f"method source props without a prop spec ({shown}); "
+            "regenerate the specs (--regenerate) instead of preserving the accepted catalog"
+        )
+
+
 def preserve_catalog(sources: Mapping[str, str], accepted_source: str) -> dict[str, str]:
     """Use AST-owned ranges, including decorators, without rewriting accepted bodies."""
     accepted = _library(ast.parse(accepted_source))

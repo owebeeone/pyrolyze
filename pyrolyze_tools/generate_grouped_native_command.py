@@ -16,13 +16,29 @@ from pyrolyze_tools.generated_library_publication import GenerationPublication
 def main(argv: Sequence[str] | None = None, *, root_module: str,
          command_module: str) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--maximum-kinds", type=int, required=True)
-    parser.add_argument("--staging-dir", type=Path, required=True)
+    parser.add_argument("--maximum-kinds", type=int)
+    parser.add_argument("--staging-dir", type=Path)
     parser.add_argument("--promote-to", type=Path)
+    parser.add_argument(
+        "--recover", action="store_true",
+        help="Finish or roll back an interrupted promotion of --promote-to, then exit.",
+    )
     accepted = parser.add_mutually_exclusive_group()
     accepted.add_argument("--accepted-source", type=Path)
     accepted.add_argument("--accepted-catalog", type=Path)
+    parser.add_argument(
+        "--regenerate", action="store_true",
+        help="Keep the accepted catalog's public names but emit specs and callables afresh "
+             "instead of preserving the accepted text.",
+    )
     args = parser.parse_args(argv)
+    if args.recover:
+        if args.promote_to is None:
+            parser.error("--recover requires --promote-to")
+        GenerationPublication(args.promote_to).recover()
+        return 0
+    if args.maximum_kinds is None or args.staging_dir is None:
+        parser.error("--maximum-kinds and --staging-dir are required")
     if args.promote_to is not None:
         worker = [sys.executable, "-m", command_module,
                   "--maximum-kinds", str(args.maximum_kinds), "--staging-dir", str(args.staging_dir)]
@@ -32,8 +48,10 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
             catalog = args.accepted_catalog or args.promote_to
             if catalog.exists():
                 worker.extend(["--accepted-catalog", str(catalog)])
+        if args.regenerate:
+            worker.append("--regenerate")
         subprocess.run(worker, check=True)
-        GenerationPublication(args.promote_to).promote(args.staging_dir)
+        GenerationPublication(args.promote_to).publish(args.staging_dir)
         return 0
     widgets = apply_learnings(discover_widget_classes(root_module), load_learnings(root_module))
     accepted_source = args.accepted_source.read_text() if args.accepted_source else None
@@ -49,6 +67,8 @@ def main(argv: Sequence[str] | None = None, *, root_module: str,
         widgets = [widget for widget in widgets if widget.public_name in names]
         if {widget.public_name for widget in widgets} != names:
             raise ValueError("discovery cannot represent the accepted catalog")
+        if args.regenerate:
+            accepted_source = None
     families = {
         widget.public_name: "layouts" if widget.class_name.endswith("Layout") else widget.module_name
         for widget in widgets
