@@ -11,18 +11,20 @@ from pyrolyze.runtime import (
     SlotId,
     TraceChannel,
     TraceRecord,
+    configure_trace,
+    emit_trace,
+    reset_trace,
+    trace_enabled,
+    dirtyof,
+)
+from pyrolyze.runtime.ui_nodes import (
     UiBackendAdapter,
     UiNode,
     UiNodeBinding,
     UiNodeId,
     UiNodeSpec,
     UiOwnerCommitState,
-    configure_trace,
-    emit_trace,
     reconcile_owner,
-    reset_trace,
-    trace_enabled,
-    dirtyof,
 )
 from tests.slot_expr_test_utils import eval_single_slot_expr
 

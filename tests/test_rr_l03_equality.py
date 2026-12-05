@@ -144,11 +144,9 @@ def test_ui_prop_and_reuse_comparisons_tolerate_array_values() -> None:
     assert not ui_nodes.prop_values_equal(spec, value, Arr(1))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("module_name", ["pyrolyze.runtime.ui_nodes", "pyrolyze.runtime.mount_reconciler"])
-def test_identity_props_with_array_values_do_not_raise(module_name: str) -> None:
-    import importlib
+def test_identity_props_with_array_values_do_not_raise() -> None:
+    from pyrolyze.runtime import mount_reconciler
 
-    module = importlib.import_module(module_name)
     shared = Arr(1)
 
     def node(value: Any) -> Any:
@@ -164,5 +162,5 @@ def test_identity_props_with_array_values_do_not_raise(module_name: str) -> None
     _, same_spec = node(shared)
     _, other_spec = node(Arr(1))
     kwargs = {"descriptor": descriptor, "backend": backend, "registry": registry}
-    assert module._can_reuse_node(current, same_spec, **kwargs) is True
-    assert module._can_reuse_node(current, other_spec, **kwargs) is False
+    assert mount_reconciler._can_reuse_node(current, same_spec, **kwargs) is True
+    assert mount_reconciler._can_reuse_node(current, other_spec, **kwargs) is False

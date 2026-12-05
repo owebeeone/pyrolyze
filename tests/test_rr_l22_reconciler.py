@@ -131,8 +131,7 @@ def _root_binding(backend: _Backend) -> _Binding:
 def test_reconciler_names_resolve_to_the_single_implementation(name: str) -> None:
     implementation = getattr(mount_reconciler, name)
     assert getattr(ui_nodes, name) is implementation
-    if hasattr(runtime, name):  # CRUFT-10 trimmed most reconciler names from pyrolyze.runtime
-        assert getattr(runtime, name) is implementation
+    assert not hasattr(runtime, name)  # CRUFT-10: not part of pyrolyze.runtime
     namespace: dict[str, Any] = {}
     exec(f"from pyrolyze.runtime.ui_nodes import {name}", namespace)
     assert namespace[name] is implementation
@@ -141,6 +140,12 @@ def test_reconciler_names_resolve_to_the_single_implementation(name: str) -> Non
 def test_ui_nodes_rejects_unknown_attributes() -> None:
     with pytest.raises(AttributeError):
         getattr(ui_nodes, "no_such_reconciler_name")
+
+
+@pytest.mark.parametrize("name", ["_can_reuse_node", "BackendId"])
+def test_ui_nodes_drops_private_and_unused_names(name: str) -> None:
+    assert name not in ui_nodes.__all__
+    assert not hasattr(ui_nodes, name)
 
 
 def _run_scenario(reconcile: Callable[..., None]) -> tuple[list[tuple[Any, ...]], list[int]]:
@@ -159,7 +164,7 @@ def _run_scenario(reconcile: Callable[..., None]) -> tuple[list[tuple[Any, ...]]
 
 
 def test_public_entry_points_behave_identically() -> None:
-    public_log, public_live = _run_scenario(runtime.reconcile_owner)
+    public_log, public_live = _run_scenario(ui_nodes.reconcile_owner)
     backend_log, backend_live = _run_scenario(mount_reconciler.reconcile_owner)
     assert public_log == backend_log
     assert public_live == backend_live == []
@@ -172,18 +177,18 @@ def test_failed_create_binding_does_not_leak_bindings_across_retries() -> None:
     backend = _Backend()
     root = _root_binding(backend)
     owner = UiOwnerCommitState(owner_id="owner")
-    runtime.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
+    ui_nodes.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
 
     next_specs = (_badge(1), _badge(3), _badge(2), _badge(4))
     backend.fail_for = {2}
     backend.fail_budget = 1
     with pytest.raises(RuntimeError, match="failed for 2"):
-        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+        ui_nodes.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
     assert backend.live_indices() == [1]
     assert _tree_indices(owner.mounted_nodes) == [1]
 
     for _ in range(2):
-        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+        ui_nodes.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
         assert backend.live_indices() == _tree_indices(owner.mounted_nodes) == [1, 2, 3, 4]
         assert [n.spec.node_id.region_index for n in root.attached] == [1, 3, 2, 4]
 
@@ -192,16 +197,16 @@ def test_failed_nested_create_disposes_partially_mounted_subtree() -> None:
     backend = _Backend()
     root = _root_binding(backend)
     owner = UiOwnerCommitState(owner_id="owner")
-    runtime.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
+    ui_nodes.reconcile_owner(owner, (_badge(1),), backend=backend, parent_binding=root)
 
     next_specs = (_badge(1), _section(2, _badge(3), _badge(4), _badge(5)))
     backend.fail_for = {5}
     backend.fail_budget = 1
     with pytest.raises(RuntimeError, match="failed for 5"):
-        runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+        ui_nodes.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
     assert backend.live_indices() == [1]
 
-    runtime.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
+    ui_nodes.reconcile_owner(owner, next_specs, backend=backend, parent_binding=root)
     assert backend.live_indices() == _tree_indices(owner.mounted_nodes) == [1, 2, 3, 4, 5]
 
 
@@ -214,13 +219,13 @@ def test_failed_reconcile_disposes_replacement_nodes_and_keeps_previous_nodes() 
     backend = _NoReuseBackend()
     root = _root_binding(backend)
     owner = UiOwnerCommitState(owner_id="owner")
-    runtime.reconcile_owner(owner, (_badge(1), _badge(2)), backend=backend, parent_binding=root)
+    ui_nodes.reconcile_owner(owner, (_badge(1), _badge(2)), backend=backend, parent_binding=root)
     previous = list(owner.mounted_nodes)
 
     backend.fail_for = {2}
     backend.fail_budget = 1
     with pytest.raises(RuntimeError, match="failed for 2"):
-        runtime.reconcile_owner(
+        ui_nodes.reconcile_owner(
             owner, (_badge(1, text="n"), _badge(2, text="n")), backend=backend, parent_binding=root
         )
     assert owner.mounted_nodes == previous

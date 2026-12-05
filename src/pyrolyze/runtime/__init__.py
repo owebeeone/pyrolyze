@@ -51,19 +51,9 @@ from .trace import (
     trace_enabled,
 )
 
-# Not supported surface. ``UseEffectAsyncRequest`` stays importable here so
-# string annotations naming it resolve against this namespace. The V1
-# reconciler names stay importable only for ``tests/test_runtime_trace.py``;
-# import them from ``pyrolyze.runtime.ui_nodes`` instead.
-from .ui_nodes import (
-    UiBackendAdapter,
-    UiNode,
-    UiNodeBinding,
-    UiNodeId,
-    UiNodeSpec,
-    UiOwnerCommitState,
-    reconcile_owner,
-)
+# Not supported surface: ``UseEffectAsyncRequest`` (imported above) stays
+# importable here so string annotations naming it resolve against this
+# namespace. The V1 reconciler types live in ``pyrolyze.runtime.ui_nodes``.
 
 __all__ = [
     # Imported by compiler-generated modules.
