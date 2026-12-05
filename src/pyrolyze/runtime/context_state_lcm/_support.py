@@ -58,14 +58,6 @@ class _PublicContextClasses:
 PUBLIC_CONTEXTS = _PublicContextClasses()
 
 
-@dataclass(slots=True)
-class _RefactorRuntimeRegistry:
-    walk_context_graph: Callable[[Any, Any], None] | None = None
-
-
-REFRACTOR_RUNTIME = _RefactorRuntimeRegistry()
-
-
 @dataclass(frozen=True, slots=True)
 class DirtyStateContext:
     values: dict[str, bool]

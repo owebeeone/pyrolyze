@@ -178,3 +178,22 @@ def test_slot_call_effect_without_deps_reruns_its_call_every_render() -> None:
     # deps=None means "after every render" (RT-8), so the call is not elided.
     assert calls == ["call", "call", "call"]
     assert setups == ["setup", "setup", "setup"]
+
+
+def test_context_graph_walking_is_the_visitor_function_only() -> None:
+    # RT-12: the RenderContext method always raised; the visitor works.
+    from pyrolyze.visitor import walk_context_graph
+
+    assert not hasattr(RenderContext, "walk_context_graph")
+    app = _App(_ROWS_SRC, "tests.rr_l20.walk_graph", 2)
+    entered: list[object] = []
+
+    class Listener:
+        def __getattr__(self, name: str) -> Any:
+            def record(*args: Any, **kwargs: Any) -> None:
+                entered.append(name)
+
+            return record
+
+    walk_context_graph(app.ctx, Listener())
+    assert entered

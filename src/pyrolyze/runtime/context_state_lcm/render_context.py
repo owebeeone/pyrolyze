@@ -10,7 +10,7 @@ from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
 from .completion_lookup import _completion_of, _require_completion
-from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, REFRACTOR_RUNTIME, _InvalidationScheduler, _resolve_mount_advertisement_owner
+from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -322,13 +322,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             return
         owner_slot_state_mgr.ui_state = self.ui_state
         owner_slot_state_mgr._parent_state_mgr.refresh_committed_ui_from_children()
-
-    def walk_context_graph(self, listener: object | None = None) -> None:
-        if listener is None:
-            raise RuntimeError("listener is required")
-        if REFRACTOR_RUNTIME.walk_context_graph is None:
-            raise RuntimeError("context graph walker is not configured")
-        REFRACTOR_RUNTIME.walk_context_graph(self, listener)
 
     def close_app_contexts(self) -> None:
         self._scheduler_root_state_mgr._app_context_store.close_all()
