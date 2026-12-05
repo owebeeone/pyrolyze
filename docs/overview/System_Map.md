@@ -10,14 +10,14 @@ flowchart TD
     D --> E["Transformed Python / AST / Debug Artifacts"]
     E --> F["Runtime Context Graph\nsrc/pyrolyze/runtime/context.py"]
     F --> G["Committed UI\nUIElement tuples"]
-    G --> H["Reconciler\nsrc/pyrolyze/runtime/ui_nodes.py"]
-    H --> I["Backend Adapters\nPySide6 / Tkinter / DearPyGui"]
+    G --> H["Mountable Engine\nsrc/pyrolyze/backends/mountable_engine.py"]
+    H --> I["Backend Packages\npyrolyze_qt6 / pyrolyze_tk / pyrolyze_dearpygui"]
 
     F --> J["App Context Store\nGeneration tracking, app-scoped values"]
     F --> K["Visitor Tools\nCommitted graph capture and diff"]
     B --> L["Golden Tests and Version Harness\ntests/"]
     M["Import Hook\nsrc/pyrolyze/import_hook.py"] --> B
-    M --> N["Artifact Cache\nsrc/pyrolyze/importer.py"]
+    M --> N["Bytecode Cache\n__pycache__/name.tag.pyrolyze.pyc"]
 ```
 
 ## Main pieces
@@ -30,13 +30,20 @@ flowchart TD
 - Runtime
   - `src/pyrolyze/runtime/`
   - `src/pyrolyze/visitor.py`
-- Backends
-  - `src/pyrolyze/pyrolyze_pyside6.py`
-  - `src/pyrolyze/pyrolyze_tkinter.py`
-  - `src/pyrolyze/pyrolyze_dearpygui.py` (optional dependency)
+- Backend core (spec model, mount helpers, shared engine)
+  - `src/pyrolyze/backends/`
+  - `src/pyrolyze/runtime/mount_reconciler.py` (semantic v1 kinds)
+- Portable widget API
+  - `src/pyrolyze/unified/` (`get_unified_native_library(backend=...)`)
+- Backend packages (separate repositories and distributions)
+  - `pyrolyze-qt6` (`pyrolyze_qt6`)
+  - `pyrolyze-tk` (`pyrolyze_tk`)
+  - `pyrolyze-dearpygui` (`pyrolyze_dearpygui`)
+- Generator tools
+  - `pyrolyze_tools/`
 - Examples
-  - `examples/grid_app.py`
-  - `examples/run_grid_app.py`
+  - `examples/grid_app_tkinter.py`
+  - `examples/run_grid_app_tkinter.py`
 - Tests
   - `tests/`
 

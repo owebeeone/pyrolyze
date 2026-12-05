@@ -15,8 +15,12 @@ It provides:
   - `factory`
   - optional `close`
 - `AppContextStore`
-  - lazy initialization
-  - reverse-order closing
+  - lazy initialization through each key's `factory`
+  - `provide(key, value)` to supply a key's value instead of calling its factory
+    (raises if the key already has a value or the store is closed)
+  - `close_all()` closes values in reverse creation order; every closer runs
+    even if an earlier one raises, and the errors are raised afterwards (one
+    exception, or an `ExceptionGroup`)
 - `GenerationTracker`
   - begin/commit/rollback generation ids
 
@@ -28,7 +32,14 @@ contexts and plain-call runtime contexts can read from that store through:
 - `current_generation_id()`
 
 This keeps generation tracking optional and app-scoped rather than making it a
-hardwired global requirement.
+hardwired global requirement. Pass a store as
+`RenderContext(app_context_store=...)`; `RenderContext.close_app_contexts()`
+closes it.
+
+Authored code reads keys with `use_app_context(key)` (an `ExternalStoreRef`)
+and overrides them for a lexical subtree with
+`with app_context_override[KEY_A, KEY_B](value_a, value_b):`. Overrides nest;
+a read resolves against the nearest enclosing override for that key.
 
 ## Code map
 
@@ -45,10 +56,8 @@ hardwired global requirement.
 
 ## Known limitations
 
-- no nested app-context override model
 - app-context close semantics are simple and root-scoped
 
 ## Future proposals
 
-- nested context layering if a real need appears
 - broader library-facing helpers around app-scoped values

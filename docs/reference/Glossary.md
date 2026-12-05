@@ -25,7 +25,8 @@
 - render owner
   - the context that receives emitted UI at commit time
 - slotted helper
-  - a helper lowered through `call_plain(...)`, usually marked with `@pyrolyze_slotted`
+  - a helper whose calls lower through `ctx.slot_expr(...)` so they rerun only
+    when their inputs change, usually marked with `@pyrolyze_slotted`
 - slot
   - a runtime-owned identity point represented by `SlotId`
 - structural owner

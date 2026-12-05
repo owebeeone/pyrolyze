@@ -264,16 +264,18 @@ governed by the strategy below.
 ### Import hook under `pytest` and the venv
 
 The public `pyrolyze` decorator in `pyrolyze.api` is still a **stub** for modules
-that are **not** compiled. For on-disk code, transformation is triggered by a
-**`#@pyrolyze` marker** in the first two lines of the module (same rule as
-`should_transform_module` in the AST kernel).
+that are **not** compiled; it raises `PyrolyzeNotCompiledError` naming the
+cause. For on-disk code, transformation is triggered by a **`#@pyrolyze`
+marker** on line 1 or 2 of the module (or line 3 after a shebang and coding
+line). `import pyrolyze` installs the import hook (`pyrolyze.import_hook`).
 
 - **Pytest:** the package registers **`project.entry-points.pytest11`** →
   `pyrolyze.compiler.pytest_plugin`, which calls
-  `pyrolyze.compiler.import_hook.install()` during `pytest_configure`. `install`
-  re-orders the finder to `sys.meta_path[0]` **after** pytest’s assertion rewrite
+  `pyrolyze.import_hook.install_startup_import_hook()` during `pytest_configure`.
+  It re-orders the finder to `sys.meta_path[0]` **after** pytest’s assertion rewrite
   hook is installed, so PyRolyze compilation runs first. Normal `uv run pytest …`
-  loads `#@pyrolyze` test modules without extra steps. Example:
+  loads `#@pyrolyze` test modules without extra steps (`pytest -p no:pyrolyze`
+  disables the plugin). Example:
   `tests/unified/test_pyrolyze_compilation_runs_under_pytest.py`.
 - **Plain `python` in a venv:** run **`uv run pyrolyze-import-hook-pth install`** once
   per environment; it writes `pyrolyze_import_hook.pth` under `site-packages`

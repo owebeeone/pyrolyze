@@ -1,40 +1,73 @@
 # Public API Surface
 
-## Source-facing API
+The `__all__` of each module below is the authoritative list. Names that are
+not listed are internal, even when they can be imported.
 
-Defined in `src/pyrolyze/api.py` (see `__all__` for the authoritative list):
+## Package root (`pyrolyze`)
 
-- `pyrolyze`
-- `reactive_component` (alias of `pyrolyze`)
-- `pyrolyze_slotted`
+`import pyrolyze` installs the import hook (see
+[../design/Loader_And_Import_Hook.md](../design/Loader_And_Import_Hook.md)) and
+re-exports:
+
+- `pyrolyze` (the component decorator, same object as `pyrolyze.api.pyrolyze`)
+- `compile_source`, `compile_source_with_env`
+- `CompileArtifact`, `CompileMetadata`, `CompileWarning`, `HookRecord`,
+  `TransformFlags`
+- `PyRolyzeCompileError`
+
+## Source-facing API (`pyrolyze.api`)
+
+Defined in `src/pyrolyze/api.py`.
+
+Decorators and intrinsics:
+
+- `pyrolyze` (component decorator; raises `PyrolyzeNotCompiledError` if the
+  module was not transformed)
+- `pyrolyze_slotted` (slotted value helper)
 - `pyrolyze_component_ref`
+- `component(...)`, `slotted(...)` (call-site casts used inside `@pyrolyze`
+  bodies)
 - `call_native`
-- `keyed`
-- `KeyedIterable`
-- `mount`
-- `mount_key` (builds a `MountKeySelector` for advert and `mount(...)` keys)
-- `advertise_mount` (publish a stable public mount key mapped to internal selectors)
-- `MountKeySelector`
-- `PyrolyzeMountAdvertisement` (resolved advert attached in the emitted tree)
-- `PyrolyzeMountAdvertisementRequest` (author-time request returned by the stub;
-  lowered when compiling `@pyrolyze` code)
-- `UIElement`
-- `MountDirective`
-- `MountSelector`
-- `SlotSelector`
-- `ComponentMetadata`
-- `ComponentRef[...]`
-- `PyrolyzeHandler[...]` (event-boundary callable annotation)
-- `PyrolyteHandler` (compatibility alias for the pre-release spelling; prefer
-  `PyrolyzeHandler` in new code)
-- `PyrolyzeEventParam`, `PyrolyzeSlottedParam`
-- `SlotCallable[...]`
-- `default`, `no_emit`
+- `keyed`, `KeyedIterable`
+- `mount`, `mount_key`, `default`, `no_emit`
+- `advertise_mount` (publish a stable public mount key mapped to internal
+  selectors)
+- `app_context_override` (`with app_context_override[KEY](value):`)
+- `ui_interface` (binds a `UiInterface` onto a library class)
 - `validate_mount_selectors`
-- `CallFromNonPyrolyzeContext`
-- `ui_interface` (binds `UiInterface` onto a library class)
-- `Label` (small `UIElement` helper)
+
+Hooks (defined in `src/pyrolyze/hooks.py`, also importable from
+`pyrolyze.hooks`):
+
+- `use_state`
+- `use_memo`
+- `use_effect`
+- `use_mount`
+- `use_unmount`
+- `use_grip`
+- `use_app_context`
+
+Types and values:
+
+- `UIElement`
+- `ComponentMetadata`, `ComponentRef[...]`
+- `SlotCallable[...]`
+- `PyrolyzeHandler[...]` (event-boundary callable annotation)
+- `MountDirective`, `MountSelector`, `MountKeySelector`, `SlotSelector`
+- `PyrolyzeMountAdvertisement` (resolved advert attached in the emitted tree)
+- `PyrolyzeMountAdvertisementRequest` (author-time request returned by the
+  stub; lowered when compiling `@pyrolyze` code)
 - `MISSING`, `MissingType` (sentinel for generated UI libraries)
+
+Errors:
+
+- `PyrolyzeNotCompiledError` — an `@pyrolyze` function ran without being
+  compiled. The message names the cause: the module lacks the `#@pyrolyze`
+  marker, the component is defined in the `__main__` script (never
+  transformed), or the module was imported without the import hook.
+- `CallFromNonPyrolyzeContext` — an intrinsic (`mount`, `component`,
+  `slotted`, `app_context_override`, a component ref) was called outside a
+  transformed `@pyrolyze` body.
 
 ## Portable native surface (`pyrolyze.unified`)
 
@@ -45,37 +78,34 @@ Defined in `src/pyrolyze/api.py` (see `__all__` for the authoritative list):
 `UNIFIED_NATIVE_API_VERSION`.
 
 - **`get_unified_native_library(backend=...)`** — returns a
-  `UnifiedNativeLibrary` for `qt` / `tk` / `dpg` without importing the other
-  backends.
+  `UnifiedNativeLibrary` for `qt` / `tk` / `dpg`. Backends are discovered
+  through the `pyrolyze.backends` entry point group, so the matching package
+  (`pyrolyze-qt6`, `pyrolyze-tk` or `pyrolyze-dearpygui`) must be installed;
+  the other backends are not imported. Without `backend=`, the
+  `PYROLYZE_UNIFIED_BACKEND` environment variable selects one (default
+  `DEFAULT_UNIFIED_BACKEND`).
 - **`pyrolyze.unified.context_keys`** — `UNIFIED_THEME`, `UNIFIED_DENSITY`,
   `UNIFIED_TYPOGRAPHY` (`AppContextKey`) for subtree overrides; authors read
   values and pass them into emitters or element props (mount code does not read
   app context).
 
-**PySide6 structural chrome via unified package:** `pyrolyze.unified.qt.QtUx`
-(alias of `QtUnifiedNativeLibrary`) re-exports the same generated `CQ*` component
-refs and `mounts` as `PySide6UiLibrary`, so `with QtUx.CQMainWindow():` compiles
-without importing the generated library by name; use a `QtUnifiedNativeLibrary()`
-instance for `push_button` / `text_field` / … plus `call_native(UIElement)`.
+**PySide6 structural chrome:** `pyrolyze_qt6.unified.QtUx` (alias of
+`QtUnifiedNativeLibrary`, in the `pyrolyze-qt6` package) re-exports the same
+generated `CQ*` component refs and `mounts` as `PySide6UiLibrary`, so
+`with QtUx.CQMainWindow():` compiles without importing the generated library
+by name; use a `QtUnifiedNativeLibrary()` instance for `push_button` /
+`text_field` / … plus `call_native(UIElement)`.
 
-**Other backends:** Tk / DPG generated `*UiLibrary` classes remain the structural
-entry points until an equivalent re-export exists there.
+**Other backends:** the generated `TkinterUiLibrary`
+(`pyrolyze_tk.generated_library`) and `DearPyGuiUiLibrary`
+(`pyrolyze_dearpygui.generated_library`) remain the structural entry points.
 
-**Examples:** `examples/unified_hello_pyside6.py` (run via
-`examples/run_unified_hello_pyside6.py`); larger demo with unified buttons and
-fields: `examples/grid_app_unified.py` (run via
+**Examples** (in the `pyrolyze-qt6` repository): `examples/unified_hello_pyside6.py`
+(run via `examples/run_unified_hello_pyside6.py`); larger demo with unified
+buttons and fields: `examples/grid_app_unified.py` (run via
 `examples/run_grid_app_unified.py`).
 
-Hooks re-exported from `src/pyrolyze/hooks.py`:
-
-- `use_state`
-- `use_memo`
-- `use_effect`
-- `use_mount`
-- `use_unmount`
-- `use_grip`
-
-## Compiler-facing public API
+## Compiler-facing public API (`pyrolyze.compiler`)
 
 Defined in `src/pyrolyze/compiler/__init__.py`:
 
@@ -85,31 +115,52 @@ Defined in `src/pyrolyze/compiler/__init__.py`:
 - `build_debug_artifacts_for_source`
 - `load_transformed_namespace`
 - `compile_source`
-- `compile_source_with_env`
+- `compile_source_with_env` (the import hook's entry point; the same as
+  `compile_source`, with no behaviour switches of its own)
 - `write_debug_artifacts`
 - `kernel_loader`
 - artifact and plan types: `CompileArtifact`, `CompileMetadata`, `CompileWarning`,
-  `ComponentFactory`, `ComponentTransformPlan`, `DebugArtifacts`, `HookRecord`,
+  `ComponentTransformPlan`, `DebugArtifacts`, `HookRecord`,
   `ModuleTransformPlan`, `TransformFlags`
-- `PyRolyzeCompileError` (from diagnostics)
+- `PyRolyzeCompileError` — raised for compile errors; each diagnostic reads
+  `path:line: CODE: message`
 
-## Runtime-facing public API
+## Runtime-facing public API (`pyrolyze.runtime`)
 
-Defined in `src/pyrolyze/runtime/__init__.py` (large surface; this is a summary):
+Defined in `src/pyrolyze/runtime/__init__.py`. Everything not listed here lives
+in `pyrolyze.runtime.*` submodules and is internal.
 
-- Context graph: `RenderContext`, `dirtyof`, `PlainCallRuntimeContext`,
-  `PlainCallResult`, `CompValue`, `DirtyStateContext`, `ExternalStoreRef`,
-  `ExternalStoreBinding`, `ModuleId`, `ModuleRegistry`, `module_registry`,
-  `SlotId`, slot context types (`PlainCallSlotContext`, `ContainerSlotContext`,
-  `KeyedLoopSlotContext`, `ComponentCallSlotContext`, …), `UseEffectRequest`,
-  `UseEffectAsyncRequest`, `UseEffectBinding`, `UseEffectAsyncBinding`, …
-- App context: `AppContextKey`, `AppContextStore`, `GENERATION_TRACKER_KEY`,
-  `GenerationTracker`
+- Render root: `RenderContext` — `mount(callback)`, `run_pending_invalidations()`,
+  `set_flush_poster(post)`, `committed_ui()`, `unmount()` (retire the whole
+  tree now), `close_app_contexts()`
+- Names lowered modules import: `LiteralFunctionProvider`, `SlotId`,
+  `SlotIdPath`, `ModuleId`, `ModuleRegistry`, `module_registry`, `dirtyof`,
+  `dm_from_dirty_state`, `slot_params`, `slot_params_dirt`
+- Hook runtime contexts and carriers: `SlotRuntimeContext`,
+  `PlainCallRuntimeContext`, `ContainerCallRuntimeContext`, `ExternalStoreRef`,
+  `UseEffectRequest`
+- App context: `AppContextKey`, `AppContextStore` (`get`, `has`,
+  `provide(key, value)`, `close_all()`)
+- Errors raised to authors: `AppContextOverrideStructureError`,
+  `DuplicateKeyError`, `DuplicateMountAdvertisementError`,
+  `MountAdvertisementContextError`, `SlotOwnershipError`
+- Call wrapping: `PyrolyzeWrap`, `PyrolyzeComponentWrap`, `PyrolyzeSlottedWrap`,
+  `ResolvedPyrolyzeCall`, `RuntimeSiteMetadata`
 - Trace: `TraceChannel`, `TraceRecord`, `TraceSink`, `configure_trace`,
   `configure_trace_from_env`, `disable_trace`, `enable_trace`, `emit_trace`,
   `reset_trace`, `trace_enabled`
-- Reconciler / UI nodes: `UiBackendAdapter`, `UiNode`, `UiNodeBinding`,
-  `UiNodeSpec`, `UiOwnerCommitState`, `FROZEN_V1_REGISTRY`, `mount_subtree`,
-  `reconcile_owner`, `reconcile_children`, `normalize_ui_inputs`,
-  `normalize_ui_elements`, and related helpers (see `runtime/__init__.py` for
-  the full `__all__`)
+
+The effect-failure policy and threading contract for `RenderContext` are in
+[../user/Hooks_And_State.md](../user/Hooks_And_State.md).
+
+## Provisional: `pyrolyze.testing`
+
+`pyrolyze.testing` and its submodules ship in the wheel so backend packages can
+reuse them in their own tests, but are not part of PyRolyze's stable public
+API. They may change or be removed in any release without a deprecation period.
+
+## Command-line tools
+
+- `pyrolyze-import-hook-pth install|remove` — write or delete a guarded `.pth`
+  file that installs the import hook at interpreter start-up in the active
+  virtual environment.

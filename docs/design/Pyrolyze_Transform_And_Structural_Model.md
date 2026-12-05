@@ -49,9 +49,10 @@ The important rule is:
 The `@pyrolyze` decorator is not a normal runtime decorator. In transformed
 code, the authored function body is rewritten into calls on a runtime context.
 
-In current code, the public stub still raises in plain Python execution:
-
-- `src/pyrolyze/api.py`
+If a module is not transformed, the public stub in `src/pyrolyze/api.py` runs
+instead and raises `PyrolyzeNotCompiledError`, whose message names the cause
+(missing `#@pyrolyze` marker, component defined in the `__main__` script, or
+module imported without the import hook).
 
 The compiler recognizes `@pyrolyze` functions, analyzes their body, and rewrites
 the function into a runtime-facing callable that receives:
@@ -557,11 +558,10 @@ For example, the runtime context argument is injected as:
 
 - `__pyr_ctx`
 
-The compiler facade then executes the lowered module AST into a namespace via:
-
-- `load_transformed_namespace(...)`
-- `compile_source(...)`
-- `compile_source_with_env(...)`
+The lowered module AST is compiled and executed by the import hook (see
+[Loader_And_Import_Hook.md](Loader_And_Import_Hook.md)) or, for tests and tools,
+into a fresh namespace by `load_transformed_namespace(...)`.
+`compile_source(...)` returns the compile artifact for a source string.
 
 This matters because:
 

@@ -4,7 +4,7 @@
 
 Define **machine-generated, human-readable reference Markdown** for each **generated UI library** (e.g. `PySide6UiLibrary` emitters such as `CQPushButton`, `CQMainWindow`). The docs are a **compressed API reference** for **PyRolyze authors**: what you pass at the call site, how each field maps onto the native toolkit’s **setters**, **properties**, or **constructor**, and how **`mount(...)`** selectors map onto parent **attach APIs** (e.g. `setMenuBar`, `setCentralWidget`).
 
-**Primary audience:** **users** who already read Qt/Tk/Dear PyGui docs and need a **straight mapping** from “native API name” → “PyRolyze field / mount hook.” This is not a tutorial; high-level authoring patterns may still live in repo-level docs (e.g. `docs/user/PyRolyze_Authoring_Guide.md`), but **this generated reference is user-facing**, not an internal contributor-only note.
+**Primary audience:** **users** who already read Qt/Tk/Dear PyGui docs and need a **straight mapping** from “native API name” → “PyRolyze field / mount hook.” This is not a tutorial; high-level authoring patterns may still live in repo-level docs (e.g. `docs/user/Authoring_Overview.md`), but **this generated reference is user-facing**, not an internal contributor-only note.
 
 **Update model (read this):** PyRolyze applies **one-way deltas** into the toolkit. The runtime reconciler issues updates; there is **no meaningful read-back** of widget state through PyRolyze for driving logic—the tables document **what PyRolyze will call or set**, not a bidirectional binding. Do not assume “if I change the widget elsewhere, PyRolyze reflects it”; treat the doc as the **outbound** contract only.
 
@@ -27,12 +27,12 @@ Backends in scope: **at minimum PySide6**; same schema should generalize to **Tk
 
 ---
 
-## Where files live (`py-rolyze/docs`)
+## Where files live (`docs/` in the pyrolyze repo)
 
-All generated reference output for the **py-rolyze package** lives under:
+All generated reference output for the **pyrolyze package** lives under:
 
 ```text
-py-rolyze/docs/reference/generated/
+docs/reference/generated/
 ├── README.md                          # What these two files are + how to regenerate + tone link
 └── <backend-id>/                      # e.g. pyside6, tkinter, dearpygui
     ├── entities.md                    # All emitters (CQ*): one section per entity, links → properties.md
@@ -45,10 +45,10 @@ py-rolyze/docs/reference/generated/
 - **Only two content files per backend** (`entities.md`, `properties.md`) to keep the reference small; no per-emitter files.
 - **Stable anchors:** kebab-case slugs — entity headings `#entity-<emitter-slug>` (e.g. `#entity-cqpushbutton`), property glossary `#prop-<slug>` (e.g. `#prop-object-name`), mount rows may use `#mount-<emitter-slug>-<mount-name>` on the **entities** page or a dedicated subsection in **properties** (pick one convention and keep it stable); see below.
 
-**Repo root `docs/`**
+**Workspace root `docs/`**
 
-- Add a **short pointer** only (optional but recommended): e.g. `docs/reference/README.md` or a line in `docs/README.md` linking to `py-rolyze/docs/reference/generated/README.md`.
-- Avoid duplicating generated content at repo root unless CI copies artifacts for publishing; single source of truth stays under `py-rolyze/docs/reference/generated/`.
+- Add a **short pointer** only (optional but recommended): e.g. a line in the workspace root `docs/README.md` linking to this repository's `docs/reference/generated/README.md`.
+- Avoid duplicating generated content at the workspace root unless CI copies artifacts for publishing; single source of truth stays under `docs/reference/generated/`.
 
 ---
 
@@ -142,9 +142,9 @@ Prefer generating from the **same structured data** used to build the library, n
 
 ### Deliverables
 
-1. **CLI (PySide6):** `uv run python py-rolyze/pyrolyze_tools/generate_semantic_library.py PySide6.QtWidgets --output-dir <backends/pyside6> --gen-docs` writes `entities.md` and `properties.md` under `py-rolyze/docs/reference/generated/pyside6` (override with `--docs-out`). The shared `generated/README.md` is **not** produced by this step—maintain it manually when combining with Dear PyGui or other backends.
+1. **CLI (PySide6):** `uv run python pyrolyze_tools/generate_semantic_library.py PySide6.QtWidgets --output-dir scratch --gen-docs` writes `entities.md` and `properties.md` under `docs/reference/generated/pyside6` (override with `--docs-out`). The shared `generated/README.md` is **not** produced by this step—maintain it manually when combining with Dear PyGui or other backends.
 2. **Deterministic output**: sorted keys, stable row order, fixed column set; run in CI or pre-commit optional hook.
-3. **Version stamp**: footer line `Generated from py-rolyze <version or git sha> at <iso8601>` on each file or only on `README.md` (pick one; document in README).
+3. **Version stamp**: footer line `Generated from pyrolyze <version or git sha> at <iso8601>` on each file or only on `README.md` (pick one; document in README).
 
 ### CI / PR expectations
 
@@ -165,14 +165,14 @@ Prefer generating from the **same structured data** used to build the library, n
 - [ ] `properties.md` includes a TOC + anchored entries for **every** mapped identifier, each listing **which entities** use it (links to `entities.md`).
 - [ ] `properties.md` includes **`## Unmapped native properties`** with a maintained list (e.g. `hidden` when not mapped) and brief notes.
 - [ ] Either `properties.md` or `entities.md` includes **`## Unmapped native types`** (no emitter) without duplicating the same list in both files.
-- [ ] Regeneration is documented in `py-rolyze/docs/reference/generated/README.md` (PySide6 `--gen-docs` command).
+- [ ] Regeneration is documented in `docs/reference/generated/README.md` (PySide6 `--gen-docs` command).
 - [ ] Docs layout matches `generated/README.md` + `<backend-id>/{entities,properties}.md` only (no per-emitter files).
 
 ---
 
 ## Open questions
 
-1. **Dear PyGui / Tkinter**: same folder layout with `<backend-id>`, or separate packages under `py-rolyze/docs/reference/generated/`?
+1. **Dear PyGui / Tkinter**: same folder layout with `<backend-id>`, or separate packages under `docs/reference/generated/`?
 2. **Public vs internal emitters**: should the **entity index** in `entities.md` omit non-`public` entries if the generator distinguishes them?
 3. **Link to installed Qt docs**: optional base URL env var for Qt version?
 
@@ -182,4 +182,4 @@ Prefer generating from the **same structured data** used to build the library, n
 
 Author-facing model types live in `pyrolyze.backends.model`: `UiWidgetSpec`, `UiPropSpec`, `UiMethodSpec`, `UiEventSpec`, `MountPointSpec`, `MountParamSpec`, `PropMode`, `AccessorKind`, `MountReplayKind`, `ChildPolicy`.
 
-Generated consumer: `pyrolyze.backends.pyside6.generated_library.PySide6UiLibrary` (`WIDGET_SPECS`, `mounts` selectors).
+Generated consumer: `pyrolyze_qt6.generated_library.PySide6UiLibrary` in the `pyrolyze-qt6` package (`WIDGET_SPECS`, `mounts` selectors); likewise `pyrolyze_tk.generated_library.TkinterUiLibrary` and `pyrolyze_dearpygui.generated_library`.

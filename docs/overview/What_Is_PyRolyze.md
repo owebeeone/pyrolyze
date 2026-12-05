@@ -12,8 +12,9 @@ In the current package, PyRolyze includes:
 - a source API in `src/pyrolyze/api.py`
 - a versioned AST compiler in `src/pyrolyze/compiler/`
 - a context-graph runtime in `src/pyrolyze/runtime/`
-- backend adapters for PySide6, Tkinter, and DearPyGui (optional `dearpygui`
-  extra; see `pyproject.toml`)
+- a shared engine for generated backend libraries; the PySide6, Tkinter and
+  Dear PyGui backends are separate packages (`pyrolyze-qt6`, `pyrolyze-tk`,
+  `pyrolyze-dearpygui`) that depend on `pyrolyze`
 - source-backed golden tests and versioned Python test runs
 
 What it is good for:
@@ -23,7 +24,7 @@ What it is good for:
   including toolkit attachment sites that would otherwise need imperative setup
 - testing AST-lowered output directly
 - debugging rerender behavior through committed UI and context-graph tools
-- experimenting with backend adapters built on a shared reconciler model
+- experimenting with backend packages built on a shared, spec-driven engine
 
 What it does not try to be:
 

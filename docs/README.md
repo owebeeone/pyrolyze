@@ -1,6 +1,8 @@
 # PyRolyze Docs
 
-This docs tree describes the `py-rolyze` package as it exists today.
+This docs tree describes the `pyrolyze` package as it exists today. The
+PySide6, tkinter and Dear PyGui backends are separate packages
+(`pyrolyze-qt6`, `pyrolyze-tk`, `pyrolyze-dearpygui`).
 
 It is organized by reader and task:
 
@@ -19,13 +21,16 @@ It is organized by reader and task:
   - compiler/runtime forms, mount, advert, and app-context override
 - [design/UI_Interface_Schema.md](design/UI_Interface_Schema.md)
   - `UiInterface` and `UiInterfaceEntry`
-  - common, PySide6, tkinter, DearPyGui, and Hydo interface families
+  - PySide6, tkinter, DearPyGui, and Hydo interface families
 - [user/README.md](user/README.md)
   - authoring guide entry point
   - decorators, annotations, hooks, native UI, testing
 - [contributor/README.md](contributor/README.md)
   - maintainer workflows
   - goldens, versioned test runs, AST kernels, tracing
+- [reference/Public_API_Surface.md](reference/Public_API_Surface.md)
+  - the supported public names of `pyrolyze`, `pyrolyze.api`,
+    `pyrolyze.runtime` and `pyrolyze.compiler`
 - [reference/Glossary.md](reference/Glossary.md)
   - stable terms and quick lookup
 - [yidl-lifecycle documentation](https://github.com/owebeeone/yidl-lifecycle/blob/main/docs/GettingStarted.md)

@@ -25,7 +25,7 @@ Today there are four relevant UI-interface or backend-library families:
     `pyrolyze_dearpygui.author_ui` (`DearPyGuiC` / `DearPyGuiUiLibrary` naming
     as in that module)
   - runtime adapter: `pyrolyze_dearpygui.legacy_host` (semantic v1 kinds
-    such as `section` / `row`, like Qt/Tk)
+    such as `section` / `row`; the Qt and Tk packages no longer have one)
 - `HydoUiLibrary`
   - testing-only fake toolkit surface
   - not currently shipped as a real backend package
@@ -165,8 +165,9 @@ Purpose:
   artifact is primarily spec-oriented; author-facing convenience lives in
   `author_ui.py` and in native-kind examples (see `examples/grid_app_dearpygui.py`
   in `pyrolyze-dearpygui`).
-- The `pyrolyze_dearpygui.legacy_host` adapter still consumes the same **semantic v1**
-  `UIElement` kinds as the other first-party backends for the main grid example.
+- The `pyrolyze_dearpygui.legacy_host` adapter still consumes the **semantic v1**
+  `UIElement` kinds (reconciled by `pyrolyze.runtime.mount_reconciler`); the Qt
+  and Tk packages dropped their semantic v1 hosts.
 
 
 ### `HydoUiLibrary`

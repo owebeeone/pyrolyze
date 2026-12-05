@@ -7,7 +7,9 @@ committed UI behavior.
 
 ## Current implementation
 
-The runtime core lives in `src/pyrolyze/runtime/context.py`.
+The runtime core is re-exported from `src/pyrolyze/runtime/context.py`; the
+context classes are defined in `src/pyrolyze/runtime/context_lifecycle.py` and
+their state managers in `src/pyrolyze/runtime/context_state_lcm/`.
 
 The main object is `RenderContext`. It owns:
 
@@ -21,7 +23,7 @@ The main object is `RenderContext`. It owns:
 Important runtime context kinds include:
 
 - `RenderContext`
-- `PlainCallSlotContext`
+- `SlotExprSlotContext`, `SlotCallSlotContext`
 - `ContainerSlotContext`
 - `ComponentCallSlotContext`
 - `KeyedLoopSlotContext`

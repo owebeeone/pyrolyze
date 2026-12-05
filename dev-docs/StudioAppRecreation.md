@@ -1,9 +1,15 @@
 # Studio App Recreation
 
+> **Status (release readiness):** the Studio example now lives in the
+> `pyrolyze-qt6` repository as `examples/studio/` (`run_studio.py`,
+> `studio_shell.py`, `studio_native.py`, `studio_theme.py`); the imperative
+> `examples/studio_app.py` it was recreated from has been removed. Paths below
+> that name `examples/studio` refer to that repository.
+
 ## Purpose
 
 This document specifies how to recreate the imperative
-[studio_app.py](../examples/studio_app.py)
+`examples/studio_app.py` (since removed)
 example as a new `examples/studio` application using the current
 `PySide6UiLibrary` surface where possible.
 
@@ -441,5 +447,5 @@ We should proceed on this basis:
 - imperative/native bridges for custom behavior and non-widget services
 
 That is the correct mapping of
-[studio_app.py](../examples/studio_app.py)
+`examples/studio_app.py` (since removed)
 onto the current `PySide6UiInterface` surface.

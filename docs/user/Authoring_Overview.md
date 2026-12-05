@@ -2,15 +2,16 @@
 
 PyRolyze source starts with two opt-ins:
 
-1. module opt-in with `#@pyrolyze` on line 1 or 2 (golden fixtures under
-   `tests/data/gold_src/` still use the legacy first-line tag `#@pyrolyte`; see
+1. module opt-in with `#@pyrolyze` on line 1 or 2, or on line 3 after a shebang
+   and a coding line (golden fixtures under `tests/data/gold_src/` also carry
+   the legacy first-line tag `#@pyrolyte`; see
    [../contributor/Testing_And_Goldens.md](../contributor/Testing_And_Goldens.md))
 2. component opt-in with `@pyrolyze`
 
 Typical author flow:
 
 1. write declarative component functions
-2. use `@pyrolyze_slotted` for value helpers that should run through plain-call slots
+2. use `@pyrolyze_slotted` for value helpers that should rerun only when their inputs change
 3. use hooks such as `use_state(...)` inside `@pyrolyze` bodies
 4. emit UI through component calls, containers, generated UI libraries, or `call_native(...)`
 5. use `mount(...)` when a backend requires an explicit attachment site
@@ -29,6 +30,25 @@ def label(text: str) -> None:
 
 The main rule is that source stays declarative, while the compiler lowers it to
 explicit runtime operations.
+
+## Loading compiled modules
+
+The compiler rewrites a marked module while it is imported. `import pyrolyze`
+installs the import hook, so import `pyrolyze` (or any `pyrolyze.*` module)
+before importing your components; under pytest the `pyrolyze` plugin installs
+it. To have every interpreter in an environment load the hook, run
+`pyrolyze-import-hook-pth install` once.
+
+Calling an `@pyrolyze` function whose module was not compiled raises
+`pyrolyze.api.PyrolyzeNotCompiledError`. Its message names the cause:
+
+- the module lacks the `#@pyrolyze` marker;
+- the component is defined in the script run as `__main__`, which is never
+  transformed (move it into a module and import that);
+- the module was imported before the import hook was installed.
+
+A compile error is a `PyRolyzeCompileError` reported as `path:line: CODE: message`
+(for example `demo.py:6: PYR-E-MISSING-KEY: Mutable loop must use keyed(items, key=...)`).
 
 Read next:
 

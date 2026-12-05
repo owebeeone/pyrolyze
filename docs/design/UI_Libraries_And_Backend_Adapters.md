@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Describe how backend adapters consume committed UI and turn it into native
+Describe how backend packages consume committed UI and turn it into native
 widgets.
 
 For the concrete `UiInterface` schema and the current interface families, see
@@ -10,57 +10,69 @@ For the concrete `UiInterface` schema and the current interface families, see
 
 ## Current implementation
 
-The package ships three native backend adapters:
+PyRolyze core ships no toolkit backend. Three backend packages depend on it:
 
-- `src/pyrolyze/pyrolyze_pyside6.py`
-- `src/pyrolyze/pyrolyze_tkinter.py`
-- `src/pyrolyze/pyrolyze_dearpygui.py` (requires the optional `dearpygui`
-  dependency; install with e.g. `uv pip install -e ".[dpg]"`)
+- `pyrolyze-qt6` (`pyrolyze_qt6`, PySide6)
+- `pyrolyze-tk` (`pyrolyze_tk`, tkinter)
+- `pyrolyze-dearpygui` (`pyrolyze_dearpygui`, Dear PyGui)
 
-Each adapter:
+Each package provides:
 
-- defines a backend-specific window/container host
-- implements `UiBackendAdapter`
-- creates bindings for normalized UI node specs
-- dispatches widget events back into authored callbacks
-- supports owner-scoped reconciliation
+- a generated library (`generated_library.py`) of `UiWidgetSpec` entries and
+  `@pyrolyze` component refs, produced by `pyrolyze_tools/` and the backend's
+  `learnings.py`
+- an engine (`engine.py`) built on the shared
+  `pyrolyze.backends.mountable_engine.MountableEngine`, which creates native
+  objects, applies changed props, routes children through mount points and
+  disposes removed nodes
+- a native host (`native_host.py`) that owns the toolkit window and reconciles
+  `ctx.committed_ui()` into it
+- a unified adapter (`unified.py`) registered under the `pyrolyze.backends`
+  entry point group, used by
+  `pyrolyze.unified.get_unified_native_library(backend="qt" | "tk" | "dpg")`
 
-The example app host in `examples/run_grid_app.py` mounts a transformed root,
-then reconciles `ctx.committed_ui()` into the chosen backend (`--backend
-pyside6`, `tkinter`, or `dearpygui`) after initial render and after flushed
-invalidations.
+A host mounts a transformed root, sets a flush poster that runs flushes on the
+toolkit's event loop, and reconciles `ctx.committed_ui()` after the initial
+render and after each flush. `examples/run_grid_app_tkinter.py` is the example
+in this repository; each backend repository has its own runners.
+
+The Dear PyGui package also keeps `pyrolyze_dearpygui.legacy_host`, an adapter
+for the semantic v1 kinds reconciled by `src/pyrolyze/runtime/mount_reconciler.py`
+(see [Reconciler_And_UI_Node_Model.md](Reconciler_And_UI_Node_Model.md)).
 
 ## Code map
 
-- PySide6 backend
-  - `src/pyrolyze/pyrolyze_pyside6.py`
-- Tkinter backend
-  - `src/pyrolyze/pyrolyze_tkinter.py`
-- DearPyGui backend
-  - `src/pyrolyze/pyrolyze_dearpygui.py`
-  - generated mount catalog: `src/pyrolyze/backends/dearpygui/generated_library.py`
-- shared reconciliation model
-  - `src/pyrolyze/runtime/ui_nodes.py`
+- spec model and mount helpers
+  - `src/pyrolyze/backends/model.py`
+  - `src/pyrolyze/backends/mounts.py`
+- shared engine
+  - `src/pyrolyze/backends/mountable_engine.py`
+- lazy generated catalogs and package admission
+  - `src/pyrolyze/backends/lazy_library.py`
+  - `src/pyrolyze/backends/generated_package.py`
+- portable widget API
+  - `src/pyrolyze/unified/`
+- semantic v1 reconciliation
+  - `src/pyrolyze/runtime/mount_reconciler.py`
 - example host
-  - `examples/run_grid_app.py`
+  - `examples/run_grid_app_tkinter.py`
 
 ## Primary tests
 
-- `tests/test_pyside6_wrapper.py`
-- `tests/test_tkinter_wrapper.py`
-- `tests/test_pyrolyze_native_dearpygui.py`
-- `tests/test_examples_grid_app.py`
-- `tests/test_ui_node_bindings.py`
-- `tests/test_ui_reconciliation.py`
+- `tests/backends/pyside6/test_widget_engine.py`
+- `tests/backends/tkinter/test_tkinter_widget_engine.py`
+- `tests/test_mountable_engine_generic.py`
+- `tests/test_mount_reconciler.py`
+- `tests/unified/`
+- the backend repositories' `tests/`
 
 ## Known limitations
 
-- shipped backends target the frozen v1 UI node model
 - backend coverage is intentionally narrow
-- custom UI libraries require explicit registry and binding work
+- custom UI libraries require generator learnings or explicit spec work
 
 ## Future proposals
 
-- more first-party backend adapters
+- more first-party backend packages
 - more ergonomic backend authoring helpers
 - richer backend diagnostics for reconciliation failures

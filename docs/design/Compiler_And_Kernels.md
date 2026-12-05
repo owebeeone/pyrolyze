@@ -16,7 +16,10 @@ It provides:
 - `build_debug_artifacts_for_source(...)`
 - `load_transformed_namespace(...)`
 - `compile_source(...)`
-- `compile_source_with_env(...)`
+- `compile_source_with_env(...)` (the entry point the import hook calls; it is
+  the same as `compile_source(...)` and has no behaviour switches of its own;
+  both honour only the debug-dump variables `PYROLYZE_DUMP_TRANSFORMED_PY` /
+  `PYROLYZE_DUMP_TRANSFORMED_DIR`)
 
 The facade delegates parsing, detection, planning, rewrite, validation, and
 execution to a versioned AST kernel selected by
@@ -25,10 +28,15 @@ execution to a versioned AST kernel selected by
 Current kernel policy:
 
 - prefer exact `v<major>_<minor>` match
-- otherwise fall back to the latest available kernel
+- otherwise fall back to the newest kernel that is not newer than the
+  interpreter (only an interpreter older than every kernel gets the oldest one)
 
 Today only `src/pyrolyze/compiler/kernels/v3_14/` is checked in, so Python
 `3.12`, `3.13`, `3.14`, and `3.15` all currently route through the same kernel.
+
+Compile errors are raised as `PyRolyzeCompileError`; each diagnostic carries
+its location and code and reads `path:line: CODE: message`. Warnings are
+returned on the artifact as `CompileWarning` values.
 
 The compiler also emits helper-source debug artifacts through
 `src/pyrolyze/compiler/debug.py`.
@@ -70,7 +78,6 @@ The compiler also emits helper-source debug artifacts through
 
 - only one kernel is checked in
 - some source-language features are still partial or evolving
-- compile artifacts and debug artifacts are more mature than transformed import execution
 
 ## Future proposals
 

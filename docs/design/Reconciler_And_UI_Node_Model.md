@@ -5,16 +5,23 @@
 Explain the frozen v1 UI node model, normalization, identity rules, and owner
 reconciliation.
 
+Generated backend libraries (`pyrolyze_qt6`, `pyrolyze_tk`,
+`pyrolyze_dearpygui`) do not use this model; they are reconciled by the
+spec-driven `MountableEngine` in `src/pyrolyze/backends/mountable_engine.py`
+(see [UI_Libraries_And_Backend_Adapters.md](UI_Libraries_And_Backend_Adapters.md)).
+
 ## Current implementation
 
-The reconciler lives in `src/pyrolyze/runtime/ui_nodes.py`.
+The V1 reconciler lives in `src/pyrolyze/runtime/mount_reconciler.py`; the
+node model it works on is in `src/pyrolyze/runtime/ui_nodes.py`.
 
 Current flow:
 
 1. authored code emits `UIElement`
 2. committed UI is normalized into `UiNodeSpec`
 3. the backend reconciles an owner region
-4. nodes are reused, updated, replaced, or removed by `UiNodeId`
+4. nodes are reused, updated, replaced, or removed by `UiNodeId`; nodes mounted
+   before a failed reconcile are disposed
 
 Important structures:
 
@@ -23,7 +30,11 @@ Important structures:
 - `UiNodeSpec`
 - `UiNodeId`
 - `UiOwnerCommitState`
-- `reconcile_owner(...)`
+- `UiBackendAdapter`, `UiNodeBinding`
+- `reconcile_owner(...)`, `mount_subtree(...)`
+
+These are internal names in `pyrolyze.runtime.mount_reconciler` and
+`pyrolyze.runtime.ui_nodes`; they are not exported from `pyrolyze.runtime`.
 
 The frozen v1 registry currently defines:
 
@@ -37,14 +48,17 @@ The frozen v1 registry currently defines:
 
 ## Code map
 
-- descriptors, normalization, reconciliation
+- reconciliation
+  - `src/pyrolyze/runtime/mount_reconciler.py`
+- descriptors, normalization, node types
   - `src/pyrolyze/runtime/ui_nodes.py`
-- backend binding implementations
-  - `src/pyrolyze/pyrolyze_pyside6.py`
-  - `src/pyrolyze/pyrolyze_tkinter.py`
+- remaining backend binding implementation
+  - `pyrolyze_dearpygui.legacy_host` (in the `pyrolyze-dearpygui` package)
 
 ## Primary tests
 
+- `tests/test_mount_reconciler.py`
+- `tests/test_rr_l22_reconciler.py`
 - `tests/test_ui_node_bindings.py`
 - `tests/test_ui_reconciliation.py`
 - `tests/test_context_graph_phase7_native_ui.py`

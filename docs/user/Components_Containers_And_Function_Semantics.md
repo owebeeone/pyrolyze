@@ -9,7 +9,8 @@ PyRolyze cares about how a function is meant to be used.
   - lowered to a component runtime entry point
 - slotted helper
   - marked with `@pyrolyze_slotted`
-  - lowered through `call_plain(...)`
+  - calls lowered through `ctx.slot_expr(...)`, which reruns the helper only
+    when its arguments are dirty
 - plain Python function
   - left as a normal Python call
 
