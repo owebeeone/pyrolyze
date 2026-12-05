@@ -47,7 +47,8 @@ Backend UI interfaces (each in its own distribution, not in core):
 Testing-only fake toolkit:
 
 - [src/pyrolyze/testing/hydo.py](../../src/pyrolyze/testing/hydo.py)
-- [scratch/generated_hydo_library.py](../../scratch/generated_hydo_library.py)
+- [pyrolyze_tools/generate_hydo_library.py](../../pyrolyze_tools/generate_hydo_library.py)
+  (generates `HydoUiLibrary`; nothing generated is checked in)
 
 Related generation docs:
 
@@ -179,7 +180,8 @@ Current status:
 Current locations:
 
 - [src/pyrolyze/testing/hydo.py](../../src/pyrolyze/testing/hydo.py)
-- [scratch/generated_hydo_library.py](../../scratch/generated_hydo_library.py)
+- [pyrolyze_tools/generate_hydo_library.py](../../pyrolyze_tools/generate_hydo_library.py)
+  (generates `HydoUiLibrary`; nothing generated is checked in)
 
 So the repository currently has:
 

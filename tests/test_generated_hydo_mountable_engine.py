@@ -1,26 +1,23 @@
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
 import sys
+from types import ModuleType
 
 import pytest
 
 from pyrolyze.api import UIElement
 from pyrolyze.backends.mountable_engine import MountableEngine, MountedMountableNode, MountableNodeKey
 from pyrolyze.testing import hydo
-
-GENERATED_HYDO_LIBRARY_PATH = Path(__file__).resolve().parents[1] / "scratch" / "generated_hydo_library.py"
-
-pytestmark = pytest.mark.skipif(
-    not GENERATED_HYDO_LIBRARY_PATH.is_file(),
-    reason="requires generated Hydo helper under scratch/",
-)
+from pyrolyze_tools.generate_hydo_library import write_generated_hydo_library
 
 
-def _load_generated_hydo_module():
+@pytest.fixture(scope="module")
+def generated_hydo(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
+    """Generate the Hydo UI library into a temporary directory and import it."""
+    output_file = write_generated_hydo_library(output_dir=tmp_path_factory.mktemp("generated_hydo"))
     module_name = "generated_hydo_library_runtime_test"
-    spec = importlib.util.spec_from_file_location(module_name, GENERATED_HYDO_LIBRARY_PATH)
+    spec = importlib.util.spec_from_file_location(module_name, output_file)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -32,8 +29,8 @@ def _load_generated_hydo_module():
     return module
 
 
-def test_generated_hydo_engine_mounts_tree_from_generated_specs() -> None:
-    module = _load_generated_hydo_module()
+def test_generated_hydo_engine_mounts_tree_from_generated_specs(generated_hydo: ModuleType) -> None:
+    module = generated_hydo
     engine = MountableEngine(module.HydoUiLibrary.MOUNTABLE_SPECS)
 
     app_root = module.HydoUiLibrary.UI_INTERFACE.build_element(
@@ -78,8 +75,8 @@ def test_generated_hydo_engine_mounts_tree_from_generated_specs() -> None:
     assert node.mountable.operations[-1].method == "sync_children"
 
 
-def test_generated_hydo_engine_updates_method_backed_props_and_reorders_children() -> None:
-    module = _load_generated_hydo_module()
+def test_generated_hydo_engine_updates_method_backed_props_and_reorders_children(generated_hydo: ModuleType) -> None:
+    module = generated_hydo
     engine = MountableEngine(module.HydoUiLibrary.MOUNTABLE_SPECS)
 
     first = module.HydoUiLibrary.UI_INTERFACE.build_element(
