@@ -44,6 +44,8 @@ dev = [
 
 [tool.uv]
 exclude-newer = "1 week"
+# First-party packages are released and verified by us; skip the cooldown.
+exclude-newer-package = { yidl-lifecycle = false, yidl = false, yidl-cache = false, astichi = false, compat-sentinel = false }
 
 [tool.uv.sources]
 yidl-lifecycle = { path = "../yidl-lifecycle", editable = true }

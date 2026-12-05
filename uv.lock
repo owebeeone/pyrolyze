@@ -6,6 +6,13 @@ requires-python = ">=3.12"
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P1W"
 
+[options.exclude-newer-package]
+astichi = false
+compat-sentinel = false
+yidl = false
+yidl-cache = false
+yidl-lifecycle = false
+
 [[package]]
 name = "astichi"
 version = "1.1.5"
@@ -257,7 +264,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-qt6"
-version = "0.0.0+backends.split"
+version = "0.1.0rc1"
 source = { editable = "../pyrolyze-qt6" }
 dependencies = [
     { name = "pyrolyze" },
@@ -274,7 +281,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-tk"
-version = "0.0.0+backends.split"
+version = "0.1.0rc2"
 source = { editable = "../pyrolyze-tk" }
 dependencies = [
     { name = "pyrolyze" },
