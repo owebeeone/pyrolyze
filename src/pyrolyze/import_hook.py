@@ -100,7 +100,9 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         self._prepared_artifact = artifact
         transformed_source = getattr(artifact, "transformed_source", None)
         source_to_compile = transformed_source if isinstance(transformed_source, str) else source
-        return compile(source_to_compile, path, "exec")
+        # ``dont_inherit``: this file's ``from __future__`` flags must not leak
+        # into the user's module.
+        return compile(source_to_compile, path, "exec", dont_inherit=True)
 
     def exec_module(self, module: Any) -> None:
         self._prepared_artifact = None

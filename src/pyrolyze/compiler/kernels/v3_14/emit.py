@@ -17,7 +17,9 @@ def emit_source(module_ast: ast.Module) -> str:
 
 
 def emit_code(module_ast: ast.Module, *, filename: str) -> CodeType:
-    return compile(module_ast, filename, "exec")
+    # ``dont_inherit``: this file's ``from __future__`` flags must not leak
+    # into the compiled module.
+    return compile(module_ast, filename, "exec", dont_inherit=True)
 
 
 def exec_module_ast(
