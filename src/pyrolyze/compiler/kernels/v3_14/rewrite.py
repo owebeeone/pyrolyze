@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import copy
 import importlib
+import importlib.util
 import inspect
 from dataclasses import dataclass, field
 from typing import Annotated, Any, cast, get_args, get_origin, get_type_hints
@@ -278,7 +279,7 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
         imported_component_param_names,
         imported_component_event_params,
         imported_return_kinds,
-    ) = _collect_imported_annotated_symbols(plan.module_ast)
+    ) = _collect_imported_annotated_symbols(plan.module_ast, package=_module_package(plan))
     slotted_helper_names = _collect_slotted_helper_names(
         plan.module_ast,
         slotted_decorator_names=slotted_decorator_names,
@@ -315,10 +316,12 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
             component_event_params.setdefault(node.name, event_names)
     callable_return_kinds = _collect_local_callable_return_kinds(plan.module_ast)
     callable_return_kinds.update(imported_return_kinds)
+    # ``View.cell(...)`` names a method component directly; components local
+    # to a function body are not reachable by a dotted name.
     top_level_component_names = {
         component.public_name
         for component in plan.component_plans
-        if "." not in component.public_name
+        if "<locals>" not in component.public_name.split(".")
     }
     top_level_component_names.update(imported_component_names)
     legacy_container_names = _collect_legacy_container_names(plan.module_ast)
@@ -605,6 +608,29 @@ def _lower_component_body(
     in_class_scope: bool,
     shared: _LoweringShared,
 ) -> list[ast.stmt]:
+    receiver_aliases = _receiver_component_aliases(
+        component,
+        qual_prefix=qual_prefix,
+        component_names=top_level_component_names,
+    )
+    if receiver_aliases:
+        top_level_component_names = {*top_level_component_names, *receiver_aliases}
+        component_param_names = {
+            **component_param_names,
+            **{
+                alias: component_param_names[target]
+                for alias, target in receiver_aliases.items()
+                if target in component_param_names
+            },
+        }
+        component_event_params = {
+            **component_event_params,
+            **{
+                alias: component_event_params[target]
+                for alias, target in receiver_aliases.items()
+                if target in component_event_params
+            },
+        }
     state = _LoweringState(
         module_name=module_name,
         reactive_decorator_names=reactive_decorator_names,
@@ -632,6 +658,27 @@ def _lower_component_body(
     if not lowered:
         lowered.append(ast.Pass())
     return lowered
+
+
+def _receiver_component_aliases(
+    component: ast.FunctionDef,
+    *,
+    qual_prefix: str,
+    component_names: set[str],
+) -> dict[str, str]:
+    """Map ``self.row`` / ``cls.row`` to the sibling method component ``View.row``."""
+    if _method_kind(component, qual_prefix=qual_prefix) not in {"instance", "class"}:
+        return {}
+    positional = [*component.args.posonlyargs, *component.args.args]
+    if not positional:
+        return {}
+    receiver = positional[0].arg
+    member_prefix = f"{qual_prefix}."
+    return {
+        f"{receiver}.{name[len(member_prefix):]}": name
+        for name in component_names
+        if name.startswith(member_prefix) and "." not in name[len(member_prefix):]
+    }
 
 
 def _lower_block(
@@ -2908,28 +2955,50 @@ def _collect_mount_helper_names(module_ast: ast.Module) -> set[str]:
 
 def _collect_imported_annotated_symbols(
     module_ast: ast.Module,
+    *,
+    package: str | None = None,
 ) -> tuple[set[str], set[str], dict[str, tuple[str, ...]], dict[str, frozenset[str]], dict[str, str]]:
-    slotted_names: set[str] = set()
-    component_names: set[str] = set()
-    component_param_names: dict[str, tuple[str, ...]] = {}
-    component_event_params: dict[str, frozenset[str]] = {}
-    return_kinds: dict[str, str] = {}
+    collected = _ImportedSymbols()
 
     # Manifest enumeration must not realize unused lazy definitions. Include
     # member-value references and nested bodies, not just direct call targets.
     referenced_members: dict[str, set[str]] = {}
+    referenced_chains: set[str] = set()
     for node in ast.walk(module_ast):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             referenced_members.setdefault(node.value.id, set()).add(node.attr)
+        if isinstance(node, ast.Attribute):
+            chain = _call_qualified_name(node)
+            if chain is not None:
+                referenced_chains.add(chain)
 
+    chain_roots = {chain.partition(".")[0] for chain in referenced_chains}
+    imported_modules: dict[str, Any] = {}
     for statement in module_ast.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                # Import only what the module reaches through attributes.
+                if (alias.asname or alias.name.split(".")[0]) not in chain_roots:
+                    continue
+                if alias.asname is not None:
+                    imported = _import_module_or_none(alias.name)
+                    local_name = alias.asname
+                else:
+                    # ``import a.b`` binds ``a``; ``a.b.c`` is reached through it.
+                    if _import_module_or_none(alias.name) is None:
+                        continue
+                    local_name = alias.name.split(".")[0]
+                    imported = _import_module_or_none(local_name)
+                if imported is not None:
+                    imported_modules[local_name] = imported
+            continue
         if not isinstance(statement, ast.ImportFrom):
             continue
-        if statement.level != 0 or statement.module is None:
+        source_module = _resolve_import_from_module(statement, package=package)
+        if source_module is None:
             continue
-        try:
-            imported_module = importlib.import_module(statement.module)
-        except Exception:
+        imported_module = _import_module_or_none(source_module)
+        if imported_module is None:
             continue
 
         for alias in statement.names:
@@ -2937,127 +3006,209 @@ def _collect_imported_annotated_symbols(
                 continue
             imported_value = getattr(imported_module, alias.name, None)
             if imported_value is None:
+                # ``from pkg import submodule`` imports the submodule.
+                imported_value = _import_module_or_none(f"{source_module}.{alias.name}")
+            if imported_value is None:
                 continue
 
             local_name = alias.asname or alias.name
-            resolved_hints = _resolve_runtime_type_hints(imported_value)
-            if getattr(imported_value, "_pyrolyze_slotted", False) or _is_slot_backed_imported_helper(
+            if inspect.ismodule(imported_value):
+                imported_modules[local_name] = imported_value
+                continue
+            _record_imported_symbol(
+                local_name,
                 imported_value,
-                resolved_hints=resolved_hints,
-            ):
-                slotted_names.add(local_name)
+                referenced_members=referenced_members,
+                collected=collected,
+            )
 
-            if getattr(imported_value, "_pyrolyze_meta", None) is None:
-                callable_kind = _callable_kind_from_runtime_annotation(
-                    resolved_hints.get(
-                        "return",
-                        getattr(imported_value, "__annotations__", {}).get("return", inspect.Signature.empty),
+    # Components reached as module attributes: ``widgets.badge(...)``.
+    for chain in sorted(referenced_chains):
+        root, _, rest = chain.partition(".")
+        value = imported_modules.get(root)
+        if value is None or not rest:
+            continue
+        for part in rest.split("."):
+            value = getattr(value, part, None) if inspect.ismodule(value) else None
+            if value is None:
+                break
+        if value is None or inspect.ismodule(value):
+            continue
+        _record_imported_symbol(chain, value, referenced_members={}, collected=collected)
+
+    return (
+        collected.slotted_names,
+        collected.component_names,
+        collected.component_param_names,
+        collected.component_event_params,
+        collected.return_kinds,
+    )
+
+
+@dataclass(slots=True)
+class _ImportedSymbols:
+    slotted_names: set[str] = field(default_factory=set)
+    component_names: set[str] = field(default_factory=set)
+    component_param_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    component_event_params: dict[str, frozenset[str]] = field(default_factory=dict)
+    return_kinds: dict[str, str] = field(default_factory=dict)
+
+
+def _import_module_or_none(name: str) -> Any:
+    try:
+        return importlib.import_module(name)
+    except Exception:
+        return None
+
+
+def _resolve_import_from_module(statement: ast.ImportFrom, *, package: str | None) -> str | None:
+    if statement.level == 0:
+        return statement.module
+    if not package:
+        return None
+    relative = "." * statement.level + (statement.module or "")
+    try:
+        return importlib.util.resolve_name(relative, package)
+    except (ImportError, ValueError):
+        return None
+
+
+def _module_package(plan: ModuleTransformPlan) -> str:
+    filename = plan.filename.replace("\\", "/")
+    if filename.rpartition("/")[2] == "__init__.py":
+        return plan.module_name
+    return plan.module_name.rpartition(".")[0]
+
+
+def _record_imported_symbol(
+    local_name: str,
+    imported_value: Any,
+    *,
+    referenced_members: dict[str, set[str]],
+    collected: _ImportedSymbols,
+) -> None:
+    slotted_names = collected.slotted_names
+    component_names = collected.component_names
+    component_param_names = collected.component_param_names
+    component_event_params = collected.component_event_params
+    return_kinds = collected.return_kinds
+    resolved_hints = _resolve_runtime_type_hints(imported_value)
+    if getattr(imported_value, "_pyrolyze_slotted", False) or _is_slot_backed_imported_helper(
+        imported_value,
+        resolved_hints=resolved_hints,
+    ):
+        slotted_names.add(local_name)
+
+    if getattr(imported_value, "_pyrolyze_meta", None) is None:
+        callable_kind = _callable_kind_from_runtime_annotation(
+            resolved_hints.get(
+                "return",
+                getattr(imported_value, "__annotations__", {}).get("return", inspect.Signature.empty),
+            )
+        )
+        if callable_kind is not None:
+            return_kinds[local_name] = callable_kind
+        if any(_runtime_annotation_is_event_handler(hint) for hint in resolved_hints.values()):
+            try:
+                signature = inspect.signature(imported_value)
+            except (TypeError, ValueError):
+                signature = None
+            if signature is not None:
+                parameters = tuple(
+                    parameter for parameter in signature.parameters.values()
+                    if parameter.kind in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                )
+                component_param_names[local_name] = tuple(parameter.name for parameter in parameters)
+                component_event_params[local_name] = frozenset(
+                    parameter.name for parameter in parameters
+                    if _runtime_annotation_is_event_handler(
+                        resolved_hints.get(parameter.name, parameter.annotation)
                     )
                 )
-                if callable_kind is not None:
-                    return_kinds[local_name] = callable_kind
-                if any(_runtime_annotation_is_event_handler(hint) for hint in resolved_hints.values()):
-                    try:
-                        signature = inspect.signature(imported_value)
-                    except (TypeError, ValueError):
-                        signature = None
-                    if signature is not None:
-                        parameters = tuple(
-                            parameter for parameter in signature.parameters.values()
-                            if parameter.kind in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                        )
-                        component_param_names[local_name] = tuple(parameter.name for parameter in parameters)
-                        component_event_params[local_name] = frozenset(
-                            parameter.name for parameter in parameters
-                            if _runtime_annotation_is_event_handler(
-                                resolved_hints.get(parameter.name, parameter.annotation)
-                            )
-                        )
-            else:
-                component_names.add(local_name)
+    else:
+        component_names.add(local_name)
+        try:
+            signature = inspect.signature(imported_value)
+        except (TypeError, ValueError):
+            signature = None
+
+        if signature is not None:
+            component_param_names[local_name] = tuple(
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind
+                in {
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                }
+                and not _is_component_runtime_context_annotation(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+            )
+            component_event_params[local_name] = frozenset(
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind
+                in {
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                }
+                and not _is_component_runtime_context_annotation(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+                and _runtime_annotation_is_event_handler(
+                    resolved_hints.get(parameter.name, parameter.annotation)
+                )
+            )
+
+    if inspect.isclass(imported_value):
+        ui_interface = getattr(imported_value, "UI_INTERFACE", None)
+        if ui_interface is not None:
+            for public_name in sorted(referenced_members.get(local_name, ())):
+                if public_name not in ui_interface.entries:
+                    continue
+                attribute_value = getattr(imported_value, public_name, None)
+                if attribute_value is None:
+                    continue
+                qualified_name = f"{local_name}.{public_name}"
+                component_names.add(qualified_name)
                 try:
-                    signature = inspect.signature(imported_value)
+                    attribute_signature = inspect.signature(attribute_value)
                 except (TypeError, ValueError):
-                    signature = None
-
-                if signature is not None:
-                    component_param_names[local_name] = tuple(
-                        parameter.name
-                        for parameter in signature.parameters.values()
-                        if parameter.kind
-                        in {
-                            inspect.Parameter.POSITIONAL_ONLY,
-                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            inspect.Parameter.KEYWORD_ONLY,
-                        }
-                        and not _is_component_runtime_context_annotation(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
+                    continue
+                attribute_hints = _resolve_runtime_type_hints(attribute_value)
+                param_names = tuple(
+                    parameter.name
+                    for parameter in attribute_signature.parameters.values()
+                    if parameter.kind
+                    in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                )
+                event_names = frozenset(
+                    parameter.name
+                    for parameter in attribute_signature.parameters.values()
+                    if parameter.kind
+                    in {
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        inspect.Parameter.KEYWORD_ONLY,
+                    }
+                    and _runtime_annotation_is_event_handler(
+                        attribute_hints.get(parameter.name, parameter.annotation)
                     )
-                    component_event_params[local_name] = frozenset(
-                        parameter.name
-                        for parameter in signature.parameters.values()
-                        if parameter.kind
-                        in {
-                            inspect.Parameter.POSITIONAL_ONLY,
-                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            inspect.Parameter.KEYWORD_ONLY,
-                        }
-                        and not _is_component_runtime_context_annotation(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
-                        and _runtime_annotation_is_event_handler(
-                            resolved_hints.get(parameter.name, parameter.annotation)
-                        )
-                    )
+                )
+                component_param_names[qualified_name] = param_names
+                component_event_params[qualified_name] = event_names
 
-            if inspect.isclass(imported_value):
-                ui_interface = getattr(imported_value, "UI_INTERFACE", None)
-                if ui_interface is not None:
-                    for public_name in sorted(referenced_members.get(local_name, ())):
-                        if public_name not in ui_interface.entries:
-                            continue
-                        attribute_value = getattr(imported_value, public_name, None)
-                        if attribute_value is None:
-                            continue
-                        qualified_name = f"{local_name}.{public_name}"
-                        component_names.add(qualified_name)
-                        try:
-                            attribute_signature = inspect.signature(attribute_value)
-                        except (TypeError, ValueError):
-                            continue
-                        attribute_hints = _resolve_runtime_type_hints(attribute_value)
-                        param_names = tuple(
-                            parameter.name
-                            for parameter in attribute_signature.parameters.values()
-                            if parameter.kind
-                            in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                        )
-                        event_names = frozenset(
-                            parameter.name
-                            for parameter in attribute_signature.parameters.values()
-                            if parameter.kind
-                            in {
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                inspect.Parameter.KEYWORD_ONLY,
-                            }
-                            and _runtime_annotation_is_event_handler(
-                                attribute_hints.get(parameter.name, parameter.annotation)
-                            )
-                        )
-                        component_param_names[qualified_name] = param_names
-                        component_event_params[qualified_name] = event_names
-
-    return slotted_names, component_names, component_param_names, component_event_params, return_kinds
 
 
 def _resolve_runtime_type_hints(value: Any) -> dict[str, Any]:

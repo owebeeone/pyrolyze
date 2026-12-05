@@ -532,3 +532,105 @@ def comp(x):
     ctx = RenderContext()
     view_cls.row._pyrolyze_meta._func(view_cls(), ctx, dirtyof(text=True), "hi")
     assert [node.props["text"] for node in ctx.committed_ui()] == ["hi"]
+
+
+# CMP-6: component calls through relative imports, module attributes and
+# method receivers.
+
+_WIDGETS_SOURCE = """\
+from pyrolyze.api import UIElement, call_native, pyrolyze
+
+@pyrolyze
+def badge(text):
+    call_native(UIElement)(kind="label", props={"text": "badge:" + text})
+"""
+
+
+@pytest.fixture
+def widgets_package(monkeypatch: pytest.MonkeyPatch) -> str:
+    import types
+
+    package_name = "rr_l08_pkg"
+    package = types.ModuleType(package_name)
+    package.__path__ = []
+    widgets = types.ModuleType(f"{package_name}.widgets")
+    widgets.__dict__.update(
+        load_transformed_namespace(_WIDGETS_SOURCE, module_name=f"{package_name}.widgets")
+    )
+    package.widgets = widgets
+    monkeypatch.setitem(__import__("sys").modules, package_name, package)
+    monkeypatch.setitem(__import__("sys").modules, f"{package_name}.widgets", widgets)
+    return package_name
+
+
+@pytest.mark.parametrize(
+    ("import_line", "call"),
+    [
+        ("from rr_l08_pkg.widgets import badge", "badge(text)"),
+        ("from .widgets import badge", "badge(text)"),
+        ("from . import widgets", "widgets.badge(text)"),
+        ("from rr_l08_pkg import widgets", "widgets.badge(text)"),
+        ("import rr_l08_pkg.widgets as widgets", "widgets.badge(text)"),
+        ("import rr_l08_pkg.widgets", "rr_l08_pkg.widgets.badge(text)"),
+    ],
+)
+def test_cmp6_imported_component_spellings_render(widgets_package: str, import_line: str, call: str) -> None:
+    source = f"""\
+from pyrolyze.api import pyrolyze
+{import_line}
+
+@pyrolyze
+def comp(text):
+    {call}
+"""
+    namespace = load_transformed_namespace(source, module_name=f"{widgets_package}.main")
+    render = namespace["comp"]._pyrolyze_meta._func
+    ctx = RenderContext()
+    render(ctx, dirtyof(text=True), "one")
+    render(ctx, dirtyof(text=True), "two")
+    assert [node.props["text"] for node in ctx.committed_ui()] == ["badge:two"]
+
+
+def test_cmp6_method_components_called_through_self_and_class() -> None:
+    body = """
+class View:
+    @pyrolyze
+    def row(self, text):
+        label("row:" + text)
+
+    @staticmethod
+    @pyrolyze
+    def cell(text):
+        label("cell:" + text)
+
+    @classmethod
+    @pyrolyze
+    def head(cls, text):
+        label("head:" + text)
+
+    @pyrolyze
+    def body(self, text):
+        self.row(text)
+        View.cell(text)
+        self.cell(text)
+        self.head(text)
+
+    @classmethod
+    @pyrolyze
+    def table(cls, text):
+        cls.head(text)
+        cls.cell(text)
+
+@pyrolyze
+def comp(text):
+    pass
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_methods")
+    view_cls = namespace["View"]
+    ctx = RenderContext()
+    for text in ("a", "b"):
+        view_cls.body._pyrolyze_meta._func(view_cls(), ctx, dirtyof(text=True), text)
+    assert [node.props["text"] for node in ctx.committed_ui()] == ["row:b", "cell:b", "cell:b", "head:b"]
+    table_ctx = RenderContext()
+    view_cls.table._pyrolyze_meta._func(view_cls, table_ctx, dirtyof(text=True), "t")
+    assert [node.props["text"] for node in table_ctx.committed_ui()] == ["head:t", "cell:t"]
