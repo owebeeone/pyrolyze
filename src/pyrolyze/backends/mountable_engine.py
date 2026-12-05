@@ -26,6 +26,7 @@ from pyrolyze.backends.model import (
     MethodMode,
     MountPointSpec,
     MountState,
+    OMITTED_MOUNT_ARGUMENT,
     PropMode,
     TypeRef,
     UiEventSpec,
@@ -1099,10 +1100,19 @@ class MountableEngine:
         return mount_point.instance_key(resolved_values)
 
     def _mount_param_default_value(self, default_repr: str) -> Any:
+        """The value of an omitted keyed parameter, or ``OMITTED_MOUNT_ARGUMENT``.
+
+        A placeholder (``...``) or unevaluable default is never passed to the
+        toolkit; the argument is left out so the toolkit's own default applies.
+        """
+
         try:
-            return ast.literal_eval(default_repr)
-        except Exception:
-            return default_repr
+            value = ast.literal_eval(default_repr)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return OMITTED_MOUNT_ARGUMENT
+        if value is Ellipsis:
+            return OMITTED_MOUNT_ARGUMENT
+        return value
 
     def _mount_point_accepts_child(
         self,

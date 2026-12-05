@@ -7,7 +7,7 @@ from typing import Any, Callable, Generic, Literal, Mapping, Sequence, TypeVar
 
 from frozendict import frozendict
 
-from .model import MountMutationPolicy, MountPointSpec, MountState
+from .model import OMITTED_MOUNT_ARGUMENT, MountMutationPolicy, MountPointSpec, MountState
 
 T = TypeVar("T")
 
@@ -564,6 +564,8 @@ def _mount_call_args(state: MountState) -> tuple[tuple[Any, ...], dict[str, Any]
     for param in state.mount_point.params:
         if param.keyed:
             value = next(keyed_values)
+            if value is OMITTED_MOUNT_ARGUMENT:
+                continue
         else:
             if param.name not in state.values:
                 continue
@@ -580,7 +582,9 @@ def _mount_all_args(state: MountState) -> tuple[Any, ...]:
     args: list[Any] = []
     for param in state.mount_point.params:
         if param.keyed:
-            args.append(next(keyed_values))
+            value = next(keyed_values)
+            if value is not OMITTED_MOUNT_ARGUMENT:
+                args.append(value)
             continue
         if param.name not in state.values:
             continue
@@ -594,7 +598,9 @@ def _mount_resolved_values(state: MountState, ref: object | None = None) -> dict
     resolved: dict[str, Any] = {}
     for param in state.mount_point.params:
         if param.keyed:
-            resolved[param.name] = next(keyed_values)
+            value = next(keyed_values)
+            if value is not OMITTED_MOUNT_ARGUMENT:
+                resolved[param.name] = value
             continue
         if param.name not in values:
             continue

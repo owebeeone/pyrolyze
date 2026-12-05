@@ -116,6 +116,27 @@ class MountParamSpec:
     default_repr: str | None = None
 
 
+class OmittedMountArgument:
+    """Stands for a keyed mount parameter whose default is not a usable value.
+
+    Catalogs record some defaults as a placeholder (``'...'``) or as source that
+    cannot be evaluated (``'Qt.Corner.TopRightCorner'``). Such a parameter keeps
+    this marker in the instance key and is left out of the toolkit call, so the
+    toolkit applies its own default. Use the ``OMITTED_MOUNT_ARGUMENT`` instance.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "OMITTED_MOUNT_ARGUMENT"
+
+    def __reduce__(self) -> str:
+        return "OMITTED_MOUNT_ARGUMENT"
+
+
+OMITTED_MOUNT_ARGUMENT = OmittedMountArgument()
+
+
 @dataclass(frozen=True, slots=True)
 class MountPointSpec:
     name: str
@@ -254,6 +275,8 @@ __all__ = [
     "MountParamSpec",
     "MountPointSpec",
     "MountState",
+    "OMITTED_MOUNT_ARGUMENT",
+    "OmittedMountArgument",
     "PropMode",
     "TypeRef",
     "UiEventLearning",

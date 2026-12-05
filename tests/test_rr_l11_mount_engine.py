@@ -345,3 +345,86 @@ def test_eng3_qt_container_flips_keep_clicks_and_callbacks(qt: Any, qapp: Any) -
     engine = qt._engine
     assert len(engine._event_callbacks) == len(names)
     assert len(engine._connected_events) == len(names)
+
+
+# ===================================================================== ENG-4
+
+
+def test_eng4_qt_tab_widget_corner_widget_without_corner(qt: Any) -> None:
+    node = qt.mount(E("QTabWidget", "tabs", M("corner_widget", _qt_button("+"))))
+    corner = node.widget.cornerWidget()
+    assert corner is not None and corner.text() == "+"
+
+
+def test_eng4_qt_tab_widget_plain_child_uses_default_corner(qt: Any) -> None:
+    node = qt.mount(E("QTabWidget", "tabs", _qt_button("+")))
+    corner = node.widget.cornerWidget()
+    assert corner is not None and corner.text() == "+"
+
+
+class _CornerHost:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+
+    def set_corner(self, widget: object, corner: object = "default-corner") -> None:
+        self.calls.append((widget, corner))
+
+
+class _CornerChild:
+    pass
+
+
+@pytest.mark.parametrize("default_repr", ["...", "Qt.Corner.TopRightCorner"])
+def test_eng4_placeholder_keyed_default_is_omitted_from_the_call(default_repr: str) -> None:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import (
+        ChildPolicy,
+        MountParamSpec,
+        MountPointSpec,
+        TypeRef,
+        UiWidgetSpec,
+    )
+
+    module = __name__
+    specs = {
+        "Host": UiWidgetSpec(
+            kind="Host",
+            mounted_type_name=f"{module}._CornerHost",
+            constructor_params=frozendict(),
+            props=frozendict(),
+            methods=frozendict(),
+            child_policy=ChildPolicy.SINGLE,
+            mount_points=frozendict(
+                {
+                    "corner": MountPointSpec(
+                        name="corner",
+                        accepted_produced_type=TypeRef(f"{module}._CornerChild"),
+                        params=(
+                            MountParamSpec(
+                                name="corner",
+                                annotation=TypeRef("object"),
+                                keyed=True,
+                                default_repr=default_repr,
+                            ),
+                        ),
+                        max_children=1,
+                        apply_method_name="set_corner",
+                    )
+                }
+            ),
+            default_attach_mount_point_names=("corner",),
+        ),
+        "Child": UiWidgetSpec(
+            kind="Child",
+            mounted_type_name=f"{module}._CornerChild",
+            constructor_params=frozendict(),
+            props=frozendict(),
+            methods=frozendict(),
+            child_policy=ChildPolicy.NONE,
+        ),
+    }
+    engine = MountableEngine(specs)
+    node = engine.mount(E("Host", "host", E("Child", "child")))
+    (child_node,) = node.child_nodes
+    assert node.mountable.calls == [(child_node.mountable, "default-corner")]
