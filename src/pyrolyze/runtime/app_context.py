@@ -55,14 +55,31 @@ class AppContextStore:
         return key in self._values
 
     def close_all(self) -> None:
+        """Close every value in reverse creation order, then mark the store closed.
+
+        Every closer runs even if an earlier one raises. Afterwards the store is
+        closed (a later call is a no-op) and the collected errors are raised:
+        the exception itself when exactly one closer failed, otherwise an
+        ``ExceptionGroup`` holding them in closing order.
+        """
         if self._closed:
             return
-        self._closed = True
-        for key in reversed(self._creation_order):
-            close = key.close
-            if close is None:
-                continue
-            close(cast(Any, self._values[key]))
+        errors: list[Exception] = []
+        try:
+            for key in tuple(reversed(self._creation_order)):
+                close = key.close
+                if close is None:
+                    continue
+                try:
+                    close(cast(Any, self._values[key]))
+                except Exception as exc:
+                    errors.append(exc)
+        finally:
+            self._closed = True
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup("app context store close failed", errors)
 
 
 @dataclass(frozen=True, slots=True)
