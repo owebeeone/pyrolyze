@@ -10,11 +10,7 @@ from compat_sentinel import sentinel
 from pyrolyze.api import resolve_intrinsic_slotted_cast_call
 
 from ._equality import values_changed
-from .slot_call_semantics import (
-    SlotCallBinding,
-    SlotCallBindingHost,
-    select_slot_call_handler,
-)
+from .slot_call_semantics import SlotCallBinding
 
 
 _CALLABLE_CACHE_MISSING = sentinel("_CALLABLE_CACHE_MISSING")
@@ -245,33 +241,6 @@ def call_with_optional_runtime_context(
         if param_name is not None and param_name not in call_kwargs:
             call_kwargs[param_name] = runtime_context_factory()
     return prepared.raw_func(*prepared.raw_args, **call_kwargs)
-
-
-def commit_slot_call_invocation(
-    *,
-    host: SlotCallBindingHost,
-    prepared: SlotCallPreparedInvocation,
-    previous_binding: SlotCallBinding | None,
-    result: Any,
-) -> SlotCallCommitResult:
-    previous_value = previous_binding.exposed_value() if previous_binding is not None else object()
-    handler = select_slot_call_handler(result)
-    next_binding = handler.bind(host, result, previous_binding)
-    next_value = next_binding.exposed_value()
-    result_dirty = previous_binding is None or values_changed(previous_value, next_value)
-
-    if previous_binding is not None and next_binding is not previous_binding:
-        previous_binding.deactivate()
-
-    return SlotCallCommitResult(
-        current_value=next_value,
-        result_dirty=result_dirty,
-        binding=next_binding,
-        function_identity=prepared.raw_func,
-        schema=prepared.schema,
-        last_args=prepared.raw_args,
-        last_kwargs=prepared.kwargs_items,
-    )
 
 
 def refresh_slot_call_binding(binding: SlotCallBinding) -> tuple[Any, bool] | None:
