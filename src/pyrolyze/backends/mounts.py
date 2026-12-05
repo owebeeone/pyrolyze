@@ -17,8 +17,16 @@ _CHILD_GEOMETRY_FORGET_METHODS = frozenset({"pack_forget", "grid_forget", "place
 
 @dataclass(frozen=True, slots=True)
 class MountedRef(Generic[T]):
+    """One object mounted at a mount point instance.
+
+    ``mount_values`` carries this object's own mount parameter values (for
+    example its ``pack`` options). ``None`` means "use the state's values", which
+    keeps hand-built single-value states working.
+    """
+
     node_id: object
     value: T
+    mount_values: frozendict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +313,21 @@ def apply_mount_states(
     }
     removed = {key: state for key, state in previous.items() if key not in new_states}
 
+    # Ordered mount points with a sync op (Tk ``pack``) are synced once per mount
+    # point with all of its instances, because a sync forgets every child it is
+    # not given.
+    resync: dict[str, MountPointSpec] = {}
+    for key, state in (*changed.items(), *removed.items()):
+        if state.mount_point.max_children == 1:
+            continue
+        if resolve_mount_ops(type(parent), state.mount_point).sync is None:
+            continue
+        if key in removed and not any(
+            other.mount_point.name == state.mount_point.name for other in new_states.values()
+        ):
+            continue  # the whole mount point is gone; pass 1 clears it
+        resync.setdefault(state.mount_point.name, state.mount_point)
+
     # Pass 1: detach.
     for key, old_state in (*removed.items(), *((key, previous[key]) for key in changed if key in previous)):
         if old_state.mount_point.max_children == 1:
@@ -315,7 +338,7 @@ def apply_mount_states(
                 instance_removed=key in removed,
             )
             continue
-        if key in removed:
+        if key in removed and old_state.mount_point.name not in resync:
             apply_mount_state(
                 parent,
                 old_state=old_state,
@@ -328,7 +351,16 @@ def apply_mount_states(
             )
 
     # Pass 2: apply.
+    for name, mount_point in resync.items():
+        resolved = resolve_mount_ops(type(parent), mount_point)
+        assert resolved.sync is not None
+        resolved.sync(
+            parent,
+            tuple(state for state in new_states.values() if state.mount_point.name == name),
+        )
     for key, state in changed.items():
+        if state.mount_point.name in resync:
+            continue
         if state.mount_point.max_children == 1:
             _apply_single_mount_state(parent, state)
             continue
@@ -356,7 +388,19 @@ def mount_states_equal(left: MountState | None, right: MountState | None) -> boo
 def _mounted_refs_equal(left: object, right: object) -> bool:
     if not isinstance(left, MountedRef) or not isinstance(right, MountedRef):
         return left is right
-    return left.node_id == right.node_id and left.value is right.value
+    return (
+        left.node_id == right.node_id
+        and left.value is right.value
+        and left.mount_values == right.mount_values
+    )
+
+
+def mount_values_for(state: MountState, ref: object) -> frozendict[str, Any]:
+    """The mount parameter values that apply to ``ref`` within ``state``."""
+
+    if isinstance(ref, MountedRef) and ref.mount_values is not None:
+        return ref.mount_values
+    return state.values
 
 
 def _detach_single_mount(
@@ -507,7 +551,7 @@ def _apply_child_single_mount(parent: object, state: MountState, method_name: st
     if not state.objects:
         return
     value = state.objects[0].value
-    resolved_values = _mount_resolved_values(state)
+    resolved_values = _mount_resolved_values(state, state.objects[0])
     if "in" not in resolved_values and "in_" not in resolved_values:
         resolved_values["in_"] = parent
     getattr(value, method_name)(**resolved_values)
@@ -544,16 +588,17 @@ def _mount_all_args(state: MountState) -> tuple[Any, ...]:
     return tuple(args)
 
 
-def _mount_resolved_values(state: MountState) -> dict[str, Any]:
+def _mount_resolved_values(state: MountState, ref: object | None = None) -> dict[str, Any]:
+    values = state.values if ref is None else mount_values_for(state, ref)
     keyed_values = iter(state.instance_key[1:])
     resolved: dict[str, Any] = {}
     for param in state.mount_point.params:
         if param.keyed:
             resolved[param.name] = next(keyed_values)
             continue
-        if param.name not in state.values:
+        if param.name not in values:
             continue
-        resolved[param.name] = state.values[param.name]
+        resolved[param.name] = values[param.name]
     return resolved
 
 
@@ -576,10 +621,10 @@ def _sync_child_geometry_mount(
             for child in tuple(manager_query()):
                 getattr(child, detach_name)()
     for state in states:
-        resolved_values = _mount_resolved_values(state)
-        if "in" not in resolved_values and "in_" not in resolved_values:
-            resolved_values["in_"] = parent
         for ref in state.objects:
+            resolved_values = _mount_resolved_values(state, ref)
+            if "in" not in resolved_values and "in_" not in resolved_values:
+                resolved_values["in_"] = parent
             getattr(ref.value, method_name)(**resolved_values)
 
 
@@ -657,11 +702,11 @@ def _flatten_child_geometry_entries(
 ) -> list[tuple[object, dict[str, Any]]]:
     entries: list[tuple[object, dict[str, Any]]] = []
     for state in states:
-        resolved_values = _mount_resolved_values(state)
-        if "in" not in resolved_values and "in_" not in resolved_values:
-            resolved_values["in_"] = parent
         for ref in state.objects:
-            entries.append((ref.value, dict(resolved_values)))
+            resolved_values = _mount_resolved_values(state, ref)
+            if "in" not in resolved_values and "in_" not in resolved_values:
+                resolved_values["in_"] = parent
+            entries.append((ref.value, resolved_values))
     return entries
 
 
@@ -689,6 +734,8 @@ def _pack_geometry_matches(
         if key in {"in", "in_"}:
             continue
         actual = current_values.get(key)
+        if isinstance(desired, bool):
+            desired = int(desired)
         if str(actual) != str(desired):
             return False
     return True
@@ -851,5 +898,6 @@ __all__ = [
     "apply_mount_states",
     "choose_mount_applier",
     "mount_states_equal",
+    "mount_values_for",
     "resolve_mount_ops",
 ]

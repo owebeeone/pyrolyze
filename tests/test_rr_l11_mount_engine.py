@@ -186,3 +186,78 @@ def test_eng2_unchanged_single_mounts_are_not_reapplied() -> None:
 
     engine.update(node, tree(cell("a", 0, 0), cell("c", 0, 1)))
     assert [op.method for op in grid.operations] == ["set_cell_widget"]
+
+
+# ===================================================================== ENG-1
+
+
+def _pack_layout(frame: Any) -> list[tuple[str, str, str, int]]:
+    return [
+        (
+            str(child.cget("text")),
+            str(child.pack_info()["side"]),
+            str(child.pack_info()["fill"]),
+            int(child.pack_info()["expand"]),
+        )
+        for child in frame.pack_slaves()
+    ]
+
+
+def test_eng1_tk_pack_options_are_per_child(tk: Any, tk_root: Any) -> None:
+    node = tk.mount(
+        E(
+            "tkinter_Frame",
+            "f",
+            M("pack", _tk_label("header"), side="top", fill="x"),
+            M("pack", _tk_label("body"), side="left", fill="both", expand=True),
+            master=tk_root,
+        )
+    )
+    assert _pack_layout(node.widget) == [("header", "top", "x", 0), ("body", "left", "both", 1)]
+
+
+def test_eng1_tk_pack_option_change_is_applied(tk: Any, tk_root: Any) -> None:
+    def tree(side: str) -> UIElement:
+        return E("tkinter_Frame", "f", M("pack", _tk_label("a"), side=side), master=tk_root)
+
+    node = tk.mount(tree("left"))
+    tk.update(node, tree("right"))
+    assert [side for _text, side, _fill, _expand in _pack_layout(node.widget)] == ["right"]
+
+
+def test_eng1_tk_pack_children_keep_order_and_options_across_updates(tk: Any, tk_root: Any) -> None:
+    def tree(*children: tuple[str, str]) -> UIElement:
+        return E(
+            "tkinter_Frame",
+            "f",
+            *(M("pack", _tk_label(text), side=side) for text, side in children),
+            master=tk_root,
+        )
+
+    node = tk.mount(tree(("a", "top"), ("b", "left"), ("c", "top")))
+    tk.update(node, tree(("c", "top"), ("a", "bottom"), ("b", "left")))
+    assert [(text, side) for text, side, _fill, _expand in _pack_layout(node.widget)] == [
+        ("c", "top"),
+        ("a", "bottom"),
+        ("b", "left"),
+    ]
+    tk.update(node, tree(("a", "bottom")))
+    assert [(text, side) for text, side, _fill, _expand in _pack_layout(node.widget)] == [("a", "bottom")]
+
+
+def test_eng1_tk_grid_app_example_second_frame_fills_and_expands() -> None:
+    pytest.importorskip("tkinter")
+    from pathlib import Path
+    from runpy import run_path
+
+    runner = Path(__file__).resolve().parents[1] / "examples" / "run_grid_app_tkinter.py"
+    host, ctx = run_path(str(runner))["build_app_host"]()
+    try:
+        header_frame, grid_frame = host.root_widget.pack_slaves()
+        header_info = header_frame.pack_info()
+        grid_info = grid_frame.pack_info()
+        assert (str(header_info["fill"]), int(header_info["expand"])) == ("x", 0)
+        assert (str(grid_info["fill"]), int(grid_info["expand"])) == ("both", 1)
+    finally:
+        ctx.close_app_contexts()
+        host.close()

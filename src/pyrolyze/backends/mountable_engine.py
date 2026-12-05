@@ -931,10 +931,14 @@ class MountableEngine:
                     "objects": [],
                 },
             )
+            # Instances group children by keyed params only; each child keeps
+            # its own non-keyed values (``pack`` options). The state's
+            # ``values`` stay those of its first child.
             bucket["objects"].append(
                 MountedRef(
                     node_id=child.key.slot_id if child.key.slot_id is not None else index,
                     value=child.mountable,
+                    mount_values=frozendict(values),
                 )
             )
 
