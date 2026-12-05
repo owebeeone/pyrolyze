@@ -13,7 +13,14 @@ from pathlib import Path
 from threading import RLock, local
 from typing import Any, Callable
 
-from .compiler import compile_source_with_env, kernel_loader
+from .compiler import (
+    analyze_source,
+    compile_source,
+    compile_source_with_env,
+    kernel_loader,
+    lower_plan_to_ast,
+)
+from .compiler.debug import _DUMP_TRANSFORMED_PY_ENV
 from .importer import BytecodeCache, PersistentArtifactCache, compute_source_fingerprint, should_transform
 
 
@@ -21,6 +28,8 @@ _ENABLE_IMPORT_HOOK_ENV = "PYROLYZE_ENABLE_IMPORT_HOOK"
 _ENABLE_CACHE_ENV = "PYROLYZE_ENABLE_CACHE"
 _CACHE_DIR_ENV = "PYROLYZE_CACHE_DIR"
 _INSTALLED_FINDER: "PyRolyzeFinder | None" = None
+# Compilers whose code the hook builds itself from the kernel's lowered AST.
+_KERNEL_COMPILERS: frozenset[Callable[..., Any]] = frozenset({compile_source, compile_source_with_env})
 
 
 def _raw_source_has_pyrolyze_marker(source: str) -> bool:
@@ -92,13 +101,24 @@ class _PyRolyzeLoader(importlib.abc.SourceLoader):
         # Python 3.15's SourceLoader.get_code also passes the module name.
         del fullname, _optimize
         source = importlib.util.decode_source(data)
-        artifact = self._resolve_artifact(
-            source,
-            file_path=path,
-            transformer_fingerprint=self._prepared_transformer_fingerprint,
-        )
-        self._prepared_artifact = artifact
-        transformed_source = getattr(artifact, "transformed_source", None)
+        transformer_fingerprint = self._prepared_transformer_fingerprint
+        lowers_in_kernel = self._compiler_fn in _KERNEL_COMPILERS
+        if not lowers_in_kernel or _debug_dump_requested():
+            # Custom compilers hand back text only; debug dumps are written by
+            # the compiler facade, so request the artifact eagerly for both.
+            self._prepared_artifact = self._resolve_artifact(
+                source,
+                file_path=path,
+                transformer_fingerprint=transformer_fingerprint,
+            )
+        if lowers_in_kernel:
+            # Compile the lowered AST, not its unparsed text: the AST carries the
+            # authored line numbers, the text drops comments and blank lines. The
+            # artifact stays lazy (see ``_install_lazy_artifact``).
+            plan = analyze_source(source, module_name=self._fullname, filename=path)
+            module_ast = lower_plan_to_ast(plan, filename=path)
+            return kernel_loader.load_ast_kernel().emit_code(module_ast, filename=path)
+        transformed_source = getattr(self._prepared_artifact, "transformed_source", None)
         source_to_compile = transformed_source if isinstance(transformed_source, str) else source
         # ``dont_inherit``: this file's ``from __future__`` flags must not leak
         # into the user's module.
@@ -344,6 +364,11 @@ def _cache_mtime_with_transformer_fingerprint(
 ) -> int:
     payload = f"{stat_mtime_ns}|{transformer_fingerprint}".encode("utf-8")
     return int(hashlib.sha1(payload).hexdigest()[:8], 16)
+
+
+
+def _debug_dump_requested() -> bool:
+    return _is_truthy(os.getenv(_DUMP_TRANSFORMED_PY_ENV, ""))
 
 
 

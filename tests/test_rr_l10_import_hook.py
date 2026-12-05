@@ -105,3 +105,85 @@ def test_cmp11_kernel_emit_keeps_runtime_annotations(tmp_path: Path) -> None:
         filename=str(tmp_path / "cmp11_namespace.py"),
     )
     assert namespace["helper"].__annotations__ == {"x": int, "return": str}  # type: ignore[attr-defined]
+
+
+# --- CMP-4: the hook compiles the lowered AST, so code keeps authored line numbers
+
+
+_LINES_MODULE = """
+#@pyrolyze
+# A comment block and blank lines the unparsed text would drop.
+
+from pyrolyze.api import pyrolyze
+
+# More comments.
+
+
+@pyrolyze
+def panel(label: str) -> None:
+    # comment inside the component
+    text = "component-line-12"
+    del text
+
+
+def plain():
+    # comment inside a plain function
+
+    return "plain-line-19"
+"""
+
+_LINES_PROBE = """
+    import dis
+    import types
+    import pyrolyze
+    import cmp4_lines as mod
+
+    found = {}
+
+    def walk(code):
+        for instruction in dis.get_instructions(code):
+            if isinstance(instruction.argval, str) and instruction.argval.endswith(tuple(
+                f"-line-{n}" for n in range(1, 40)
+            )):
+                found[instruction.argval] = instruction.positions.lineno
+        for const in code.co_consts:
+            if isinstance(const, types.CodeType):
+                walk(const)
+
+    walk(mod.__spec__.loader.get_code(mod.__name__))
+    print(sorted(found.items()))
+"""
+
+
+def test_cmp4_hooked_module_keeps_authored_line_numbers(run_probe) -> None:
+    _write(run_probe.mods / "cmp4_lines.py", _LINES_MODULE)
+    expected = "[('component-line-12', 12), ('plain-line-19', 19)]"
+    assert _assert_ok(run_probe(_LINES_PROBE)).strip() == expected
+    # The warm load from bytecode keeps them too.
+    assert _assert_ok(run_probe(_LINES_PROBE)).strip() == expected
+
+
+def test_cmp4_traceback_points_at_authored_line(run_probe) -> None:
+    _write(
+        run_probe.mods / "cmp4_raise.py",
+        """
+        #@pyrolyze
+        # comment
+
+
+        def boom():
+            # comment
+
+            raise ValueError("boom")
+        """,
+    )
+    probe = """
+        import traceback
+        import pyrolyze
+        import cmp4_raise
+        try:
+            cmp4_raise.boom()
+        except ValueError as exc:
+            print(traceback.extract_tb(exc.__traceback__)[-1].lineno)
+    """
+    assert _assert_ok(run_probe(probe)).strip() == "8"
