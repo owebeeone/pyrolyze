@@ -28,7 +28,39 @@ class _UnsupportedSyntax:
     reason: str
 
 
-class _UnsupportedSyntaxFinder(ast.NodeVisitor):
+class _ReactiveScopeVisitor(ast.NodeVisitor):
+    """Visit only code that runs in the component's own reactive scope.
+
+    Bodies of nested functions, lambdas and classes run outside the render
+    pass, so they are skipped. Their decorators, default values, annotations
+    and class bases still evaluate in the component scope and are visited.
+    """
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> Any:
+        self._visit_function_header(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> Any:
+        self._visit_function_header(node)
+
+    def visit_Lambda(self, node: ast.Lambda) -> Any:
+        self._visit_arguments_defaults(node.args)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> Any:
+        for child in (*node.decorator_list, *node.bases, *node.keywords):
+            self.visit(child)
+
+    def _visit_function_header(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self._visit_arguments_defaults(node.args)
+
+    def _visit_arguments_defaults(self, arguments: ast.arguments) -> None:
+        for default in (*arguments.defaults, *arguments.kw_defaults):
+            if default is not None:
+                self.visit(default)
+
+
+class _UnsupportedSyntaxFinder(_ReactiveScopeVisitor):
     def __init__(self) -> None:
         self.first_unsupported: _UnsupportedSyntax | None = None
 
@@ -37,7 +69,7 @@ class _UnsupportedSyntaxFinder(ast.NodeVisitor):
             self.first_unsupported = _UnsupportedSyntax(node=node, reason=reason)
 
     def visit_Call(self, node: ast.Call) -> Any:
-        call_name = _call_name(node)
+        call_name = node.func.id if isinstance(node.func, ast.Name) else None
         if call_name in _UNSUPPORTED_CALLS:
             self._mark(node, f"Unsupported call '{call_name}' in reactive source")
             return
@@ -50,7 +82,7 @@ class _UnsupportedSyntaxFinder(ast.NodeVisitor):
         self._mark(node, "Unsupported 'yield from' in reactive source")
 
 
-class _ComponentAnalyzer(ast.NodeVisitor):
+class _ComponentAnalyzer(_ReactiveScopeVisitor):
     def __init__(
         self,
         module_name: str,
@@ -92,6 +124,11 @@ def detect_module(
     _validate_import_prelude(module_ast, module_name=filename or module_name)
     reactive_decorator_names, slotted_decorator_names, event_handler_type_names = _collect_source_api_aliases(
         module_ast
+    )
+    _reject_misplaced_components(
+        module_ast,
+        path=filename or module_name,
+        reactive_decorator_names=reactive_decorator_names,
     )
     reactive_components = _extract_reactive_components(
         module_ast,
@@ -322,9 +359,12 @@ def _expected_component_ref_annotation(component: ast.FunctionDef | ast.AsyncFun
     return f"ComponentRef[[{', '.join(arg_types)}]]"
 
 
-def _find_unsupported_syntax(module_ast: ast.Module) -> _UnsupportedSyntax | None:
+def _find_unsupported_syntax(
+    component: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> _UnsupportedSyntax | None:
     finder = _UnsupportedSyntaxFinder()
-    finder.visit(module_ast)
+    for statement in component.body:
+        finder.visit(statement)
     return finder.first_unsupported
 
 
@@ -375,6 +415,77 @@ def _extract_reactive_components(
 
     walk_body(module_ast.body)
     return components
+
+
+_COMPOUND_STATEMENT_KEYWORDS: dict[type[ast.stmt], str] = {
+    ast.If: "if",
+    ast.For: "for",
+    ast.AsyncFor: "async for",
+    ast.While: "while",
+    ast.Try: "try",
+    ast.TryStar: "try",
+    ast.With: "with",
+    ast.AsyncWith: "async with",
+    ast.Match: "match",
+}
+
+
+def _reject_misplaced_components(
+    module_ast: ast.Module,
+    *,
+    path: str,
+    reactive_decorator_names: set[str],
+) -> None:
+    """Reject ``@pyrolyze`` definitions nested in compound statements.
+
+    Components are lowered only when defined directly in a module, class or
+    function body; one under ``if``/``try``/``with``/a loop would otherwise be
+    left untransformed and fail far from its definition.
+    """
+
+    def walk(body: list[ast.stmt], enclosing: str | None) -> None:
+        for statement in body:
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if enclosing is not None and _is_reactive_component(
+                    statement,
+                    reactive_decorator_names=reactive_decorator_names,
+                ):
+                    raise error_from_node(
+                        statement,
+                        code="PYR-E-COMPONENT-PLACEMENT",
+                        message=(
+                            f"@pyrolyze component '{statement.name}' is defined inside an "
+                            f"'{enclosing}' statement; define components directly in a module, "
+                            "class or function body"
+                        ),
+                        module_name=path,
+                        suggested_fix="move_component_out_of_compound_statement",
+                    )
+                walk(statement.body, enclosing)
+                continue
+            if isinstance(statement, ast.ClassDef):
+                walk(statement.body, enclosing)
+                continue
+            keyword = _COMPOUND_STATEMENT_KEYWORDS.get(type(statement))
+            if keyword is None:
+                continue
+            for child_body in _child_statement_lists(statement):
+                walk(child_body, enclosing or keyword)
+
+    walk(module_ast.body, None)
+
+
+def _child_statement_lists(statement: ast.stmt) -> list[list[ast.stmt]]:
+    bodies: list[list[ast.stmt]] = []
+    for _field, value in ast.iter_fields(statement):
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if isinstance(item, (ast.ExceptHandler, ast.match_case)):
+                bodies.append(item.body)
+        if value and isinstance(value[0], ast.stmt):
+            bodies.append(value)
+    return bodies
 
 
 def _is_reactive_component(

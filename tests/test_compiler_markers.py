@@ -70,10 +70,13 @@ from pyrolyze.api import pyrolyze, pyrolyze_slotted, use_state
 class Panel:
     @pyrolyze
     def render(self):
+        pass
+
+    def factory(self):
         @pyrolyze
         def inner():
             count, set_count = use_state(0)
-        inner()
+        return inner
 
     @classmethod
     @pyrolyze
@@ -95,7 +98,7 @@ class Panel:
     assert "Panel.render" in artifact.components
     assert "Panel.build" in artifact.components
     assert "Panel.show" in artifact.components
-    assert "Panel.render.<locals>.inner" in artifact.components
+    assert "Panel.factory.<locals>.inner" in artifact.components
     assert "Panel.helper" not in artifact.components
     assert artifact.metadata.hooks == []
 
