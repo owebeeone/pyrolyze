@@ -16,7 +16,6 @@ from .builders import copy_reason_location
 _REACTIVE_DECORATORS = {"pyrolyze", "reactive_component"}
 _SLOTTED_DECORATORS = {"pyrolyze_slotted"}
 _EVENT_HANDLER_TYPES = {"PyrolyzeHandler", "PyrolyteHandler"}
-_MOUNT_HELPERS = {"mount"}
 _APP_CONTEXT_OVERRIDE_HELPER = "app_context_override"
 _CALLABLE_KIND_COMPONENT_REF = "component_ref"
 _CALLABLE_KIND_SLOT_CALLABLE = "slot_callable"
@@ -41,8 +40,6 @@ class _LoweringState:
     component_event_params: dict[str, frozenset[str]]
     callable_kinds: dict[str, str]
     callable_return_kinds: dict[str, str]
-    legacy_container_names: set[str]
-    mount_helper_names: set[str]
     event_handler_type_names: set[str]
     dirty_by_name: dict[str, ast.expr]
     in_class_scope: bool
@@ -105,8 +102,6 @@ class _LoweringState:
             component_event_params=self.component_event_params,
             callable_kinds=dict(self.callable_kinds),
             callable_return_kinds=self.callable_return_kinds,
-            legacy_container_names=self.legacy_container_names,
-            mount_helper_names=self.mount_helper_names,
             event_handler_type_names=self.event_handler_type_names,
             dirty_by_name=self.dirty_by_name if dirty_by_name is None else dirty_by_name,
             in_class_scope=self.in_class_scope,
@@ -270,7 +265,6 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
     reactive_decorator_names, slotted_decorator_names, event_handler_type_names = _collect_source_api_aliases(
         plan.module_ast
     )
-    mount_helper_names = _collect_mount_helper_names(plan.module_ast)
     shared = _LoweringShared(hoist_slots=True)
     component_plans = {component.public_name: component for component in plan.component_plans}
     (
@@ -324,7 +318,6 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
         if "<locals>" not in component.public_name.split(".")
     }
     top_level_component_names.update(imported_component_names)
-    legacy_container_names = _collect_legacy_container_names(plan.module_ast)
 
     new_body = _rewrite_body(
         plan.module_ast.body,
@@ -335,8 +328,6 @@ def lower_module_plan(plan: ModuleTransformPlan) -> ast.Module:
         component_param_names=component_param_names,
         component_event_params=component_event_params,
         callable_return_kinds=callable_return_kinds,
-        legacy_container_names=legacy_container_names,
-        mount_helper_names=mount_helper_names,
         event_handler_type_names=event_handler_type_names,
         module_name=plan.module_name,
         qual_prefix="",
@@ -362,8 +353,6 @@ def _rewrite_body(
     component_param_names: dict[str, tuple[str, ...]],
     component_event_params: dict[str, frozenset[str]],
     callable_return_kinds: dict[str, str],
-    legacy_container_names: set[str],
-    mount_helper_names: set[str],
     event_handler_type_names: set[str],
     module_name: str,
     qual_prefix: str,
@@ -385,8 +374,6 @@ def _rewrite_body(
                 component_param_names=component_param_names,
                 component_event_params=component_event_params,
                 callable_return_kinds=callable_return_kinds,
-                legacy_container_names=legacy_container_names,
-                mount_helper_names=mount_helper_names,
                 event_handler_type_names=event_handler_type_names,
                 module_name=module_name,
                 qual_prefix=class_prefix,
@@ -410,8 +397,6 @@ def _rewrite_body(
                     component_param_names=component_param_names,
                     component_event_params=component_event_params,
                     callable_return_kinds=callable_return_kinds,
-                    legacy_container_names=legacy_container_names,
-                    mount_helper_names=mount_helper_names,
                     event_handler_type_names=event_handler_type_names,
                     module_name=module_name,
                     qual_prefix=f"{qualified_name}.<locals>",
@@ -428,8 +413,6 @@ def _rewrite_body(
                 component_param_names=component_param_names,
                 component_event_params=component_event_params,
                 callable_return_kinds=callable_return_kinds,
-                legacy_container_names=legacy_container_names,
-                mount_helper_names=mount_helper_names,
                 event_handler_type_names=event_handler_type_names,
                 packed_native_helper_names=packed_native_helper_names,
                 module_name=module_name,
@@ -454,8 +437,6 @@ def _lower_component_definition(
     component_param_names: dict[str, tuple[str, ...]],
     component_event_params: dict[str, frozenset[str]],
     callable_return_kinds: dict[str, str],
-    legacy_container_names: set[str],
-    mount_helper_names: set[str],
     event_handler_type_names: set[str],
     packed_native_helper_names: set[str],
     module_name: str,
@@ -502,8 +483,6 @@ def _lower_component_definition(
             component_param_names=component_param_names,
             component_event_params=component_event_params,
             callable_return_kinds=callable_return_kinds,
-            legacy_container_names=legacy_container_names,
-            mount_helper_names=mount_helper_names,
             event_handler_type_names=event_handler_type_names,
             module_name=module_name,
             qual_prefix=qual_prefix,
@@ -557,8 +536,6 @@ def _lower_component_body(
     component_param_names: dict[str, tuple[str, ...]],
     component_event_params: dict[str, frozenset[str]],
     callable_return_kinds: dict[str, str],
-    legacy_container_names: set[str],
-    mount_helper_names: set[str],
     event_handler_type_names: set[str],
     module_name: str,
     qual_prefix: str,
@@ -597,8 +574,6 @@ def _lower_component_body(
         component_event_params=component_event_params,
         callable_kinds=_parameter_callable_kinds(component),
         callable_return_kinds=callable_return_kinds,
-        legacy_container_names=legacy_container_names,
-        mount_helper_names=mount_helper_names,
         event_handler_type_names=event_handler_type_names,
         dirty_by_name=_initial_dirty_map(component, qual_prefix=qual_prefix),
         in_class_scope=in_class_scope,
@@ -927,71 +902,6 @@ def _lower_container_with(statement: ast.With, *, state: _LoweringState) -> list
     return [*slot_setup, *event_slot_setup, copy_reason_location(lowered, statement)]
 
 
-def _lower_mount_with(
-    statement: ast.With,
-    *,
-    slot_index: int,
-    slot_name: ast.expr,
-    slot_setup: list[ast.stmt],
-    call: ast.Call,
-    state: _LoweringState,
-) -> list[ast.stmt]:
-    if call.keywords:
-        raise error_from_node(
-            statement,
-            code="PYR-E-MOUNT-KEYWORDS",
-            message="mount(...) accepts selector terms as positional arguments only",
-            module_name=state.module_name,
-            suggested_fix="pass_selector_values_positionally",
-        )
-
-    mount_ctx_name = _context_name_for_slot(slot_index)
-    pre_body_dirt = dict(state.dirty_by_name)
-    child_state = state.child(context_name=mount_ctx_name)
-    lowered_body = _lower_block(statement.body, state=child_state)
-    directive_with = ast.With(
-        items=[
-            ast.withitem(
-                context_expr=ast.Call(
-                    func=ast.Attribute(
-                        value=state.context_ref(),
-                        attr="open_directive",
-                        ctx=ast.Load(),
-                    ),
-                    args=[
-                        slot_name,
-                        _support_reference(
-                            "__pyr_validate_mount_selectors",
-                            in_class_scope=state.in_class_scope,
-                        ),
-                        *copy.deepcopy(call.args),
-                    ],
-                    keywords=[],
-                ),
-                optional_vars=ast.Name(id=mount_ctx_name, ctx=ast.Store()),
-            )
-        ],
-        body=lowered_body or [ast.Pass()],
-    )
-    guard = _or_expression(
-        [
-            _dirty_expr_for_value(call, state.dirty_by_name, state.local_names),
-            _dirty_expr_for_statements(statement.body, pre_body_dirt, state.local_names),
-            ast.Call(
-                func=ast.Attribute(
-                    value=state.context_ref(),
-                    attr="slot_needs_execution",
-                    ctx=ast.Load(),
-                ),
-                args=[slot_name],
-                keywords=[],
-            ),
-        ]
-    )
-    lowered = ast.If(test=guard, body=[directive_with], orelse=_retain_slot(state, slot_name))
-    return [*slot_setup, copy_reason_location(lowered, statement)]
-
-
 def _lower_app_context_override_with(
     statement: ast.With,
     *,
@@ -1231,9 +1141,6 @@ def _lower_assign(statement: ast.Assign, *, state: _LoweringState) -> list[ast.s
                 suggested_fix="simplify_slot_expression",
             )
         return _lower_slot_expr_assign(statement, target=target, value=statement.value, state=state)
-    if isinstance(statement.value, ast.Call) and _is_slotted_helper_call(statement.value, state=state):
-        return _lower_slotted_assign(statement, target=target, call=statement.value, state=state)
-
     _update_callable_kind_from_assignment(target, statement.value, state=state)
     return _lower_plain_assign(statement, state=state)
 
@@ -1284,74 +1191,6 @@ def _lower_ann_assign(statement: ast.AnnAssign, *, state: _LoweringState) -> lis
     )
     ast.copy_location(synthetic_assign, statement)
     return _lower_assign(synthetic_assign, state=state)
-
-
-def _lower_slotted_assign(
-    statement: ast.Assign,
-    *,
-    target: ast.expr,
-    call: ast.Call,
-    state: _LoweringState,
-) -> list[ast.stmt]:
-    _slot_index, slot_name, slot_setup = state.next_slot_id(reason=statement)
-    call_expr = ast.Call(
-        func=ast.Attribute(value=state.context_ref(), attr="call_plain", ctx=ast.Load()),
-        args=[slot_name, copy.deepcopy(call.func), *[copy.deepcopy(arg) for arg in call.args]],
-        keywords=[copy.deepcopy(keyword) for keyword in call.keywords],
-    )
-
-    names = _bound_names(target)
-    if len(names) == 1 and isinstance(target, ast.Name):
-        lowered_assign = ast.Assign(
-            targets=[
-                ast.Tuple(
-                    elts=[
-                        _dm_bind_store_target(target.id),
-                        ast.Name(id=target.id, ctx=ast.Store()),
-                    ],
-                    ctx=ast.Store(),
-                )
-            ],
-            value=call_expr,
-        )
-        state.dirty_by_name[target.id] = _dm_bind_attr(target.id)
-    elif isinstance(target, ast.Tuple) and all(isinstance(element, ast.Name) for element in target.elts):
-        dirty_tuple = ast.Tuple(
-            elts=[_dm_bind_store_target(name) for name in names],
-            ctx=ast.Store(),
-        )
-        value_tuple = ast.Tuple(
-            elts=[ast.Name(id=name, ctx=ast.Store()) for name in names],
-            ctx=ast.Store(),
-        )
-        call_expr.keywords.append(
-            ast.keyword(
-                arg="result_shape",
-                value=ast.Tuple(
-                    elts=[ast.Constant("tuple"), ast.Constant(len(names))],
-                    ctx=ast.Load(),
-                ),
-            )
-        )
-        lowered_assign = ast.Assign(
-            targets=[ast.Tuple(elts=[dirty_tuple, value_tuple], ctx=ast.Store())],
-            value=call_expr,
-        )
-        for name in names:
-            state.dirty_by_name[name] = _dm_bind_attr(name)
-    else:
-        raise error_from_node(
-            statement,
-            code="PYR-E-PHASE3-DESTRUCTURE",
-            message="Phase 03 only supports name and tuple-name slotted assignments",
-            module_name=state.module_name,
-            suggested_fix="simplify_assignment_shape",
-        )
-
-    return [
-        *slot_setup,
-        copy_reason_location(lowered_assign, statement),
-    ]
 
 
 def _lower_slot_expr_assign(
@@ -1638,18 +1477,6 @@ def _contains_unsupported_slot_expr_form(value: ast.AST, *, state: _LoweringStat
     return any(isinstance(node, (ast.NamedExpr, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) for node in ast.walk(value))
 
 
-def _is_simple_slotted_helper_call(call: ast.Call, *, state: _LoweringState) -> bool:
-    if not _is_slotted_helper_call(call, state=state):
-        return False
-    for arg in call.args:
-        if _contains_slot_expr_call(arg, state=state):
-            return False
-    for keyword in call.keywords:
-        if _contains_slot_expr_call(keyword.value, state=state):
-            return False
-    return True
-
-
 def _lower_expr_call(statement: ast.Expr, *, state: _LoweringState) -> list[ast.stmt]:
     call = statement.value
     if _is_call_native_expr(call):
@@ -1922,7 +1749,7 @@ def _lower_delete(statement: ast.Delete, *, state: _LoweringState) -> list[ast.s
         if isinstance(target, ast.Name):
             lowered.append(
                 copy_reason_location(
-                    ast.Delete(targets=[_dm_bind_store_target(target.id)]),
+                    ast.Delete(targets=[_dm_bind_attr(target.id, ctx=ast.Del())]),
                     statement,
                 )
             )
@@ -1946,10 +1773,6 @@ def _inject_module_scaffold(
         ast.alias(name="ComponentMetadata", asname="__pyr_ComponentMetadata"),
         ast.alias(name="pyrolyze_component_ref", asname="__pyr_component_ref"),
     ]
-    if _body_uses_support_name(body, "__pyr_validate_mount_selectors"):
-        api_names.append(
-            ast.alias(name="validate_mount_selectors", asname="__pyr_validate_mount_selectors")
-        )
     scaffold = [
         ast.ImportFrom(
             module="pyrolyze.api",
@@ -2120,7 +1943,7 @@ def _initial_dirty_map(
     }
 
 
-def _dm_bind_attr(name: str) -> ast.Attribute:
+def _dm_bind_attr(name: str, *, ctx: ast.expr_context | None = None) -> ast.Attribute:
     return ast.Attribute(
         value=ast.Attribute(
             value=ast.Name(id="__pyr_dm", ctx=ast.Load()),
@@ -2128,20 +1951,12 @@ def _dm_bind_attr(name: str) -> ast.Attribute:
             ctx=ast.Load(),
         ),
         attr=name,
-        ctx=ast.Load(),
+        ctx=ast.Load() if ctx is None else ctx,
     )
 
 
 def _dm_bind_store_target(name: str) -> ast.Attribute:
-    return ast.Attribute(
-        value=ast.Attribute(
-            value=ast.Name(id="__pyr_dm", ctx=ast.Load()),
-            attr="bind",
-            ctx=ast.Load(),
-        ),
-        attr=name,
-        ctx=ast.Store(),
-    )
+    return _dm_bind_attr(name, ctx=ast.Store())
 
 
 def _initialize_dm_statement() -> ast.Assign:
@@ -2204,16 +2019,6 @@ def _collect_local_callable_return_kinds(module_ast: ast.Module) -> dict[str, st
         if callable_kind is not None:
             kinds[node.name] = callable_kind
     return kinds
-
-
-def _collect_legacy_container_names(module_ast: ast.Module) -> set[str]:
-    names: set[str] = set()
-    for node in ast.walk(module_ast):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if any(_decorator_name(decorator) == "contextmanager" for decorator in node.decorator_list):
-            names.add(node.name)
-    return names
 
 
 def _dirty_expr_for_value(
@@ -2899,17 +2704,6 @@ def _collect_source_api_aliases(module_ast: ast.Module) -> tuple[set[str], set[s
     return reactive, slotted, event_handlers
 
 
-def _collect_mount_helper_names(module_ast: ast.Module) -> set[str]:
-    mount_names = set(_MOUNT_HELPERS)
-    for statement in module_ast.body:
-        if not isinstance(statement, ast.ImportFrom) or statement.module != "pyrolyze.api":
-            continue
-        for alias in statement.names:
-            if alias.name in _MOUNT_HELPERS:
-                mount_names.add(alias.asname or alias.name)
-    return mount_names
-
-
 def _collect_imported_annotated_symbols(
     module_ast: ast.Module,
     *,
@@ -3294,11 +3088,6 @@ def _is_container_candidate_call(call: ast.Call, *, state: _LoweringState) -> bo
     if call_name is None:
         return False
     return _callable_kind_for_name(call_name, state=state) == _CALLABLE_KIND_COMPONENT_REF
-
-
-def _is_mount_call(call: ast.Call, *, state: _LoweringState) -> bool:
-    call_name = _call_name(call)
-    return call_name is not None and call_name in state.mount_helper_names
 
 
 def _is_app_context_override_call(call: ast.Call) -> bool:
