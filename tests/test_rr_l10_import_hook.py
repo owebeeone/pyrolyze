@@ -311,3 +311,53 @@ def test_cmp12_unwritable_cache_dir_does_not_break_import_pyrolyze(run_probe, tm
         },
     )
     assert _assert_ok(proc).strip() == "7"
+
+
+# --- CMP-7: bytecode the hook did not write never replaces the transform
+
+
+_COMPONENT_MODULE = """
+#@pyrolyze
+from pyrolyze.api import pyrolyze
+
+
+@pyrolyze
+def panel() -> None:
+    pass
+"""
+
+_COMPONENT_PROBE = """
+    import pyrolyze
+    import {name} as mod
+    assert hasattr(mod.panel, "_pyrolyze_meta"), "untransformed module ran"
+    print("ok")
+"""
+
+
+@pytest.mark.parametrize("mode", ["UNCHECKED_HASH", "CHECKED_HASH", "TIMESTAMP"])
+def test_cmp7_plain_pyc_is_not_used_for_a_marked_module(run_probe, mode: str) -> None:
+    name = f"cmp7_{mode.lower()}"
+    module = _write(run_probe.mods / f"{name}.py", _COMPONENT_MODULE)
+    # What ``compileall`` (or a reproducible build under SOURCE_DATE_EPOCH) leaves.
+    compile_probe = f"""
+        import py_compile
+        py_compile.compile(
+            {str(module)!r},
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.{mode},
+        )
+    """
+    _assert_ok(run_probe(compile_probe))
+    assert _assert_ok(run_probe(_COMPONENT_PROBE.format(name=name))).strip() == "ok"
+
+
+def test_cmp7_marked_module_imports_from_a_zip(run_probe, tmp_path: Path) -> None:
+    import zipfile
+
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("cmp7_zipped.py", textwrap.dedent(_COMPONENT_MODULE).lstrip("\n"))
+    probe = f"import sys\nsys.path.insert(0, {str(archive)!r})\n" + textwrap.dedent(
+        _COMPONENT_PROBE.format(name="cmp7_zipped")
+    )
+    assert _assert_ok(run_probe(probe)).strip() == "ok"

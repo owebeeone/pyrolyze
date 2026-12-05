@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -180,7 +179,7 @@ def test_warm_bytecode_invalidates_and_recompiles(monkeypatch, tmp_path, invalid
             elif invalidation == "transformer":
                 fingerprint = "second"
             else:
-                pyc = importlib.util.cache_from_source(str(path))
+                pyc = import_hook.hook_bytecode_path(str(path))
                 with open(pyc, "r+b") as stream:
                     if invalidation == "magic":
                         stream.write(b"BAD!")
@@ -195,34 +194,3 @@ def test_warm_bytecode_invalidates_and_recompiles(monkeypatch, tmp_path, invalid
         loader.exec_module(module)
         assert module.VALUE == (12345 if attempt == 1 and invalidation == "source" else 42)
     assert len(calls) == 2
-
-
-def test_cache_mtime_changes_when_transformer_fingerprint_changes() -> None:
-    stat_mtime_ns = 1_234_567_890
-
-    first = import_hook._cache_mtime_with_transformer_fingerprint(
-        stat_mtime_ns=stat_mtime_ns,
-        transformer_fingerprint="cache_schema=1;kernel=v3_14;transform_hash=first",
-    )
-    second = import_hook._cache_mtime_with_transformer_fingerprint(
-        stat_mtime_ns=stat_mtime_ns,
-        transformer_fingerprint="cache_schema=1;kernel=v3_14;transform_hash=second",
-    )
-
-    assert first != second
-
-
-def test_cache_mtime_is_stable_when_transformer_fingerprint_is_unchanged() -> None:
-    stat_mtime_ns = 1_234_567_890
-    fingerprint = "cache_schema=1;kernel=v3_14;transform_hash=stable"
-
-    first = import_hook._cache_mtime_with_transformer_fingerprint(
-        stat_mtime_ns=stat_mtime_ns,
-        transformer_fingerprint=fingerprint,
-    )
-    second = import_hook._cache_mtime_with_transformer_fingerprint(
-        stat_mtime_ns=stat_mtime_ns,
-        transformer_fingerprint=fingerprint,
-    )
-
-    assert first == second
