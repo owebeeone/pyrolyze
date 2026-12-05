@@ -147,8 +147,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         component, effect cleanup, ``use_unmount`` callback and subscription is
         retired exactly as conditional removal would retire it. Pending flush
         work is discarded and later invalidations are dropped. Calling it again,
-        or on a root that was never mounted, does nothing. If retirement raises,
-        the tree stays mounted and the error propagates.
+        or on a root that was never mounted, does nothing.
+
+        If an action after publication raises (an effect cleanup or
+        ``use_unmount`` callback, for example), the tree is already retired: the
+        root is still marked unmounted and the error propagates once. Only when
+        the empty pass itself is not published does the tree stay mounted.
         """
         if self._owner_slot_state_mgr is not None:
             raise RuntimeError("only a root render context can be unmounted")
@@ -162,15 +166,25 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             with self.pass_scope():
                 pass
 
+        completion = self._field_only_completion
+        previous_attempt = None if completion is None else completion.last
         self._mounted_callback = retire_all
         self._flush_running = True
         try:
             self._run_boundary()
         except BaseException:
-            self._mounted_callback = callback
+            last = None if completion is None else completion.last
+            if last is not None and last is not previous_attempt and last.published is True:
+                # Retirement published; only an after-publication action failed.
+                self._retire_unmounted()
+            else:
+                self._mounted_callback = callback
             raise
         finally:
             self._flush_running = False
+        self._retire_unmounted()
+
+    def _retire_unmounted(self) -> None:
         self._mounted_callback = None
         self._unmounted = True
         scheduler = self._scheduler
