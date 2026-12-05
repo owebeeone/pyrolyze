@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from dataclasses import dataclass, field
 from enum import StrEnum
 from threading import Lock
@@ -87,12 +88,33 @@ def configure_trace_from_env(
     *,
     sink: TraceSink | None = None,
 ) -> frozenset[TraceChannel]:
-    raw = (env or os.environ).get(_TRACE_ENV, "")
-    channels = tuple(
-        _normalize_channel(part.strip())
-        for part in raw.split(",")
-        if part.strip()
-    )
+    """Configure tracing from the comma-separated ``PYROLYZE_TRACE`` variable.
+
+    ``env`` defaults to ``os.environ`` only when it is ``None``; an explicit
+    empty mapping disables every channel. Tokens that do not name a
+    ``TraceChannel`` are skipped with a ``RuntimeWarning`` so a bad value never
+    breaks ``import pyrolyze.runtime`` (this function runs at import time).
+
+    Without ``sink`` the default sink logs each record at INFO on the
+    ``pyrolyze.trace`` logger, so env-enabled output only appears once logging
+    is configured, for example with ``logging.basicConfig(level=logging.INFO)``.
+    """
+    source = os.environ if env is None else env
+    raw = source.get(_TRACE_ENV, "")
+    channels: list[TraceChannel] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            channels.append(TraceChannel(token))
+        except ValueError:
+            known = ", ".join(channel.value for channel in TraceChannel)
+            warnings.warn(
+                f"{_TRACE_ENV}: ignoring unknown trace channel {token!r} (known: {known})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
     configure_trace(enabled=channels, sink=sink)
     return frozenset(channels)
 
