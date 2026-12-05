@@ -12,6 +12,7 @@ from pyrolyze.backends.mounts import (
     apply_mount_state,
 )
 
+from ._equality import values_changed
 from .trace import TraceChannel, emit_trace, trace_enabled
 from .ui_nodes import (
     FROZEN_V1_REGISTRY,
@@ -392,7 +393,7 @@ def _can_reuse_node(
     for name, prop_spec in descriptor.props.items():
         if not prop_spec.affects_identity:
             continue
-        if current.spec.props[name] != next_spec.props[name]:
+        if values_changed(current.spec.props[name], next_spec.props[name]):
             return False
 
     return backend.can_reuse(current, next_spec)

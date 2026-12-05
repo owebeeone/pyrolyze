@@ -9,6 +9,7 @@ from compat_sentinel import sentinel
 
 from pyrolyze.api import resolve_intrinsic_slotted_cast_call
 
+from ._equality import values_changed
 from .slot_call_semantics import (
     SlotCallBinding,
     SlotCallBindingHost,
@@ -207,8 +208,8 @@ def should_invoke_slot_call(
         or not state.has_binding
         or state.function_identity is not prepared.raw_func
         or state.schema != prepared.schema
-        or state.last_args != prepared.raw_args
-        or state.last_kwargs != prepared.kwargs_items
+        or values_changed(state.last_args, prepared.raw_args)
+        or values_changed(state.last_kwargs, prepared.kwargs_items)
     )
 
 
@@ -242,7 +243,7 @@ def commit_slot_call_invocation(
     handler = select_slot_call_handler(result)
     next_binding = handler.bind(host, result, previous_binding)
     next_value = next_binding.exposed_value()
-    result_dirty = previous_binding is None or (next_value != previous_value)
+    result_dirty = previous_binding is None or values_changed(previous_value, next_value)
 
     if previous_binding is not None and next_binding is not previous_binding:
         previous_binding.deactivate()

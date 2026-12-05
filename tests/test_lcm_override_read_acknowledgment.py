@@ -135,16 +135,22 @@ def test_failed_publication_cannot_supply_provenance() -> None:
 
 @pytest.mark.parametrize("expression", (False, True))
 def test_failed_projection_keeps_accepted_receipt(expression: bool) -> None:
+    # Change checks treat an ordinary exception from ``==`` as "changed"
+    # (RT-7), so fail the projection with a non-Exception error, which the
+    # runtime must never swallow.
+    class ProjectionFailure(BaseException):
+        pass
+
     class BadComparison:
         def __eq__(self, other: object) -> bool:
-            raise ValueError("projection")
+            raise ProjectionFailure("projection")
 
     root, key, override_id, reader_id = _setup()
     with root.pass_scope():
         with root.open_app_context_override(override_id, (key,), "old") as scope:
             accepted = read(scope, reader_id, key, expression)
             source = scope.authored_app_context_ref(key).identity
-    with pytest.raises(ValueError, match="projection"):
+    with pytest.raises(ProjectionFailure, match="projection"):
         with root.pass_scope():
             with root.open_app_context_override(override_id, (key,), BadComparison()) as scope:
                 read(scope, reader_id, key, expression)

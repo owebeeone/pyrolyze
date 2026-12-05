@@ -25,6 +25,7 @@ from .slot_call_core import (
     should_invoke_slot_call,
 )
 from .dirt import DM
+from ._equality import values_changed, values_equal
 from .slot_call_semantics import (
     ExternalStoreRef,
     SlotCallBinding,
@@ -141,7 +142,7 @@ def _structured_dirty_projection(*, previous: Any, current: Any, initialized: bo
             key: _structured_dirty_projection(previous=previous[key], current=current[key], initialized=True)
             for key in current
         }
-    return current != previous
+    return values_changed(previous, current)
 
 
 def _all_dirty_projection(value: Any) -> Any:
@@ -678,7 +679,7 @@ class SlotCallEvaluator:
                 current_value = selected.exposed_value()
                 commit_result = SlotCallCommitResult(
                     current_value=current_value,
-                    result_dirty=not initialized or current_value != previous_value,
+                    result_dirty=not initialized or values_changed(previous_value, current_value),
                     binding=selected,
                     function_identity=prepared.raw_func,
                     schema=prepared.schema,
@@ -879,7 +880,8 @@ class SlotCallEvaluator:
         if (
             self._current_context.binding is binding
             and self._current_context.function_identity is function_identity
-            and self._current_context.last_args == last_args
+            and values_equal(self._current_context.last_args.args, last_args.args)
+            and values_equal(self._current_context.last_args.kwargs, last_args.kwargs)
             and self._current_context.site_metadata == site_metadata
         ):
             next_context = (

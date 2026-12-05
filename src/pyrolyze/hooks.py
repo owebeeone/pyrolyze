@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 
+from pyrolyze.runtime._equality import values_changed, values_equal
+
 
 T = TypeVar("T")
 
@@ -28,7 +30,7 @@ def use_state(
         def setter(next_value: T | Callable[[T], T]) -> None:
             current = cast(T, __pyrolyze_ctx.get_local(value_key, initial))
             resolved = next_value(current) if callable(next_value) else next_value
-            if resolved != current:
+            if values_changed(current, resolved):
                 __pyrolyze_ctx.set_local(value_key, resolved)
                 __pyrolyze_ctx.slot.invoke_dirty = True
                 __pyrolyze_ctx.invalidate()
@@ -69,9 +71,7 @@ def use_memo(
 
 
 def _same_deps(previous: tuple[Any, ...], current: tuple[Any, ...]) -> bool:
-    return len(previous) == len(current) and all(
-        old is new or old == new for old, new in zip(previous, current)
-    )
+    return values_equal(previous, current)
 
 
 def use_effect(
