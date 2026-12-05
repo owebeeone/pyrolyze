@@ -1,0 +1,3 @@
+# The release check runs the test suite from the checkout against the built
+# wheel, never from the sdist, so the sdist ships no tests.
+prune tests
