@@ -13,9 +13,9 @@ from ...diagnostics import error_from_node
 from .builders import copy_reason_location
 
 
-_REACTIVE_DECORATORS = {"pyrolyze", "reactive_component"}
+_REACTIVE_DECORATORS = {"pyrolyze"}
 _SLOTTED_DECORATORS = {"pyrolyze_slotted"}
-_EVENT_HANDLER_TYPES = {"PyrolyzeHandler", "PyrolyteHandler"}
+_EVENT_HANDLER_TYPES = {"PyrolyzeHandler"}
 _APP_CONTEXT_OVERRIDE_HELPER = "app_context_override"
 _CALLABLE_KIND_COMPONENT_REF = "component_ref"
 _CALLABLE_KIND_SLOT_CALLABLE = "slot_callable"
@@ -3044,7 +3044,6 @@ def _runtime_annotation_is_event_handler(annotation: Any) -> bool:
         annotation,
         {
             "PyrolyzeHandler",
-            "PyrolyteHandler",
             "PyrolyzeEventParam",
         },
     )

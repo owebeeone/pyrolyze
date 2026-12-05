@@ -12,7 +12,7 @@ from ...artifacts import (
 from ...diagnostics import error_from_node
 
 
-_REACTIVE_DECORATORS = {"pyrolyze", "reactive_component"}
+_REACTIVE_DECORATORS = {"pyrolyze"}
 
 
 _UNSUPPORTED_CALLS = {"exec", "eval"}

@@ -1,6 +1,10 @@
 #@pyrolyte
 #@pyrolyze
-from pyrolyze.api import Label, call_native, pyrolyze
+from pyrolyze.api import UIElement, call_native, pyrolyze
+
+
+def Label(*, text: str) -> UIElement:
+    return UIElement(kind="Label", props={"text": text})
 
 
 @pyrolyze
