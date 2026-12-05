@@ -260,7 +260,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-qt6"
-version = "0.1.0rc1"
+version = "0.1.0rc3"
 source = { editable = "../pyrolyze-qt6" }
 dependencies = [
     { name = "frozendict" },
@@ -279,7 +279,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-tk"
-version = "0.1.0rc2"
+version = "0.1.0rc3"
 source = { editable = "../pyrolyze-tk" }
 dependencies = [
     { name = "frozendict" },
