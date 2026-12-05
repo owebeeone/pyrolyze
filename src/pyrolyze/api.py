@@ -1,4 +1,4 @@
-"""Public source-level API surface for the greenfield prototype."""
+"""Public source-level API: what PyRolyze authors and generated code import."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ class SlotSelector:
 
 @dataclass(frozen=True, slots=True)
 class MountSelector(SlotSelector):
-    """Immutable runtime selector descriptor for future `mount(...)` support."""
+    """Immutable selector value naming a mount point for ``mount(...)``."""
 
     kind: Literal["named", "default", "no_emit"]
     name: str | None
@@ -173,7 +173,7 @@ no_emit = MountSelector.no_emit_selector()
 
 
 def validate_mount_selectors(*selectors: SlotSelector) -> tuple[SlotSelector, ...]:
-    """Validate a selector list for the future `mount(...)` special form."""
+    """Validate the selector list passed to ``mount(...)``."""
 
     if not selectors:
         raise ValueError("mount selector list cannot be empty")
@@ -218,20 +218,9 @@ def _resolve_intrinsic_cast_call(
     return current_func, current_args, current_kwargs
 
 
-def resolve_intrinsic_component_cast_call(
-    func: Any,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-) -> tuple[Any | None, tuple[Any, ...], dict[str, Any]]:
-    return _resolve_intrinsic_cast_call(func, args, kwargs)
-
-
-def resolve_intrinsic_slotted_cast_call(
-    func: Any,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-) -> tuple[Any | None, tuple[Any, ...], dict[str, Any]]:
-    return _resolve_intrinsic_cast_call(func, args, kwargs)
+# Runtime plumbing, not author API: ``runtime/pyro_call.py`` still imports this
+# name; new runtime code imports ``_resolve_intrinsic_cast_call``.
+resolve_intrinsic_component_cast_call = _resolve_intrinsic_cast_call
 
 
 @pyrolyze_intrinsic_ref
@@ -355,10 +344,6 @@ def pyrolyze(fn: Callable[..., T]) -> Callable[..., T]:
     raise PyrolyzeNotCompiledError(_not_compiled_message(fn))
 
 
-def reactive_component(fn: Callable[..., T]) -> Callable[..., T]:
-    return pyrolyze(fn)
-
-
 def ui_interface(cls: type[T]) -> type[T]:
     manifest = getattr(cls, "UI_INTERFACE", None)
     if isinstance(manifest, UiInterface):
@@ -385,7 +370,6 @@ def pyrolyze_slotted(fn: Callable[..., T]) -> Callable[..., T]:
 def advertise_mount(
     key: object | None = None,
     *selectors: SlotSelector,
-    name: object | None = None,
     target: SlotSelector | None = None,
     default: bool = False,
     runtime: "SlotRuntimeContext" = None,
@@ -393,18 +377,15 @@ def advertise_mount(
     """Declare a public mount advert for the current component surface."""
 
     _ = runtime
-    if key is not None and name is not None:
-        raise TypeError("advertise_mount() received both key and name")
-    resolved_key = key if key is not None else name
-    if resolved_key is None:
-        raise TypeError("advertise_mount() requires a key or name")
+    if key is None:
+        raise TypeError("advertise_mount() requires a key")
     if selectors and target is not None:
         raise TypeError("advertise_mount() received both positional selectors and target")
     resolved_selectors = selectors
     if target is not None:
         resolved_selectors = (target,)
     return PyrolyzeMountAdvertisementRequest(
-        key=resolved_key,
+        key=key,
         selectors=_normalize_mount_advertisement_selectors(*resolved_selectors),
         default=bool(default),
     )
@@ -430,17 +411,16 @@ def call_native(factory: Callable[P, UIElement | None]) -> Callable[P, None]:
             "call_native() may only be used inside a transformed @pyrolyze function"
         )
 
-    setattr(emit, "_pyrolyze_call_native_factory", factory)
     return cast(Callable[P, None], emit)
 
 
+# Not part of the supported surface: the shipped registries reject kind
+# "Label". Kept only for the compiler golden sources that import it.
 def Label(*, text: str) -> UIElement:
     return UIElement(kind="Label", props={"text": text})
 
 
 type PyrolyzeHandler[**P, T] = Annotated[Callable[P, T], PyrolyzeEventParam()]
-# Temporary compatibility alias for the pre-release typo.
-PyrolyteHandler = PyrolyzeHandler
 type SlotCallable[**P, T] = Annotated[Callable[P, T], PyrolyzeSlottedParam()]
 
 
@@ -449,28 +429,25 @@ from .hooks import use_app_context, use_effect, use_grip, use_memo, use_mount, u
 
 __all__ = [
     "CallFromNonPyrolyzeContext",
-    "PyrolyzeNotCompiledError",
-    "advertise_mount",
-    "app_context_override",
-    "call_native",
-    "component",
     "ComponentMetadata",
     "ComponentRef",
     "KeyedIterable",
-    "Label",
     "MISSING",
     "MissingType",
     "MountDirective",
     "MountKeySelector",
     "MountSelector",
+    "PyrolyzeHandler",
     "PyrolyzeMountAdvertisement",
     "PyrolyzeMountAdvertisementRequest",
-    "PyrolyzeHandler",
-    "PyrolyzeEventParam",
-    "PyrolyzeSlottedParam",
-    "SlotSelector",
+    "PyrolyzeNotCompiledError",
     "SlotCallable",
+    "SlotSelector",
     "UIElement",
+    "advertise_mount",
+    "app_context_override",
+    "call_native",
+    "component",
     "default",
     "keyed",
     "mount",
@@ -478,12 +455,7 @@ __all__ = [
     "no_emit",
     "pyrolyze",
     "pyrolyze_component_ref",
-    "pyrolyze_intrinsic_component_cast",
-    "pyrolyze_intrinsic_slotted_cast",
     "pyrolyze_slotted",
-    "reactive_component",
-    "resolve_intrinsic_component_cast_call",
-    "resolve_intrinsic_slotted_cast_call",
     "slotted",
     "ui_interface",
     "use_app_context",

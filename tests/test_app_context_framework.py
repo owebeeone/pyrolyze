@@ -9,7 +9,6 @@ from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import (
     AppContextKey,
     AppContextStore,
-    ContextBase,
     ExternalStoreRef,
     ModuleRegistry,
     SlotRuntimeContext,
@@ -17,6 +16,7 @@ from pyrolyze.runtime import (
     SlotId,
     dirtyof,
 )
+from pyrolyze.runtime.context import ContextBase
 from pyrolyze_testsupport import pyrolize_test_native
 from tests.slot_expr_test_utils import eval_single_slot_expr
 

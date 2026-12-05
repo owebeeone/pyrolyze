@@ -14,7 +14,6 @@ from pyrolyze.api import (
 )
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import (
-    ContextBase,
     ModuleRegistry,
     PyrolyzeComponentWrap,
     PyrolyzeSlottedWrap,
@@ -24,6 +23,7 @@ from pyrolyze.runtime import (
     SlotIdPath,
     dirtyof,
 )
+from pyrolyze.runtime.context import ContextBase
 from pyrolyze.visitor import capture_context_graph
 from tests.slot_expr_test_utils import eval_single_slot_expr
 

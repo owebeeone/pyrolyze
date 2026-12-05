@@ -4,7 +4,6 @@ import pytest
 
 from pyrolyze.api import MountSelector, PyrolyzeMountAdvertisement, UIElement, advertise_mount
 from pyrolyze.runtime import (
-    ContextBase,
     DuplicateMountAdvertisementError,
     MountAdvertisementContextError,
     ModuleRegistry,
@@ -12,6 +11,7 @@ from pyrolyze.runtime import (
     SlotId,
     dirtyof,
 )
+from pyrolyze.runtime.context import ContextBase
 from tests.slot_expr_test_utils import eval_single_slot_expr, slot_expr_binding_for
 
 

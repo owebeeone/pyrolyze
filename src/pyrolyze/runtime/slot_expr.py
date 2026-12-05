@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 import inspect
 from typing import TYPE_CHECKING, Any, Callable, Generic, Protocol, TypeVar
@@ -20,9 +20,7 @@ from .slot_call_core import (
     SlotCallCommitResult,
     binding_reinvokes_every_render,
     call_with_optional_runtime_context,
-    commit_slot_call_invocation,
     prepare_slot_call,
-    refresh_slot_call_binding,
     should_invoke_slot_call,
 )
 from .dirt import DM
@@ -31,8 +29,6 @@ from .slot_call_semantics import (
     ExternalStoreRef,
     SlotCallBinding,
     SlotCallBindingHost,
-    UseEffectAsyncRequest,
-    UseEffectRequest,
 )
 from .pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
 from .slot_identity import SlotIdPath
@@ -178,20 +174,6 @@ class _SlotExprSlotCallHost:
         if self.delegate is not None:
             self.delegate.mark_slot_call_refresh_only()
 
-    def enqueue_slot_call_post_commit(self, callback: Callable[[], None]) -> None:
-        if self.expr.lifecycle_slot_ctx is not None:
-            if self.delegate is None:
-                self.expr.lifecycle_slot_ctx.append_slot_expr_post_commit_callback(callback)
-            else:
-                self.expr.lifecycle_slot_ctx.append_slot_expr_post_commit_callback(
-                    lambda: self.delegate.enqueue_slot_call_post_commit(callback)
-                )
-            return
-        if self.delegate is None:
-            self.expr._staged_post_commit_callbacks.append(callback)
-        else:
-            self.expr._staged_post_commit_callbacks.append(lambda: self.delegate.enqueue_slot_call_post_commit(callback))
-
     def publish_slot_call_mount_advertisement(
         self,
         request: PyrolyzeMountAdvertisementRequest,
@@ -329,12 +311,15 @@ class SlotExpr:
     host_factory: Callable[[Any], SlotCallBindingHost] | None = None
     call_site_context_manager: CallSiteContextManager = field(default_factory=CallSiteContextManager)
     runtime_locals_provider: Callable[[Any], dict[str, Any]] | None = None
+    # ``committed_ui_sync`` and ``lifecycle_slot_ctx`` are no longer read: the
+    # render completion (``execution``) owns commit, rollback and post-commit
+    # work. They stay settable until the lcm slot-expression factory stops
+    # applying them.
     committed_ui_sync: Callable[[], None] | None = None
     lifecycle_slot_ctx: Any | None = None
     execution: SlotExprExecution | None = None
     _pass_id: int = 0
     _pass_active: bool = False
-    _staged_post_commit_callbacks: list[Callable[[], None]] = field(default_factory=list)
     _runtime_locals_by_slot_id: dict[Any, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
@@ -417,15 +402,17 @@ class SlotExpr:
         return self
 
     def evaluate(self, *names: str) -> Any:
-        scope = (
-            nullcontext()
-            if self.execution is None
-            else self.execution.scope(self.call_site_context_manager)
-        )
-        with scope:
-            return self._evaluate(*names)
+        execution = self._require_execution()
+        with execution.scope(self.call_site_context_manager):
+            return self._evaluate(execution, *names)
 
-    def _evaluate(self, *names: str) -> Any:
+    def _require_execution(self) -> SlotExprExecution:
+        execution = self.execution
+        if execution is None:
+            raise RuntimeError("slot_expr requires a render completion; evaluate it inside a render")
+        return execution
+
+    def _evaluate(self, execution: SlotExprExecution, *names: str) -> Any:
         if self.dm is None:
             raise RuntimeError("slot_expr requires apply_dirt_sink() before evaluate()")
         if self.slot_ctx is None:
@@ -436,52 +423,20 @@ class SlotExpr:
             self.call_site_context_manager.begin_pass()
             for evaluator in self.evaluators_by_slot_id.values():
                 evaluator.begin_pass(self._pass_id)
-            try:
-                value = self._invoke_expr(self.value_lambda)
-                dirty = self._invoke_expr(self.dirty_lambda)
-                if len(names) == 0:
-                    staged_result = (value, ())
-                elif len(names) == 1:
-                    staged_result = (value, ((names[0], dirty),))
-                else:
-                    unpacked_values = self._unpack_exact(names, value)
-                    unpacked_dirty = self._unpack_exact(names, dirty, label="dirty")
-                    staged_result = (
-                        unpacked_values,
-                        tuple(zip(names, unpacked_dirty, strict=True)),
-                    )
-            except BaseException:
-                if self.execution is None:
-                    for evaluator in self.evaluators_by_slot_id.values():
-                        evaluator.rollback_pass()
-                    self.call_site_context_manager.rollback_pass()
-                    if self.committed_ui_sync is not None:
-                        self.committed_ui_sync()
-                self._staged_post_commit_callbacks.clear()
-                raise
-
-            if self.execution is not None:
-                self.execution.finish_evaluation()
-            elif self.lifecycle_slot_ctx is None:
-                for evaluator in self.evaluators_by_slot_id.values():
-                    evaluator.commit_pass()
-                self.call_site_context_manager.commit_pass()
-                if self.committed_ui_sync is not None:
-                    self.committed_ui_sync()
-                callbacks = tuple(self._staged_post_commit_callbacks)
-                self._staged_post_commit_callbacks.clear()
-                for callback in callbacks:
-                    callback()
+            value = self._invoke_expr(self.value_lambda)
+            dirty = self._invoke_expr(self.dirty_lambda)
+            if len(names) == 0:
+                staged_result = (value, ())
+            elif len(names) == 1:
+                staged_result = (value, ((names[0], dirty),))
             else:
-                self.lifecycle_slot_ctx.stage_slot_expr_pass(
-                    visited_call_site_ids=tuple(
-                        evaluator.slot_id
-                        for evaluator in self.evaluators_by_slot_id.values()
-                        if evaluator._visited
-                    ),
-                    post_commit_callbacks=tuple(self._staged_post_commit_callbacks),
+                unpacked_values = self._unpack_exact(names, value)
+                unpacked_dirty = self._unpack_exact(names, dirty, label="dirty")
+                staged_result = (
+                    unpacked_values,
+                    tuple(zip(names, unpacked_dirty, strict=True)),
                 )
-                self._staged_post_commit_callbacks.clear()
+            execution.finish_evaluation()
             result_value, staged_bindings = staged_result
             for name, dirty_value in staged_bindings:
                 setattr(self.dm.bind, name, dirty_value)
@@ -532,7 +487,6 @@ class SlotCallEvaluator:
     expr: SlotExpr
     host: _SlotExprSlotCallHost = field(init=False)
     current_pass_id: int = -1
-    _visited: bool = False
     _evaluated: bool = False
     _current_value: Any = None
     _current_dirty: Any = False
@@ -540,52 +494,27 @@ class SlotCallEvaluator:
     _staged_context: CallSiteContext | None = None
     _pass_invoke_state: CallSiteInvokeState = CallSiteInvokeState.NOT_SET
     _next_invoke_state: CallSiteInvokeState = CallSiteInvokeState.NOT_SET
-    _pass_binding: _SlotExprCallSiteBinding | None = None
-    _rollback_binding: _SlotExprCallSiteBinding | None = None
     _runtime_context_slot: _SlotExprRuntimeContextSlot | None = None
 
     def __post_init__(self) -> None:
         delegate = self.expr.host_factory(self.slot_id) if self.expr.host_factory is not None else None
         self.host = _SlotExprSlotCallHost(expr=self.expr, slot_id=self.slot_id, evaluator=self, delegate=delegate)
 
-    @property
-    def func_provider(self) -> SlotCallFunctionProvider:
-        return self._func_provider
-
     def begin_pass(self, pass_id: int) -> None:
         self.current_pass_id = pass_id
-        self._visited = False
         self._evaluated = False
         self._current_value = None
         self._current_dirty = False
-        self._current_context = (
-            self.expr.call_site_context_manager.get_current(self.slot_id)
-            if self.expr.execution is None
-            else self.expr.call_site_context_manager.get_visible(self.slot_id)
-        )
+        self._current_context = self.expr.call_site_context_manager.get_visible(self.slot_id)
         self._staged_context = None
         self._pass_invoke_state = max(
             self._current_context.invoke_state.value if self._current_context is not None else CallSiteInvokeState.NOT_SET,
             self._next_invoke_state,
         )
         self._next_invoke_state = CallSiteInvokeState.NOT_SET
-        self._pass_binding = self._binding_from_context(self._current_context)
-        if self._pass_binding is not None:
-            self._pass_binding.attach_host(self.host)
-        self._rollback_binding = self._pass_binding
-
-    def commit_pass(self) -> None:
-        if self._visited and self._pass_binding is not None:
-            self._pass_binding.commit()
-
-    def rollback_pass(self) -> None:
-        if self._rollback_binding is not None:
-            self._rollback_binding.rollback()
-        self._visited = False
-        self._evaluated = False
-        self._current_value = None
-        self._current_dirty = False
-        self._staged_context = None
+        current_binding = self._binding_from_context(self._current_context)
+        if current_binding is not None:
+            current_binding.attach_host(self.host)
 
     def eval(self) -> Any:
         if self._evaluated:
@@ -602,9 +531,8 @@ class SlotCallEvaluator:
         return self.expr.dm.clean_shape_like(binding.exposed_value()) if self.expr.dm is not None else False
 
     def _run_call(self) -> None:
-        if self.expr.execution is not None:
-            self.expr.execution.require_active()
-        self._visited = True
+        execution = self.expr._require_execution()
+        execution.require_active()
         self.expr.call_site_context_manager.mark_visited(self.slot_id)
         current_binding = self._binding_from_context(self._current_context)
         # A store refresh must not mask changes to the callable or its inputs.
@@ -653,8 +581,7 @@ class SlotCallEvaluator:
             prepared,
         )
         should_invoke = needs_invoke_without_func_dirt or func_dirty
-        if self.expr.execution is not None:
-            self.expr.execution.require_active()
+        execution.require_active()
         if should_invoke:
             result = call_with_optional_runtime_context(
                 prepared,
@@ -668,32 +595,22 @@ class SlotCallEvaluator:
             previous_binding = current_binding.binding if current_binding is not None else None
             previous_value = previous_binding.exposed_value() if previous_binding is not None else None
             initialized = previous_binding is not None
-            if self.expr.execution is None:
-                commit_result = commit_slot_call_invocation(
-                    host=self.host,
-                    prepared=prepared,
-                    previous_binding=previous_binding,
-                    result=result,
-                )
-            else:
-                self.expr.execution.require_active()
-                selected = self.expr.execution.bind_result(
-                    self.host, result, previous_binding,
-                )
-                current_value = selected.exposed_value()
-                commit_result = SlotCallCommitResult(
-                    current_value=current_value,
-                    result_dirty=not initialized or values_changed(previous_value, current_value),
-                    binding=selected,
-                    function_identity=prepared.raw_func,
-                    schema=prepared.schema,
-                    last_args=prepared.raw_args,
-                    last_kwargs=prepared.kwargs_items,
-                )
-            next_binding = current_binding if current_binding is not None and current_binding.binding is commit_result.binding else (
-                _SlotExprCallSiteBinding(binding=commit_result.binding)
-                if self.expr.execution is None
-                else self.expr.execution.wrap_binding(commit_result.binding)
+            execution.require_active()
+            selected = execution.bind_result(self.host, result, previous_binding)
+            current_value = selected.exposed_value()
+            commit_result = SlotCallCommitResult(
+                current_value=current_value,
+                result_dirty=not initialized or values_changed(previous_value, current_value),
+                binding=selected,
+                function_identity=prepared.raw_func,
+                schema=prepared.schema,
+                last_args=prepared.raw_args,
+                last_kwargs=prepared.kwargs_items,
+            )
+            next_binding = (
+                current_binding
+                if current_binding is not None and current_binding.binding is commit_result.binding
+                else execution.wrap_binding(commit_result.binding)
             )
             current_value = commit_result.current_value
             current_dirty = _structured_dirty_projection(
@@ -701,8 +618,6 @@ class SlotCallEvaluator:
                 current=current_value,
                 initialized=initialized,
             )
-            self._pass_binding = next_binding
-            self._rollback_binding = next_binding
             self._staged_context = self._next_context(
                 binding=next_binding,
                 function_identity=commit_result.function_identity,
@@ -715,7 +630,7 @@ class SlotCallEvaluator:
             if self._pass_invoke_state is CallSiteInvokeState.GET_SET:
                 self._preserve_dependencies_for_refresh()
             previous_value = current_binding.exposed_value()
-            current_binding, refreshed = self._refresh_binding(current_binding)
+            current_binding, refreshed = self._refresh_binding(execution, current_binding)
             if refreshed is None:
                 current_value = current_binding.exposed_value()
                 current_dirty = self.expr.dm.clean_shape_like(current_value) if self.expr.dm is not None else False
@@ -730,10 +645,7 @@ class SlotCallEvaluator:
                     if refreshed_dirty
                     else (self.expr.dm.clean_shape_like(current_value) if self.expr.dm is not None else False)
                 )
-            self._pass_binding = current_binding
-            if self._current_context is not None and self.expr.execution is None:
-                self._current_context.invoke_state.value = self._next_invoke_state
-            elif self._current_context is not None:
+            if self._current_context is not None:
                 self._staged_context = self._current_context.replace(
                     **(
                         {"binding": current_binding}
@@ -746,16 +658,13 @@ class SlotCallEvaluator:
         self._current_dirty = current_dirty
         self._evaluated = True
         if self._staged_context is not None:
-            if self.expr.execution is not None:
-                self.expr.execution.require_active()
+            execution.require_active()
             self.expr.call_site_context_manager.stage(self.slot_id, self._staged_context)
 
     def _refresh_binding(
-        self, binding: _SlotExprCallSiteBinding
+        self, execution: SlotExprExecution, binding: _SlotExprCallSiteBinding
     ) -> tuple[_SlotExprCallSiteBinding, tuple[Any, bool] | None]:
-        if self.expr.execution is None:
-            return binding, refresh_slot_call_binding(binding.binding)
-        refreshed = self.expr.execution.refresh_binding(binding)
+        refreshed = execution.refresh_binding(binding)
         if refreshed is None:
             return binding, None
         selected, dirty = refreshed
@@ -770,7 +679,6 @@ class SlotCallEvaluator:
         seen.add(self.slot_id)
         for name in self._dependency_names():
             dependency = self.expr.evaluators[name]
-            dependency._visited = True
             self.expr.call_site_context_manager.mark_visited(dependency.slot_id)
             dependency._mark_dependencies_visited(seen)
 
@@ -888,11 +796,7 @@ class SlotCallEvaluator:
             and values_equal(self._current_context.last_args.kwargs, last_args.kwargs)
             and self._current_context.site_metadata == site_metadata
         ):
-            next_context = (
-                self._current_context
-                if self.expr.execution is None
-                else self._current_context.replace()
-            )
+            next_context = self._current_context.replace()
         elif self._current_context.binding is binding:
             next_context = self._current_context.replace(
                 function_identity=function_identity,
