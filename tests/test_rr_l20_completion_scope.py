@@ -197,3 +197,12 @@ def test_context_graph_walking_is_the_visitor_function_only() -> None:
 
     walk_context_graph(app.ctx, Listener())
     assert entered
+
+
+def test_prod_environment_does_not_change_call_native_checks(monkeypatch: Any) -> None:
+    # RT-18 (D4): one behaviour, whatever PYROLYZE_ENV says.
+    monkeypatch.setenv("PYROLYZE_ENV", "prod")
+    ctx = RenderContext()
+    with pytest.raises(TypeError, match="must return UIElement or None"):
+        with ctx.pass_scope():
+            ctx.call_native(lambda: 42)

@@ -338,7 +338,7 @@ def test_colliding_direct_constructor_rejected_before_attachment(
 
     def replace() -> None:
         with root.publish_write_scope():
-            with pytest.raises(RuntimeError, match="replacement is not admitted"):
+            with pytest.raises(RuntimeError, match="already exists in this render"):
                 runtime.LeafSlotContext(root, root, _id(2), seen_in_pass=True)
 
     with pytest.raises(RenderAttemptAborted):

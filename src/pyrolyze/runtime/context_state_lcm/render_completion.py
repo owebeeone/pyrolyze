@@ -147,7 +147,10 @@ def _require_fresh_render_root(root: RenderContextStateMgr) -> None:
         or root._scheduler_root_state_mgr is not root
         or root._owner_slot_state_mgr is not None
     ):
-        raise RuntimeError("field-only activation requires an exact scheduler root")
+        raise RuntimeError(
+            "a render completion requires an exact scheduler root: "
+            "a RenderContext (not a subclass) with no owner slot"
+        )
     if (
         root._slots_by_id
         or root.children_state
@@ -156,7 +159,7 @@ def _require_fresh_render_root(root: RenderContextStateMgr) -> None:
         or _completion_of(root) is not None
         or getattr(root, "_has_entered_pass", False)
     ):
-        raise RuntimeError("field-only activation requires a fresh graph")
+        raise RuntimeError("a render completion requires a fresh, unmounted graph")
 
 
 class _EffectDeliveryResource(Protocol):
@@ -331,7 +334,7 @@ class _RenderCompletion:
         if slot_types is None:
             slot_types = self._slot_types = _admitted_slot_types()
         if slot_type not in slot_types:
-            self.reject("resource-bearing slot is not admitted by SC2")
+            self.reject(f"{slot_type.__name__} cannot be used as a render slot")
 
     def require_slot_call_result(self, result: Any) -> SlotCallSemanticsHandler:
         handler = select_slot_call_handler(result)
@@ -366,7 +369,7 @@ class _RenderCompletion:
             or slot_id in parent.current.children_state
             or slot_id in render._slots_by_id
         ):
-            self.reject("slot replacement is not admitted by SC2")
+            self.reject(f"slot {slot_id!r} already exists in this render")
 
     def require_container_host(self, host: object) -> None:
         self.require_resource_owner()
@@ -404,7 +407,7 @@ class _RenderCompletion:
 
     def _start(self) -> None:
         if self._completing:
-            self.reject("field-only render completion is in progress")
+            self.reject("render completion is in progress")
         # Quarantine only when the previous outcome is uncertain: its publication
         # evidence is missing/incoherent, or completion bookkeeping failed. Errors
         # from effects, subscriptions and callbacks after a known outcome were
@@ -442,7 +445,7 @@ class _RenderCompletion:
         if outer:
             self._start()
         elif self._completing:
-            self.reject("field-only render completion is in progress")
+            self.reject("render completion is in progress")
         assert self.active is not None
         owner = self.active
         error: BaseException | None = None
@@ -500,7 +503,7 @@ class _RenderCompletion:
         if outer:
             self._start()
         elif self._completing:
-            self.reject("field-only render completion is in progress")
+            self.reject("render completion is in progress")
         assert self.active is not None
         owner = self.active
         try:
@@ -1442,7 +1445,7 @@ class _RenderCompletion:
                         continue
                     old = previous.get(id(state))
                     if old is not None and old.cleanup_failure is not None:
-                        # Legacy replacement does not start after its own
+                        # A replacement does not start after its predecessor's
                         # cleanup fails; that must not suppress other slots.
                         # The next completion starts it.
                         deferred = True

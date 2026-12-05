@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
@@ -82,8 +81,6 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
             def dispatch(*args: Any, **kwargs: Any) -> None:
                 callback = self.current._callback
                 if callback is None:
-                    if os.environ.get("PYROLYZE_ENV") == "prod":
-                        return
                     raise RuntimeError("event handler is inactive")
                 callback(*args, **kwargs)
 

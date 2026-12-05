@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import os
 from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeVar
 
 from pyrolyze.api import UIElement
@@ -274,7 +273,10 @@ class ContextBaseStateMgr(StateMgrBase):
                 f"not {self._owner_type_name}"
             )
         if existing is not None and not isinstance(existing, slot_type):
-            completion.reject("slot replacement is not admitted by SC2")
+            completion.reject(
+                f"slot {slot_id!r} already holds a {type(existing).__name__}, "
+                f"not a {slot_type.__name__}; a slot keeps its type"
+            )
         if existing is None:
             slot = slot_type(render_context=root_context, parent=self, slot_id=slot_id)
             existing = slot
@@ -561,7 +563,5 @@ class ContextBaseStateMgr(StateMgrBase):
             self.own_ui_entries_state = next_entries
             self.own_ui_state = tuple(entry.element for entry in next_entries)
             self.ui_state = self.build_committed_ui()
-            return None
-        if os.environ.get("PYROLYZE_ENV") == "prod":
             return None
         raise TypeError("call_native factory must return UIElement or None")
