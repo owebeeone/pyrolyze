@@ -203,7 +203,7 @@ wheels = [
 
 [[package]]
 name = "pyrolyze"
-version = "0.1.0rc3"
+version = "0.1.0rc4"
 source = { editable = "." }
 dependencies = [
     { name = "compat-sentinel" },
@@ -253,7 +253,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dearpygui", specifier = ">=2.0,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0rc3,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.0rc4,<0.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
 provides-extras = ["test"]
@@ -271,7 +271,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0rc3,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.0rc4,<0.2" },
     { name = "pyside6", specifier = ">=6.8,<7" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
@@ -289,7 +289,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0rc3,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.0rc4,<0.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
 provides-extras = ["test"]
