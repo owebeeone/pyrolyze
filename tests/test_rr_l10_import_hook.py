@@ -38,7 +38,8 @@ def run_probe(tmp_path: Path, pycache_prefix: Path):
         env = dict(os.environ)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
-        env["PYTHONPATH"] = os.pathsep.join([str(mods), str(SRC_DIR)])
+        inherited = [entry for entry in env.get("PYTHONPATH", "").split(os.pathsep) if entry]
+        env["PYTHONPATH"] = os.pathsep.join([str(mods), str(SRC_DIR), *inherited])
         env["PYTHONUTF8"] = "1"
         if extra_env:
             env.update(extra_env)
