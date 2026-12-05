@@ -66,7 +66,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._mount_advertisements_by_slot: dict[Any, Any] = {}
         self._owner_slot_state_mgr = owner_slot_state_mgr
         self._mounted_callback: Callable[[], None] | None = None
-        self._queued_invalidations: list[Any] = []
+        # Set by unmount() on a root; cleared by the next mount().
+        self._unmounted = False
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._flush_posted = False
         self._flush_running = False
@@ -143,8 +144,57 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if callback is None:
             raise RuntimeError("mount callback is required")
         self._mounted_callback = callback
-        self._scheduler_root_state_mgr._render_thread_id = get_ident()
-        self._run_boundary(boundary_facade)
+        self._unmounted = False
+        scheduler_root = self._scheduler_root_state_mgr
+        scheduler_root._render_thread_id = get_ident()
+        # A mount is a render in progress: a flush pumped from inside it (a
+        # mount-time effect that runs the host event loop) must wait for it.
+        was_running = scheduler_root._flush_running
+        scheduler_root._flush_running = True
+        try:
+            self._run_boundary(boundary_facade)
+        finally:
+            scheduler_root._flush_running = was_running
+            if not was_running:
+                scheduler_root._post_flush_if_needed(was_pending=False)
+
+    def unmount(self, boundary_facade: Any = USE_OWNER) -> None:
+        """Retire the whole mounted tree now, without waiting for garbage collection.
+
+        Runs one empty render pass through the normal completion path, so every
+        component, effect cleanup, ``use_unmount`` callback and subscription is
+        retired exactly as conditional removal would retire it. Pending flush
+        work is discarded and later invalidations are dropped. Calling it again,
+        or on a root that was never mounted, does nothing. If retirement raises,
+        the tree stays mounted and the error propagates.
+        """
+        if self._owner_slot_state_mgr is not None:
+            raise RuntimeError("only a root render context can be unmounted")
+        boundary_facade = self._resolve_owner_arg(boundary_facade)
+        callback = self._mounted_callback
+        if callback is None:
+            return
+        if self._flush_running:
+            raise RuntimeError("cannot unmount a render context while it is rendering")
+
+        def retire_all() -> None:
+            with self.pass_scope():
+                pass
+
+        self._mounted_callback = retire_all
+        self._flush_running = True
+        try:
+            self._run_boundary(boundary_facade)
+        except BaseException:
+            self._mounted_callback = callback
+            raise
+        finally:
+            self._flush_running = False
+        self._mounted_callback = None
+        self._unmounted = True
+        scheduler = self._scheduler
+        for boundary in (*scheduler.queue, *scheduler.deferred):
+            scheduler.remove(boundary)
 
     def _run_boundary(self, boundary_facade: Any = USE_OWNER) -> None:
         completion = _field_only_completion(self)
@@ -230,10 +280,16 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 boundary = scheduler.pop_next()
                 if boundary is None:
                     break
+                if not boundary._is_installed_boundary():
+                    continue
+                # A boundary that raises is not re-queued: it keeps its dirty
+                # marks and reruns on its next invalidation, so a component
+                # that keeps failing cannot turn the flush into a busy loop.
                 boundary._run_boundary()
         finally:
             scheduler_root._flush_running = False
-        if scheduler_root._scheduler.has_pending_work():
+            # Re-post on every exit, so work queued behind a failed boundary
+            # (and every later update) still gets a flush.
             scheduler_root._post_flush_if_needed(was_pending=False)
         if trace_enabled(TraceChannel.FLUSH):
             emit_trace(
@@ -351,11 +407,50 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         if scheduler_root._flush_posted or scheduler_root._flush_running:
             return
         scheduler_root._flush_posted = True
-        scheduler_root._flush_poster(lambda: scheduler_root.run_pending_invalidations())
+        scheduler_root._flush_poster(lambda: scheduler_root._run_posted_flush())
 
+    def _run_posted_flush(self) -> None:
+        # The posted callback is consumed even when it finds a render already
+        # running; that render re-posts any remaining work when it finishes.
+        self._flush_posted = False
+        self.run_pending_invalidations()
+
+
+    def _is_installed_boundary(self) -> bool:
+        """Whether this render is still mounted where its owner slot installed it.
+
+        Retirement detaches a component's child render (clearing its mount
+        callback) and removes it from the scheduler, and ``unmount()`` retires
+        a root; work requested afterwards, such as a ``use_state`` setter fired
+        by a timer after unmount, has nothing left to render.
+        """
+        owner_slot = self._owner_slot_state_mgr
+        if owner_slot is None:
+            return not self._unmounted
+        return self._mounted_callback is not None and owner_slot._child_context_state_mgr is self
+
+    @staticmethod
+    def _invalidation_boundary_of(slot_state_mgr: Any) -> Any:
+        current = slot_state_mgr._parent_state_mgr
+        while current is not None:
+            if current.context_kind() in {
+                ContextKind.RENDER_ROOT,
+                ContextKind.COMPONENT_RENDER,
+            }:
+                return current
+            current = current._parent_state_mgr
+        return slot_state_mgr._render_context_state_mgr
 
     def queue_invalidation_from(self, slot: object, *, include_source: bool = True) -> None:
         slot_state_mgr = slot
+        if not self._invalidation_boundary_of(slot_state_mgr)._is_installed_boundary():
+            if trace_enabled(TraceChannel.INVALIDATION):
+                emit_trace(
+                    TraceChannel.INVALIDATION,
+                    "dropped",
+                    source_slot=slot_state_mgr.current_slot_id(),
+                )
+            return
         boundary_state_mgr = slot_state_mgr._render_context_state_mgr
         completion = _field_only_completion(self)
         note_invalidation = getattr(completion, "note_invalidation", None)
@@ -389,8 +484,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 note_invalidation(owner_slot_state_mgr)
 
         boundary_state_mgr._scheduler.request(boundary_state_mgr.owner)
-        if not any(queued is slot_state_mgr for queued in self._queued_invalidations):
-            self._queued_invalidations.append(slot_state_mgr)
         scheduler_root._post_flush_if_needed(was_pending=was_pending)
         if trace_enabled(TraceChannel.INVALIDATION):
             emit_trace(
