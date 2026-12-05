@@ -38,8 +38,6 @@ def _build_component_plan(component: ComponentDetection) -> ComponentTransformPl
         hooks=component.hooks,
         kind="method" if "." in component.name else "function",
         source_line=int(getattr(component.node, "lineno", -1)),
-        has_if=component.has_if,
-        has_for=component.has_for,
     )
 
 
