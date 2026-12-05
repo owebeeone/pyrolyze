@@ -102,8 +102,8 @@ Code/State implementation review; no new plan review or broad cleanup.
 ## Leaf Acceptance
 
 Both bounded implementation reviews returned GO with no findings and no
-remediation: [Code report](history/lifecycle-integration/PytoLifecyleIntegInvocation-ReviewCode.md)
-and [State report](history/lifecycle-integration/PytoLifecyleIntegInvocation-ReviewState.md).
+remediation: [Code report](PytoLifecyleIntegInvocation-ReviewCode.md)
+and [State report](PytoLifecyleIntegInvocation-ReviewState.md).
 The reviewed tuple is:
 
 | Repository | Revision |
@@ -184,9 +184,9 @@ not establish acceptance.
 First-round Code/State review at `337bdb7fdbc578f056ca6f2bfd4a20caa6391665`
 independently found the same P2: private admission discarded its approved
 handler and shared binding dispatch classified the result again. Verbatim
-[Code](history/lifecycle-integration/PytoLifecyleIntegSlotCalls-ReviewCode.md) and
-[State](history/lifecycle-integration/PytoLifecyleIntegSlotCalls-ReviewState.md)
-reports and the [single remediation](history/lifecycle-integration/PytoLifecyleIntegSlotCalls-RemPlan-1.md)
+[Code](PytoLifecyleIntegSlotCalls-ReviewCode.md) and
+[State](PytoLifecyleIntegSlotCalls-ReviewState.md)
+reports and the [single remediation](PytoLifecyleIntegSlotCalls-RemPlan-1.md)
 record the defect and closure requirements. The bounded correction binds through
 the approved handler without changing shared legacy dispatch. The stateful
 recognition reproducer failed on both successful completion and parent failure
@@ -197,8 +197,8 @@ Remediation focused native/compatibility: **206 passed**; affected Python:
 ## Slot-Call Value Acceptance
 
 Both originating reviewers returned GO, closing the same P2 with no new
-findings: [Code re-verdict](history/lifecycle-integration/PytoLifecyleIntegSlotCalls-ReviewCode-2.md)
-and [State re-verdict](history/lifecycle-integration/PytoLifecyleIntegSlotCalls-ReviewState-2.md).
+findings: [Code re-verdict](PytoLifecyleIntegSlotCalls-ReviewCode-2.md)
+and [State re-verdict](PytoLifecyleIntegSlotCalls-ReviewState-2.md).
 The accepted runtime/fixture tuple is:
 
 | Repository | Revision |

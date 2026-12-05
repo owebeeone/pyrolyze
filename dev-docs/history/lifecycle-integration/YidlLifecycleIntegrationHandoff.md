@@ -1,5 +1,12 @@
 # YIDL Lifecycle Integration Handoff
 
+> **Superseded.** This handoff describes the staged rollout before the
+> compatibility retirement. Its instructions (including "do not activate the
+> normal route yet") are no longer current: Lifecycle-backed completion is now
+> the only runtime path. See
+> [LifecycleCompatibilityRetirement.md](../../LifecycleCompatibilityRetirement.md)
+> for current status. Kept as a historical record.
+
 Updated: 2026-10-09. This is a resume guide, not a new design or an acceptance
 verdict. Read repository instructions and the active contracts before changing
 runtime behavior. It does not authorize runtime activation or unrelated cleanup.
@@ -172,7 +179,7 @@ aggregate review, normal adoption, and legacy deletion remain pending.
 The lifecycle manager, generated guards/hooks, and canonical failure goldens are
 implemented and accepted at library `4b86eec179942d96012aa4a1d92752a34cae87ef`
 after independent Code/State GO/GO. Read the
-[acceptance record](../../yidl-lifecycle/dev-docs/L0CompletionVerification.md).
+[acceptance record](../../../../yidl-lifecycle/dev-docs/L0CompletionVerification.md).
 Private Pyrolyze adoption and the historical probe transition have now landed
 and passed Code/State GO/GO at
 `b1461a1128da15c21dad482d41bd5792253904cd`; see the
@@ -285,7 +292,7 @@ not implement an old historical golden's observation as the new render contract.
 
 ## Read In This Order
 
-1. [Current documentation index](README.md), repository `AGENTS.md`, and the
+1. [Current documentation index](../../README.md), repository `AGENTS.md`, and the
    owning library's `AGENTS.md`.
 2. [Single-cohort amendment](PytoLifecyleIntegSingleCohortPlan.md): current
    ownership contract and explicit supersession of older assumptions.
@@ -295,12 +302,12 @@ not implement an old historical golden's observation as the new render contract.
    to apply at the private-consumer checkpoint, including exact Phase F-1 supersession and stop conditions.
 5. [Overall integration plan](PytoLifecyleIntegPlan.md) and
    [I3a detail](PytoLifecyleIntegI3aPlan.md), interpreted through the amendments.
-6. [Lifecycle library index](../../yidl-lifecycle/dev-docs/README.md) and
-   [implemented scope fencing](../../yidl-lifecycle/dev-docs/TransactionScopeOwnership.md).
+6. [Lifecycle library index](../../../../yidl-lifecycle/dev-docs/README.md) and
+   [implemented scope fencing](../../../../yidl-lifecycle/dev-docs/TransactionScopeOwnership.md).
 
 For exact acceptance evidence, read only the relevant archived ledgers:
-[SC2](history/lifecycle-integration/PytoLifecyleIntegSC2-ReviewLoop.md) and
-[L0 design](history/lifecycle-integration/PytoLifecyleIntegSC3-L0Plan-ReviewLoop.md).
+[SC2](PytoLifecyleIntegSC2-ReviewLoop.md) and
+[L0 design](PytoLifecyleIntegSC3-L0Plan-ReviewLoop.md).
 Their pinned revisions remain historical evidence; newer dependencies do not
 automatically inherit those verdicts. Some older active-plan status text still
 says draft; use the exact recorded acceptance scope rather than that label alone.
@@ -583,7 +590,7 @@ env -u PYROLYZE_CONTEXT_IMPL -u PYROLYZE_USE_CONTEXT_LCM \
 
 The existing environment discovers Pyrolyze's pytest plugin. Do not also pass
 `-p pyrolyze.compiler.pytest_plugin`, which registers it twice. See the
-[characterization README](../tests/data/lcm_integration/README.md) for inspection
+[characterization README](../../../tests/data/lcm_integration/README.md) for inspection
 commands and historical-versus-target baseline policy.
 
 From the lifecycle repository root:
@@ -608,7 +615,7 @@ env PYTHONDONTWRITEBYTECODE=1 \
 ```
 
 Golden fixture/run/regeneration mechanics are documented in the library's
-[golden README](../../yidl-lifecycle/tests/data/goldens/readme.md). Review
+[golden README](../../../../yidl-lifecycle/tests/data/goldens/readme.md). Review
 generated diffs and run runtime assertions before accepting new output.
 If native source changes, rebuild from the Astichi repository root using
 `../.venv/bin/python native_engine/build.py`; otherwise the existing extension

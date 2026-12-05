@@ -25,7 +25,7 @@ I3a completion, or default activation is accepted by either checkpoint.
 Implementation update, 2026-10-08: L0-1/L0-2 and the library verification/review
 gate are **accepted at lifecycle `4b86eec179942d96012aa4a1d92752a34cae87ef`**
 after Code/State GO/GO. The
-[library acceptance record](../../yidl-lifecycle/dev-docs/L0CompletionVerification.md)
+[library acceptance record](../../../../yidl-lifecycle/dev-docs/L0CompletionVerification.md)
 pins the exact tuple, one combined remediation, and original-counterexample
 closures. Private consumer adoption and L0-3's historical probe transition
 remain pending. This status update changes no contract clause or activation gate.

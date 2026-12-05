@@ -170,8 +170,8 @@ broader unactivated **44/11 unchanged failures**. Black/diff checks pass.
 Both reviewers independently replayed their original counterexamples and the
 pre-child fault on native/Python, ran the 24-test affected subset on both,
 and reported **GO** with no new findings. Reports are preserved verbatim:
-[Code](history/lifecycle-integration/PytoLifecyleIntegCallbacks-ReviewCode-2.md)
-and [State](history/lifecycle-integration/PytoLifecyleIntegCallbacks-ReviewState-2.md).
+[Code](PytoLifecyleIntegCallbacks-ReviewCode-2.md)
+and [State](PytoLifecyleIntegCallbacks-ReviewState-2.md).
 Remediation rounds used: **2/2**. Independent convergence occurred on stale
 omission scratch and pre-child failure recording. Broad counts are implementer
 evidence, not independently repeated broad acceptance.

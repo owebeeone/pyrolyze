@@ -1,7 +1,7 @@
 # Lifecycle Adoption Audit
 
 Current compatibility retirement is recorded in
-[LifecycleCompatibilityRetirement.md](LifecycleCompatibilityRetirement.md).
+[LifecycleCompatibilityRetirement.md](../../LifecycleCompatibilityRetirement.md).
 The selectors, private activation helpers, and old-engine routes described
 below have now been retired. The dated sections retain their original evidence
 and are not current routing instructions.

@@ -5,7 +5,7 @@ These are historical records, not current execution instructions. Start with
 
 | Directory | Contents |
 | --- | --- |
-| `lifecycle-integration/` | I0/I1 evidence, earlier completion/holder-first designs, SC1/SC2 accepted proof records, and closed review campaigns including the L0 design review |
+| `lifecycle-integration/` | The staged-rollout integration plan, amendments and `PytoLifecyleInteg*` checkpoints, the superseded resume handoff, I0/I1 evidence, earlier completion/holder-first designs, SC1/SC2 accepted proof records, and closed review campaigns including the L0 design review; all superseded by [the compatibility retirement record](../LifecycleCompatibilityRetirement.md) |
 | `legacy-lifecycle/` | Handwritten lifecycle plans, generated-kind experiments, and the original context lifecycle migration direction |
 | `obsolete/` | Material previously filed under `dev-docs/obsolete/` |
 

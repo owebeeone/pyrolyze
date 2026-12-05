@@ -5,17 +5,38 @@ grouped by milestone priority.
 
 ## Milestone: Initial Release (PyPI)
 
-### Strongly Recommended Before Release
+The release gate is the workspace release-readiness list,
+`dev-docs/ReleaseReadinessItems.md` in the workspace root (item IDs below refer
+to it). Items tracked there are not repeated here. Earlier entries of this list
+now tracked there, or already done:
+
+- Scheduler fan-out from `_queue_invalidation_from(...)` and whole-graph
+  completion cost: `RT-9`, `RT-10`; the legacy module holding
+  `_queue_invalidation_from(...)` is `CRUFT-1`.
+- Tkinter UI-thread check (`_TkBackend.assert_ui_thread(...)` is a no-op): the
+  frozen legacy host in `pyrolyze-tk` that owns it is `CRUFT-21`.
+- `use_effect_async(...)` documentation: the user docs no longer present it;
+  the dead `UseEffectAsyncRequest` export is `CRUFT-10`, user-doc accuracy is
+  `REL-2`. Lowering the hook itself is deferred (below).
+- Nested `@pyrolyze` and the unsupported control-flow forms losing their
+  precise compiler diagnostic: `CMP-3`. The lowerings themselves stay below.
+- Hoisting hook-like plain-call reads out of enclosing expressions
+  (`use_grip(...) or "clock"`, `int(use_grip(...) or 0)`): done; covered by
+  `tests/test_ast_phase5_state_effect_rewrite.py`.
+
+### Strongly Recommended Before Release (not in the readiness list)
+
+- [P2] Replace or harden persistent cache `pickle` deserialization.
+  - `PersistentArtifactCache` currently uses `pickle.load(...)` on files from a configurable cache directory.
+  - This creates a code-execution risk if cache files are tampered with.
+  - Prefer a safe serialization format or enforce strict trust-boundary protections.
+  - Cache write robustness is separate: `CMP-12`.
 
 - [P2] Improve invalidation scheduler data structures for bursty updates.
-  - `_InvalidationScheduler` currently relies on list operations such as `pop(0)` and repeated full-list scans/filtering in `_merge_boundary(...)`.
+  - `_InvalidationScheduler` (`runtime/context_state_lcm/_support.py`) relies on list operations such as `pop(0)` and repeated full-list scans/filtering in `_merge_boundary(...)`.
   - Under heavy invalidation bursts this can add avoidable quadratic overhead.
   - Use queue/set-oriented structures to keep enqueue/dequeue and membership checks near O(1).
-
-- [P2] Reduce invalidation fan-out cost in wide trees.
-  - `_queue_invalidation_from(...)` walks ancestors and eagerly marks all children dirty at each level.
-  - Repeated event-driven invalidations can become expensive and amplify render latency.
-  - Introduce more targeted dirtiness propagation (for example generation/version marks) instead of broad sibling marking.
+  - The larger per-completion graph walk is `RT-9`.
 
 - [P2] Add focused performance regression tests for large-tree reconciliation.
   - Current tests validate correctness but do not enforce scaling expectations for reorder/replace-heavy updates.
@@ -30,27 +51,27 @@ grouped by milestone priority.
   - Run a deliberate full search across the PySide6 API surface for discoverable object-attachment and mount-point-like functions.
   - Record the raw candidate list, then apply backend learnings as an overlay for exclusions, renames, keyed params, and selector generation.
   - This is the source of truth needed before claiming the generated mount surface is complete.
-
-- [P2] Enforce UI-thread checks for the Tkinter backend.
-  - `reconcile_owner(...)` expects backend thread assertions.
-  - `_TkBackend.assert_ui_thread(...)` is currently a no-op.
-  - Add an explicit thread-identity guard so off-thread UI reconciliation fails fast.
+  - The catalog now lives in `pyrolyze-qt6`; its known catalog faults are `QT-1`, `QT-2`, `QT-5`.
 
 - [P2] Harden Tkinter availability probing and test gating for transient Tcl init failures.
   - Tk tests currently use `@pytest.mark.skipif(not tkinter_available(), ...)`, which is evaluated at collection time.
   - `tkinter_available()` can report available, but later `tk.Tk()` calls may still fail with `_tkinter.TclError` (for example intermittent `init.tcl` lookup/read failures), producing flaky test outcomes.
   - Make availability checks and test skipping resilient at runtime (fixture/helper around actual root creation), and avoid stale availability cache decisions.
 
-- [P2] Replace or harden persistent cache `pickle` deserialization.
-  - `PersistentArtifactCache` currently uses `pickle.load(...)` on files from a configurable cache directory.
-  - This creates a code-execution risk if cache files are tampered with.
-  - Prefer a safe serialization format or enforce strict trust-boundary protections.
+- [P2] Add the next integrated graph test scenarios from [MountableTestingPlan.md](./dev-docs/MountableTestingPlan.md).
+  - `integrated_use_effect_lifecycle`
+  - `integrated_use_grip_store_refresh`
+  - `integrated_nested_grid_reorder`
+  - These are the highest-value missing confidence tests for rerender correctness before release.
 
-- [P2] Lower `use_effect_async(...)` and its async task lifecycle.
-  - The authoring guide documents `use_effect_async(...)`.
+- [P2] Add the remaining helper assertions recommended by [MountableTestingPlan.md](./dev-docs/MountableTestingPlan.md).
+  - Keep small integrated-test helpers such as `assert_only_ui_changed(...)`, `assert_no_unexpected_context_churn(...)`, and `assert_ui_elements_present(...)` in the integrated graph test module so scenario expectations stay readable and deterministic.
+
+### Can Defer Until After Initial Release
+
+- [P3] Lower `use_effect_async(...)` and its async task lifecycle.
   - The design docs describe async completion posting invalidation through the scheduler.
-  - The public/runtime implementation does not currently expose this hook.
-  - If this is not in scope for the first release, remove it from the documented API for now.
+  - The public/runtime implementation does not expose this hook; `UseEffectAsyncRequest` is exported without it (`CRUFT-10`).
 
 - [P3] Add dedicated tests for `use_effect_async(...)` once the runtime surface is ready.
   - Do not treat this as active implementation work yet.
@@ -61,27 +82,10 @@ grouped by milestone priority.
     - rerender replacement semantics
     - no stale completion after teardown
 
-- [P2] Lower nested `@pyrolyze` definitions directly inside render scope.
+- [P3] Lower nested `@pyrolyze` definitions directly inside render scope.
   - The authoring guide describes local nested `@pyrolyze` lowering through private component ids with synthetic props.
-  - The current structural rewrite still rejects nested component definitions.
+  - The current structural rewrite still rejects nested component definitions; the diagnostic it should give is `CMP-3`.
 
-- [P2] Add the next integrated graph test scenarios from [MountableTestingPlan.md](./dev-docs/MountableTestingPlan.md).
-  - `integrated_use_effect_lifecycle`
-  - `integrated_use_grip_store_refresh`
-  - `integrated_nested_grid_reorder`
-  - These are the highest-value missing confidence tests for rerender correctness before release.
-
-- [P1] Hoist hook-like plain-call reads out of enclosing expressions during phase-5 lowering.
-  - Current lowering handles direct assignments like `value = use_grip(...)`, but misses enclosing-expression forms such as `value = use_grip(...) or "clock"` and `count = int(use_grip(...) or 0)`.
-  - In those forms the authored source can compile into runtime code that still evaluates the raw `ExternalStoreRef`, which breaks branch selection and coercions at runtime.
-  - Fix by introducing a compiler temporary for the hook-like read before evaluating the containing expression, while preserving Python evaluation order and short-circuit semantics.
-  - Add focused tests for `use_grip`, `use_state`-style helpers, coercion wrappers, branch conditions, f-strings, tuple/function arguments, and mixed-expression rerender behavior.
-  - Open design question: decide whether the same temp-hoisting rule should also apply to `call_native(...)` / native-call expressions, or whether native calls should keep stricter source-shape requirements than hook-like plain-call reads.
-
-- [P2] Add the remaining helper assertions recommended by [MountableTestingPlan.md](./dev-docs/MountableTestingPlan.md).
-  - Keep small integrated-test helpers such as `assert_only_ui_changed(...)`, `assert_no_unexpected_context_churn(...)`, and `assert_ui_elements_present(...)` in the integrated graph test module so scenario expectations stay readable and deterministic.
-
-### Can Defer Until After Initial Release
 
 - [P3] Split oversized mixed-responsibility modules into smaller units.
   - `runtime/context.py` currently combines slot lifecycle, scheduling, binding semantics, event dispatch behavior, and committed-UI propagation.
@@ -92,6 +96,7 @@ grouped by milestone priority.
   - The framework is now useful enough to depend on internally and from adjacent projects, but it still needs more brutal advert/remap stress before it should be treated as fully documented guidance.
   - When ready, add developer-facing guidance under `dev-docs/` and author/test-facing usage guidance under `docs/` where appropriate.
   - Include when to prefer it over Hydo or narrow unit scaffolds, how to build one generated API surface, and how to assert both emitted UI and mounted graph snapshots.
+  - Whether `pyrolyze.testing` ships in the wheel at all (exclude it or mark it provisional) is `CRUFT-13`.
 
 - [P3] Run a dedicated optimization phase after the current mount-advert stabilization push.
   - Treat this as follow-on work, not as a blocker to the present correctness goal.
@@ -137,6 +142,7 @@ grouped by milestone priority.
   - The UI node binding design expects semantic node descriptors to come from emitter signatures and annotations.
   - The current runtime still uses the handwritten `FROZEN_V1_REGISTRY`.
   - This is a design-cleanliness issue more than a release blocker if the documented node set stays narrow.
+  - The frozen v1 semantic host that uses it is `CRUFT-21`.
 
 - [P3] Add the remaining lower-priority integrated graph test scenarios from [MountableTestingPlan.md](./dev-docs/MountableTestingPlan.md).
   - `integrated_conditional_branch_swap`

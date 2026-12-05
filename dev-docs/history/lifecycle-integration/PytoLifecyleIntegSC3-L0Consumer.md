@@ -5,8 +5,8 @@ after independent Code/State GO/GO, 2026-10-08; private consumer only**.
 Dependencies: lifecycle `05554397d1837ecbeafa36e4685477dd5ff30fc6`, YIDL
 `a7cc1de7b630b55bd194940ecad83f3f1738cf8a`, Astichi
 `1c47f781d3804130fdd61cbee07a3b2e4529158a`. Verbatim acceptance reports:
-[Code](history/lifecycle-integration/PytoLifecyleIntegSC3-L0Consumer-ReviewCode-2.md)
-and [State](history/lifecycle-integration/PytoLifecyleIntegSC3-L0Consumer-ReviewState-2.md).
+[Code](PytoLifecyleIntegSC3-L0Consumer-ReviewCode-2.md)
+and [State](PytoLifecyleIntegSC3-L0Consumer-ReviewState-2.md).
 This consumes the accepted L0 library, not resource-route activation. Contract:
 `PytoLifecyleIntegSC3-L0Plan.md`, Consumer Contract and SC3-L0 Consumer sections.
 No contract amendment is included.
