@@ -422,3 +422,76 @@ def comp(user):
     return
 """
     assert _render_passes(body, [({"user": True}, ("bob",)), ({"user": True}, ("amy",))]) == [["bob"], ["amy"]]
+
+
+# CMP-9: generated names stay out of the way of class scope and user names.
+
+
+def test_cmp9_keyed_loop_in_a_method_component_renders() -> None:
+    body = """
+class View:
+    @staticmethod
+    @pyrolyze
+    def rows(items):
+        for item in keyed(items, key=lambda value: value):
+            label(item)
+
+    @pyrolyze
+    def own_rows(self, items):
+        for item in keyed(items, key=lambda value: value):
+            label(item)
+
+@pyrolyze
+def comp(items):
+    pass
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_method_loop")
+    view_cls = namespace["View"]
+    ctx = RenderContext()
+    view_cls.rows._pyrolyze_meta._func(ctx, dirtyof(items=True), ("a", "b"))
+    assert [node.props["text"] for node in ctx.committed_ui()] == ["a", "b"]
+    own_ctx = RenderContext()
+    view_cls.own_rows._pyrolyze_meta._func(view_cls(), own_ctx, dirtyof(items=True), ("c",))
+    assert [node.props["text"] for node in own_ctx.committed_ui()] == ["c"]
+
+
+def test_cmp9_slot_expression_does_not_capture_a_user_variable() -> None:
+    body = """
+@pyrolyze_slotted
+def use_thing(value):
+    return value * 10
+
+@pyrolyze
+def comp(a):
+    v1 = 100
+    v2 = 100
+    v3 = 100
+    total = use_thing(a) + v1 + v2 + v3
+    label(total)
+"""
+    seen = _render_passes(body, [({"a": True}, (1,)), ({"a": True}, (2,))])
+    assert seen == [["310"], ["320"]]
+
+
+def test_cmp9_slot_expression_in_a_method_component() -> None:
+    body = """
+@pyrolyze_slotted
+def use_thing(value):
+    return value * 10
+
+class View:
+    @staticmethod
+    @pyrolyze
+    def total(a):
+        label(use_thing(a) + 1)
+
+@pyrolyze
+def comp(a):
+    pass
+"""
+    namespace = load_transformed_namespace(_PRELUDE + body, module_name="rr_l08_case_method_slot_expr")
+    ctx = RenderContext()
+    render = namespace["View"].total._pyrolyze_meta._func
+    render(ctx, dirtyof(a=True), 1)
+    render(ctx, dirtyof(a=True), 2)
+    assert [node.props["text"] for node in ctx.committed_ui()] == [21]

@@ -36,7 +36,7 @@ class Panels:
                 if (__pyr_ctx_slot_1_h := __pyr_ctx.container_call(globals()['__pyr_slot_1'], group, 'instance', dirty_state=globals()['__pyr_dirtyof'](name=False))):
                     with __pyr_ctx_slot_1_h as __pyr_ctx_slot_1:
                         if __pyr_dm.bind.items or __pyr_dm.bind.prefix or __pyr_ctx_slot_1.slot_needs_execution(globals()['__pyr_slot_2']):
-                            with __pyr_keyed_loop_scope(__pyr_ctx_slot_1.keyed_loop(globals()['__pyr_slot_2'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_2_k_items:
+                            with globals()['__pyr_keyed_loop_scope'](__pyr_ctx_slot_1.keyed_loop(globals()['__pyr_slot_2'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_2_k_items:
                                 for __pyr_ctx_slot_2_k in __pyr_ctx_slot_2_k_items:
                                     with __pyr_ctx_slot_2_k.pass_scope():
                                         __pyr_item_dirty, item = __pyr_ctx_slot_2_k.current_value()
@@ -59,7 +59,7 @@ class Panels:
                 if (__pyr_ctx_slot_3_h := __pyr_ctx.container_call(globals()['__pyr_slot_3'], group, 'class', dirty_state=globals()['__pyr_dirtyof'](name=False))):
                     with __pyr_ctx_slot_3_h as __pyr_ctx_slot_3:
                         if __pyr_dm.bind.items or __pyr_dm.bind.prefix or __pyr_ctx_slot_3.slot_needs_execution(globals()['__pyr_slot_4']):
-                            with __pyr_keyed_loop_scope(__pyr_ctx_slot_3.keyed_loop(globals()['__pyr_slot_4'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_4_k_items:
+                            with globals()['__pyr_keyed_loop_scope'](__pyr_ctx_slot_3.keyed_loop(globals()['__pyr_slot_4'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_4_k_items:
                                 for __pyr_ctx_slot_4_k in __pyr_ctx_slot_4_k_items:
                                     with __pyr_ctx_slot_4_k.pass_scope():
                                         __pyr_item_dirty, item = __pyr_ctx_slot_4_k.current_value()
@@ -83,7 +83,7 @@ class Panels:
                 if (__pyr_ctx_slot_5_h := __pyr_ctx.container_call(globals()['__pyr_slot_5'], group, 'static', dirty_state=globals()['__pyr_dirtyof'](name=False))):
                     with __pyr_ctx_slot_5_h as __pyr_ctx_slot_5:
                         if __pyr_dm.bind.items or __pyr_dm.bind.prefix or __pyr_ctx_slot_5.slot_needs_execution(globals()['__pyr_slot_6']):
-                            with __pyr_keyed_loop_scope(__pyr_ctx_slot_5.keyed_loop(globals()['__pyr_slot_6'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_6_k_items:
+                            with globals()['__pyr_keyed_loop_scope'](__pyr_ctx_slot_5.keyed_loop(globals()['__pyr_slot_6'], items, key_fn=lambda x: x)) as __pyr_ctx_slot_6_k_items:
                                 for __pyr_ctx_slot_6_k in __pyr_ctx_slot_6_k_items:
                                     with __pyr_ctx_slot_6_k.pass_scope():
                                         __pyr_item_dirty, item = __pyr_ctx_slot_6_k.current_value()

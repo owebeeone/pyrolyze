@@ -1193,7 +1193,7 @@ def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.s
         items=[
             ast.withitem(
                 context_expr=ast.Call(
-                    func=ast.Name(id="__pyr_keyed_loop_scope", ctx=ast.Load()),
+                    func=_support_reference("__pyr_keyed_loop_scope", in_class_scope=state.in_class_scope),
                     args=[loop_for.iter],
                     keywords=[],
                 ),
@@ -1521,7 +1521,10 @@ def _extract_slot_expr_call_site(
         for keyword in call.keywords
     ]
     call_index = state.next_call_site_id(reason=call)
-    call_id = f"v{call_index}"
+    # The runtime matches evaluator lambda parameters to call ids by name.
+    # The compiler-reserved prefix keeps them from capturing user names, and
+    # the trailing dunder keeps class bodies from mangling the parameters.
+    call_id = f"__pyr_v{call_index}__"
     _slot_index, slot_id_expr, slot_setup = state.next_slot_id(reason=call)
     dependency_names = tuple(existing.call_id for existing in call_sites)
     call_sites.append(

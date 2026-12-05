@@ -20,7 +20,7 @@ def record(value: int) -> int:
 def __pyr_panel(__pyr_ctx, __pyr_dirty_state, x: int, y: int):
     with __pyr_ctx.pass_scope():
         __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-        value = __pyr_ctx.slot_expr(__pyr_slot_1, lambda v1, v2: v1.eval() + v2.eval(), lambda v1, v2: v1.dirty() or v2.dirty()).slot_call('v1', __pyr_LiteralFunctionProvider(slot_fa), lambda: __pyr_slot_params(x, y), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.x, __pyr_dm.bind.y), slot_id=__pyr_slot_2).slot_call('v2', __pyr_LiteralFunctionProvider(slot_fb), lambda v1: __pyr_slot_params(1, 2), lambda v1: __pyr_slot_params_dirt(False, False), slot_id=__pyr_slot_3).apply_dirt_sink(__pyr_dm).evaluate('value')
+        value = __pyr_ctx.slot_expr(__pyr_slot_1, lambda __pyr_v1__, __pyr_v2__: __pyr_v1__.eval() + __pyr_v2__.eval(), lambda __pyr_v1__, __pyr_v2__: __pyr_v1__.dirty() or __pyr_v2__.dirty()).slot_call('__pyr_v1__', __pyr_LiteralFunctionProvider(slot_fa), lambda: __pyr_slot_params(x, y), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.x, __pyr_dm.bind.y), slot_id=__pyr_slot_2).slot_call('__pyr_v2__', __pyr_LiteralFunctionProvider(slot_fb), lambda __pyr_v1__: __pyr_slot_params(1, 2), lambda __pyr_v1__: __pyr_slot_params_dirt(False, False), slot_id=__pyr_slot_3).apply_dirt_sink(__pyr_dm).evaluate('value')
         record(value)
 
 @__pyr_component_ref(__pyr_ComponentMetadata('panel', __pyr_panel))

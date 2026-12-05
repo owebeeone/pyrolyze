@@ -12,7 +12,7 @@ def format_title(name: str) -> str:
 def __pyr_greeting(__pyr_ctx, __pyr_dirty_state, name: str):
     with __pyr_ctx.pass_scope():
         __pyr_dm = globals()['__pyr_dm_from_dirty_state'](__pyr_dirty_state)
-        title = __pyr_ctx.slot_expr(__pyr_slot_1, lambda v1: v1.eval(), lambda v1: v1.dirty()).slot_call('v1', __pyr_LiteralFunctionProvider(format_title), lambda: __pyr_slot_params(name), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.name), slot_id=__pyr_slot_2).apply_dirt_sink(__pyr_dm).evaluate('title')
+        title = __pyr_ctx.slot_expr(__pyr_slot_1, lambda __pyr_v1__: __pyr_v1__.eval(), lambda __pyr_v1__: __pyr_v1__.dirty()).slot_call('__pyr_v1__', __pyr_LiteralFunctionProvider(format_title), lambda: __pyr_slot_params(name), lambda: __pyr_slot_params_dirt(__pyr_dm.bind.name), slot_id=__pyr_slot_2).apply_dirt_sink(__pyr_dm).evaluate('title')
         del title
         del __pyr_dm.bind.title
 
