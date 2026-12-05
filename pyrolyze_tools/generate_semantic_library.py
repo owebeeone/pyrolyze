@@ -206,6 +206,21 @@ def apply_learnings(
     widgets: Sequence[DiscoveredWidgetClass],
     learnings: Mapping[str, UiWidgetLearning],
 ) -> list[DiscoveredWidgetClass]:
+    resolved = _overlay_learnings(widgets, learnings)
+    # Ordered mount ops are checked against the type the engine will mount,
+    # which a learning may replace with an adapter subclass.
+    return [
+        replace(widget, mount_points=_usable_pyside6_mount_points(widget))
+        if widget.module_name.split(".", 1)[0] == "PySide6"
+        else widget
+        for widget in resolved
+    ]
+
+
+def _overlay_learnings(
+    widgets: Sequence[DiscoveredWidgetClass],
+    learnings: Mapping[str, UiWidgetLearning],
+) -> list[DiscoveredWidgetClass]:
     resolved: list[DiscoveredWidgetClass] = []
     for widget in widgets:
         widget_learning = learnings.get(f"{widget.module_name}:{widget.class_name}")
@@ -398,8 +413,14 @@ _PYSIDE6_SINGLE_MOUNT_METHODS = {
 _PYSIDE6_ORDERED_MOUNT_FAMILIES = (
     ("action", "addAction", "insertAction", "removeAction", "PySide6.QtGui.QAction"),
     ("layout", "addLayout", "insertLayout", "removeItem", "PySide6.QtWidgets.QLayout"),
+    ("tab", "addTab", "insertTab", "removeTab", "PySide6.QtWidgets.QWidget"),
     ("widget", "addWidget", "insertWidget", "removeWidget", "PySide6.QtWidgets.QWidget"),
 )
+
+# Ordered placement passes only the child (and an index or anchor), never mount
+# params, so these families take none; the mounted type supplies the rest
+# (for example a tab label).
+_PYSIDE6_PARAMLESS_MOUNT_FAMILIES = frozenset({"tab"})
 
 _PYSIDE6_KEYED_MOUNT_PARAM_NAMES = frozenset(
     {
@@ -1056,6 +1077,12 @@ def _infer_default_attach_mount_point_names(
     return tuple([*ranked_names, *ordered, *extras])
 
 
+# A stub default of `...` says the toolkit has a default it does not expose.
+# It is not a value: an omitted param must be left out of the call, which a
+# keyed param (part of the mount instance key) cannot be.
+_PLACEHOLDER_DEFAULT_SOURCE = "..."
+
+
 def _mount_point_supports_unspecified_attach(mount_point: DiscoveredMountPoint) -> bool:
     for param in mount_point.params:
         if param.kind not in {
@@ -1065,6 +1092,8 @@ def _mount_point_supports_unspecified_attach(mount_point: DiscoveredMountPoint) 
             return False
         if param.default_source is None:
             return False
+        if param.default_source == _PLACEHOLDER_DEFAULT_SOURCE and param.name in mount_point.keyed_param_names:
+            return False
     return True
 
 
@@ -1072,6 +1101,7 @@ def _default_child_mount_priority(package_name: str) -> tuple[str, ...]:
     if package_name == "PySide6":
         return (
             "standard",
+            "tab",
             "layout",
             "widget",
             "central_widget",
@@ -1100,6 +1130,7 @@ def _default_attach_mount_priority(package_name: str) -> tuple[str, ...]:
     if package_name == "PySide6":
         return (
             "standard",
+            "tab",
             "menu_bar",
             "status_bar",
             "title_bar_widget",
@@ -1735,6 +1766,8 @@ def _build_pyside6_family_mount_point(
         for parameter in parameters
         if parameter.name != object_parameter.name and parameter.name not in _PYSIDE6_IGNORED_ORDERING_PARAM_NAMES
     )
+    if family_name in _PYSIDE6_PARAMLESS_MOUNT_FAMILIES:
+        contextual_params = ()
     if any(parameter.name in {"row", "column"} for parameter in contextual_params):
         return DiscoveredMountPoint(
             name=family_name,
@@ -1792,6 +1825,127 @@ def _find_mount_object_parameter(
     if accepted_type_name is not None and len(parameters) == 1:
         return parameters[0]
     return None
+
+
+def _usable_pyside6_mount_points(widget: DiscoveredWidgetClass) -> tuple[DiscoveredMountPoint, ...]:
+    """Keep ordered mount ops only when the mounted type can be called the engine's way.
+
+    The engine calls ``append(child)``, ``detach(child)`` and either
+    ``place(index, child)`` or, for anchor replay, ``place(before, child)``.
+    Discovery names candidates by family; a candidate the mounted type lacks,
+    or whose signature needs other arguments (``QToolBar.insertWidget`` takes a
+    ``QAction`` anchor, ``QTabWidget.insertTab`` a label, ``removeTab`` an
+    index), is dropped. An ordered mount left without detach, or without both
+    place and append, cannot mount a child and is not emitted.
+    """
+    mounted_type = _import_mounted_type(widget)
+    usable: list[DiscoveredMountPoint] = []
+    for mount_point in widget.mount_points:
+        if mount_point.max_children == 1:
+            usable.append(mount_point)
+            continue
+        accepted = mount_point.accepted_type_name
+        anchor = mount_point.replay_kind is MountReplayKind.ANCHOR_BEFORE
+        place = (
+            mount_point.place_method_name
+            if _mount_method_accepts(mounted_type, mount_point.place_method_name, accepted,
+                                     shape="anchor" if anchor else "index")
+            else None
+        )
+        append = (
+            mount_point.append_method_name
+            if _mount_method_accepts(mounted_type, mount_point.append_method_name, accepted, shape="child")
+            else None
+        )
+        detach = (
+            mount_point.detach_method_name
+            if _mount_method_accepts(mounted_type, mount_point.detach_method_name, accepted, shape="child")
+            else None
+        )
+        if detach is None or (place is None and append is None):
+            continue
+        usable.append(
+            replace(
+                mount_point,
+                place_method_name=place,
+                append_method_name=append,
+                detach_method_name=detach,
+                replay_kind=mount_point.replay_kind if place is not None else MountReplayKind.NONE,
+            )
+        )
+    return tuple(usable)
+
+
+def _import_mounted_type(widget: DiscoveredWidgetClass) -> type[Any]:
+    if widget.mounted_type_name is None:
+        return getattr(importlib.import_module(widget.module_name), widget.class_name)
+    module_name, _, attribute_name = widget.mounted_type_name.rpartition(".")
+    mounted_type = getattr(importlib.import_module(module_name), attribute_name)
+    if not isinstance(mounted_type, type):
+        raise TypeError(f"mounted type {widget.mounted_type_name!r} is not a class")
+    return mounted_type
+
+
+def _mount_method_accepts(
+    mounted_type: type[Any],
+    method_name: str | None,
+    accepted_type_name: str,
+    *,
+    shape: str,
+) -> bool:
+    """Whether some overload of ``method_name`` takes exactly the engine's arguments.
+
+    ``shape`` is ``"child"`` (the child alone), ``"index"`` (an index, then the
+    child) or ``"anchor"`` (a sibling anchor, then the child).
+    """
+    if method_name is None:
+        return False
+    for overload in _mount_method_overloads(mounted_type, method_name):
+        required = [parameter for parameter in overload if parameter.default_source is None]
+        if shape == "child":
+            if len(required) == 1 and _mount_param_accepts(required[0], accepted_type_name):
+                return True
+        elif len(required) == 2 and _mount_param_accepts(required[1], accepted_type_name):
+            first = required[0]
+            if shape == "anchor" and _mount_param_accepts(first, accepted_type_name):
+                return True
+            if shape == "index" and (
+                first.name in {"index", "position", "pos"}
+                or (first.annotation_source or "").split(".")[-1] == "int"
+            ):
+                return True
+    return False
+
+
+def _mount_method_overloads(
+    mounted_type: type[Any],
+    method_name: str,
+) -> list[tuple[DiscoveredParameter, ...]]:
+    for owner in mounted_type.__mro__:
+        if method_name not in vars(owner):
+            continue
+        if getattr(owner, "__module__", "").startswith("PySide6."):
+            class_node = _find_stub_class(owner.__module__, owner.__name__)
+            if class_node is None:
+                return []
+            return [
+                _ast_method_parameters_to_discovered(node.args)
+                for node in class_node.body
+                if isinstance(node, ast.FunctionDef) and node.name == method_name
+            ]
+        try:
+            signature = inspect.signature(vars(owner)[method_name])
+        except (TypeError, ValueError):
+            return []
+        return [_signature_method_parameters_to_discovered(signature)]
+    return []
+
+
+def _mount_param_accepts(parameter: DiscoveredParameter, accepted_type_name: str) -> bool:
+    annotation = parameter.annotation_source
+    if annotation is None or annotation in {"Any", "object", "typing.Any"}:
+        return True
+    return accepted_type_name.split(".")[-1] in annotation
 
 
 def _extract_pyside6_named_methods(
