@@ -11,6 +11,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from dataclasses import dataclass, field
 from typing import Any, Iterator
 
 import pytest
@@ -428,3 +429,113 @@ def test_eng4_placeholder_keyed_default_is_omitted_from_the_call(default_repr: s
     node = engine.mount(E("Host", "host", E("Child", "child")))
     (child_node,) = node.child_nodes
     assert node.mountable.calls == [(child_node.mountable, "default-corner")]
+
+
+# ===================================================================== ENG-7
+
+
+def test_eng7_tk_checkbutton_rerender_restores_rejected_user_toggle(tk: Any, tk_root: Any) -> None:
+    def tree() -> UIElement:
+        return E("tkinter_Frame", "f", E("ttk_Checkbutton", "check", text="on", checked=False), master=tk_root)
+
+    node = tk.mount(tree())
+    (check,) = node.widget.pack_slaves()
+    check.invoke()
+    assert check.get_checked() is True
+    tk.update(node, tree())
+    assert check.get_checked() is False
+
+
+def test_eng7_tk_entry_rerender_restores_rejected_user_text(tk: Any, tk_root: Any) -> None:
+    def tree() -> UIElement:
+        return E("tkinter_Frame", "f", E("ttk_Entry", "entry", text="12"), master=tk_root)
+
+    node = tk.mount(tree())
+    (entry,) = node.widget.pack_slaves()
+    entry.insert("end", "x")
+    tk.update(node, tree())
+    assert entry.get() == "12"
+
+
+@dataclass
+class _ValueBox:
+    value: int = 0
+    label: str = ""
+    sets: list[tuple[str, object]] = field(default_factory=list)
+
+    def set_value(self, value: int) -> None:
+        self.sets.append(("value", value))
+        self.value = value
+
+    def get_value(self) -> int:
+        return self.value
+
+    def set_label(self, value: str) -> None:
+        self.sets.append(("label", value))
+        self.label = value
+
+    def get_label(self) -> str:
+        return self.label
+
+
+def _value_box_specs() -> dict[str, Any]:
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import AccessorKind, ChildPolicy, PropMode, TypeRef, UiPropSpec, UiWidgetSpec
+
+    def prop(name: str, getter_kind: AccessorKind) -> UiPropSpec:
+        return UiPropSpec(
+            name=name,
+            annotation=TypeRef("object"),
+            mode=PropMode.CREATE_UPDATE,
+            setter_kind=AccessorKind.METHOD,
+            setter_name=f"set_{name}",
+            getter_kind=getter_kind,
+            getter_name=f"get_{name}",
+        )
+
+    return {
+        "ValueBox": UiWidgetSpec(
+            kind="ValueBox",
+            mounted_type_name=f"{__name__}._ValueBox",
+            constructor_params=frozendict(),
+            props=frozendict({"value": prop("value", AccessorKind.METHOD), "label": prop("label", AccessorKind.METHOD)}),
+            methods=frozendict(),
+            child_policy=ChildPolicy.NONE,
+        )
+    }
+
+
+def _read_method_getter(mountable: object, spec: Any, name: str) -> object:
+    return getattr(mountable, spec.props[name].getter_name)()
+
+
+def test_eng7_value_props_are_compared_against_the_live_getter() -> None:
+    engine = MountableEngine(_value_box_specs(), read_current_prop_value=_read_method_getter)
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == []
+
+    box.value = 5  # the user edits the widget; the app keeps value=1
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == [("value", 1)]
+    assert box.value == 1
+
+
+def test_eng7_is_value_prop_hook_limits_live_comparison() -> None:
+    engine = MountableEngine(
+        _value_box_specs(),
+        read_current_prop_value=_read_method_getter,
+        is_value_prop=lambda _mountable, _spec, prop: prop.name == "value",
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+    box.value = 5
+    box.label = "edited"
+    engine.update(node, E("ValueBox", "box", value=1, label="a"))
+    assert box.sets == [("value", 1)]
+    assert box.label == "edited"

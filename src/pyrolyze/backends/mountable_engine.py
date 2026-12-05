@@ -96,8 +96,17 @@ class MountableEngine:
         capture_placement: Callable[[object], object | None] | None = None,
         restore_placement: Callable[[object, object | None], None] | None = None,
         dispose_mountable: Callable[[object], None] | None = None,
+        is_value_prop: Callable[[object, UiWidgetSpec, UiPropSpec], bool] | None = None,
     ):
+        """``is_value_prop`` says which props hold a value the user can change in
+        the widget. For those, an update whose prop equals the last applied value
+        still re-applies it when the live getter (``read_current_prop_value``)
+        disagrees, so a rejected or clamped user edit is reverted. The default
+        treats props read through an adapter method or Python property
+        (``AccessorKind.METHOD`` / ``PYTHON_PROPERTY`` getters) as value props.
+        """
         self._mountable_specs = mountable_specs
+        self._is_value_prop = is_value_prop or _default_is_value_prop
         self._mountable_types: dict[str, type[object]] = {}
         self._read_current_prop_value = read_current_prop_value
         self._connect_event_signal = connect_event_signal
@@ -181,7 +190,9 @@ class MountableEngine:
                 raise ValueError(f"readonly prop {name!r} may not be updated")
             if prop.mode is PropMode.CREATE_ONLY:
                 continue
-            if next_effective.get(name, MISSING) == value:
+            if next_effective.get(name, MISSING) == value and not self._live_value_differs(
+                node.mountable, spec, prop, value
+            ):
                 continue
             next_effective[name] = value
             changed_props[name] = value
@@ -216,6 +227,29 @@ class MountableEngine:
         node.spec = spec
         node.effective_props = next_effective
         return node
+
+    def _live_value_differs(
+        self,
+        mountable: object,
+        spec: UiWidgetSpec,
+        prop: UiPropSpec,
+        value: Any,
+    ) -> bool:
+        if self._read_current_prop_value is None:
+            return False
+        if prop.getter_kind is None or prop.setter_kind is None:
+            return False
+        if prop.mode not in {PropMode.CREATE_UPDATE, PropMode.UPDATE_ONLY}:
+            return False
+        if not self._is_value_prop(mountable, spec, prop):
+            return False
+        live = self._read_current_prop_value(mountable, spec, prop.name)
+        if live is MISSING:
+            return False
+        try:
+            return not bool(live == value)
+        except Exception:
+            return True
 
     def _mount_node(
         self,
@@ -1254,6 +1288,10 @@ class MountableEngine:
             return None
         self._mountable_types[expr] = resolved
         return resolved
+
+
+def _default_is_value_prop(_mountable: object, _spec: UiWidgetSpec, prop: UiPropSpec) -> bool:
+    return prop.getter_kind in {AccessorKind.METHOD, AccessorKind.PYTHON_PROPERTY}
 
 
 def _method_backed_source_props(spec: UiWidgetSpec) -> set[str]:
