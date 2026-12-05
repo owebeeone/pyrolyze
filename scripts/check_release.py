@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+import zipfile
 
 BUILD_PYTHON = "3.12"
 PYTHONS = ('3.12', '3.13', '3.14')
@@ -68,6 +69,9 @@ def main() -> None:
     shutil.rmtree(DIST, ignore_errors=True)
     run(uv_run(BUILD_PYTHON, ["build==1.6.1"]) + ["-m", "build", "--outdir", str(DIST)])
     wheel, sdist = artifact("*.whl"), artifact("*.tar.gz")
+    with zipfile.ZipFile(wheel) as archive:
+        if "pyrolyze/py.typed" not in archive.namelist():
+            raise SystemExit(f"{wheel} does not ship the pyrolyze/py.typed marker")
     run(uv_run(BUILD_PYTHON, ["twine==7.0.0"]) + ["-m", "twine", "check", "--strict", wheel, sdist])
     for python in PYTHONS:
         run(uv_run(python, [wheel, *TEST_REQUIREMENTS]) + ["-m", "pytest", "-q", "-p", "no:cacheprovider"])
