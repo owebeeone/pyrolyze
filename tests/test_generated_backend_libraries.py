@@ -110,8 +110,10 @@ def test_generated_backend_libraries_import() -> None:
     assert qpush_button_spec.events["on_clicked"].signal_name == "clicked"
 
     qspin_box_spec = pyside6_module.PySide6UiLibrary.WIDGET_SPECS["QSpinBox"]
-    assert qspin_box_spec.methods["setRange"].source_props == ("minimum", "maximum")
-    assert qspin_box_spec.methods["setRange"].constructor_equivalent is True
+    # QT-5: setRange takes its own range_min/range_max props so minimum and
+    # maximum are applied before value.
+    assert qspin_box_spec.methods["setRange"].source_props == ("range_min", "range_max")
+    assert qspin_box_spec.methods["setRange"].constructor_equivalent is False
 
     assert "QWidget" in pyside6_module.PySide6UiLibrary.WIDGET_SPECS
     assert "QLayout" in pyside6_module.PySide6UiLibrary.WIDGET_SPECS

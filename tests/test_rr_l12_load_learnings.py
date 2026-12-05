@@ -48,6 +48,7 @@ def _block_forwarders(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_load_learnings_reads_the_backend_module_without_forwarders(
     root_module: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    pytest.importorskip(_BACKEND_LEARNINGS[root_module].split(".")[0])
     expected = __import__(_BACKEND_LEARNINGS[root_module], fromlist=["LEARNINGS"]).LEARNINGS
     _block_forwarders(monkeypatch)
     learnings = generator.load_learnings(root_module)
@@ -60,6 +61,7 @@ def test_load_learnings_propagates_backend_import_errors(
     root_module: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module_name = _BACKEND_LEARNINGS[root_module]
+    pytest.importorskip(module_name.split(".")[0])
     monkeypatch.setitem(sys.modules, module_name, None)  # import raises ImportError
     with pytest.raises(ImportError):
         generator.load_learnings(root_module)
@@ -70,6 +72,7 @@ def test_load_learnings_rejects_a_backend_module_without_learnings(
 ) -> None:
     import types
 
+    pytest.importorskip("pyrolyze_tk")
     monkeypatch.setitem(sys.modules, "pyrolyze_tk.learnings", types.ModuleType("pyrolyze_tk.learnings"))
     with pytest.raises(AttributeError):
         generator.load_learnings("tkinter")

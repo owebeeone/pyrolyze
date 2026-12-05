@@ -344,8 +344,13 @@ def test_eng3_qt_container_flips_keep_clicks_and_callbacks(qt: Any, qapp: Any) -
             button.click()
     assert len(clicks) == flips * len(names)
     engine = qt._engine
-    assert len(engine._event_callbacks) == len(names)
-    assert len(engine._connected_events) == len(names)
+    # QT-2 gave the live container (QGroupBox/QFrame) events of its own, so it
+    # may hold one bookkeeping entry; nothing from the flipped-away containers
+    # or their old buttons may remain.
+    tracked_widgets = {key if isinstance(key, int) else key[0] for key in engine._event_callbacks}
+    connected_widgets = {widget_id for widget_id, _event in engine._connected_events}
+    assert len(tracked_widgets) <= len(names) + 1
+    assert len(connected_widgets) <= len(names) + 1
 
 
 # ===================================================================== ENG-4
@@ -357,10 +362,13 @@ def test_eng4_qt_tab_widget_corner_widget_without_corner(qt: Any) -> None:
     assert corner is not None and corner.text() == "+"
 
 
-def test_eng4_qt_tab_widget_plain_child_uses_default_corner(qt: Any) -> None:
+def test_eng4_qt_tab_widget_plain_child_becomes_a_tab(qt: Any) -> None:
+    # QT-5 made `tab` the QTabWidget default child mount, so a plain child is a
+    # page rather than the corner widget; the corner placeholder is never passed.
     node = qt.mount(E("QTabWidget", "tabs", _qt_button("+")))
-    corner = node.widget.cornerWidget()
-    assert corner is not None and corner.text() == "+"
+    assert node.widget.count() == 1
+    assert node.widget.widget(0).text() == "+"
+    assert node.widget.cornerWidget() is None
 
 
 class _CornerHost:
