@@ -22,7 +22,7 @@ from pyrolyze.backends.model import (
     UiPropLearning,
     UiWidgetLearning,
 )
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
 from pyrolyze_tools.generate_semantic_library import (
     DiscoveredMountPoint,

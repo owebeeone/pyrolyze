@@ -13,8 +13,8 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QFormLayout, QMainWindow
 
 from pyrolyze.api import MISSING, MountDirective, UIElement
 from pyrolyze.backends.model import ChildPolicy, FillPolicy, MethodMode, TypeRef, UiMethodSpec, UiParamSpec, UiPropSpec, UiWidgetSpec
-from pyrolyze.backends.pyside6.engine import MountedWidgetNode, PySide6WidgetEngine, WidgetNodeKey
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.engine import MountedWidgetNode, PySide6WidgetEngine, WidgetNodeKey
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
 
 @pytest.fixture(scope="module")

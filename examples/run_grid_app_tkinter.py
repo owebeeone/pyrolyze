@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrolyze.compiler import load_transformed_namespace
-from pyrolyze.pyrolyze_native_tkinter import create_host, reconcile_window_content
+from pyrolyze_tk.native_host import create_host, reconcile_window_content
 from pyrolyze.runtime import RenderContext, dirtyof
 
 

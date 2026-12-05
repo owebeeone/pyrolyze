@@ -2,7 +2,7 @@
 from tkinter import StringVar
 
 from pyrolyze.api import keyed, mount, pyrolyze, use_state
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
+from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
 
 def _coerce_count(raw_value: str) -> int:

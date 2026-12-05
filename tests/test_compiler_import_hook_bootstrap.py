@@ -18,7 +18,7 @@ def test_subprocess_import_generated_library_without_pth_via_dash_c() -> None:
     code = f"""
 import sys
 sys.path.insert(0, {str(src)!r})
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 assert PySide6UiLibrary.__name__ == "PySide6UiLibrary"
 print("ok")
 """
@@ -38,7 +38,7 @@ def test_subprocess_run_py_script(tmp_path: Path) -> None:
     script.write_text(
         f"""import sys
 sys.path.insert(0, {str(src)!r})
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 assert PySide6UiLibrary.__name__ == "PySide6UiLibrary"
 print("ok")
 """,

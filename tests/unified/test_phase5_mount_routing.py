@@ -14,10 +14,10 @@ from pyrolyze.api import (
     UIElement,
     mount_key,
 )
-from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
+from pyrolyze_dearpygui.generated_library import DearPyGuiUiLibrary
 from pyrolyze.backends.mountable_engine import MountableEngine
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
+from pyrolyze_tk.generated_library import TkinterUiLibrary
 from pyrolyze.unified import mount_keys
 
 

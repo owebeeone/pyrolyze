@@ -19,7 +19,7 @@ from pyrolyze.backends.model import (
     UiPropSpec,
     UiWidgetSpec,
 )
-from pyrolyze.backends.tkinter.engine import MountedWidgetNode, TkinterWidgetEngine, WidgetNodeKey
+from pyrolyze_tk.engine import MountedWidgetNode, TkinterWidgetEngine, WidgetNodeKey
 from pyrolyze.pyrolyze_tkinter import _create_tk_root
 
 

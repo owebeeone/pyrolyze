@@ -46,7 +46,7 @@ def tk_root() -> Generator[Any, None, None]:
 @pytest.fixture
 def recording_dpg_host() -> Generator[Any, None, None]:
     """In-memory DearPyGui host for mount tests without a live viewport."""
-    from pyrolyze.backends.dearpygui.host import RecordingDpgHost, dpg_host_reset, dpg_host_token
+    from pyrolyze_dearpygui.host import RecordingDpgHost, dpg_host_reset, dpg_host_token
 
     host = RecordingDpgHost()
     token = dpg_host_token(host)

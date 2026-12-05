@@ -8,28 +8,24 @@ clear which UI-interface families currently exist in the repository.
 
 ## Short answer
 
-The common UI-interface name in this repository is:
+There is no shared "common" UI-interface class: the semantic v1 helpers
+(`section`, `row`, `button`, ...) are plain functions in `pyrolyze.ui`.
 
-- `CoreUiLibrary`
+Today there are four relevant UI-interface or backend-library families:
 
-Today there are five relevant UI-interface or backend-library families:
-
-- `CoreUiLibrary`
-  - shared semantic/common surface
-  - shipped under `src/pyrolyze/backends/common/`
 - `PySide6UiLibrary`
   - generated native PySide6 surface
-  - shipped under `src/pyrolyze/backends/pyside6/`
+  - shipped in the `pyrolyze-qt6` distribution as `pyrolyze_qt6.generated_library`
 - `TkinterUiLibrary`
   - generated native tkinter surface
-  - shipped under `src/pyrolyze/backends/tkinter/`
+  - shipped in the `pyrolyze-tk` distribution as `pyrolyze_tk.generated_library`
 - **DearPyGui**
-  - checked-in generated mount/widget spec catalog under
-    `src/pyrolyze/backends/dearpygui/`, plus author helpers in
-    `author_ui.py` (`DearPyGuiC` / `DearPyGuiUiLibrary` naming as in that module)
-  - runtime adapter: `src/pyrolyze/pyrolyze_dearpygui.py` (semantic v1 kinds
+  - checked-in generated mount/widget spec catalog in the `pyrolyze-dearpygui`
+    distribution (`pyrolyze_dearpygui.generated_library`), plus author helpers in
+    `pyrolyze_dearpygui.author_ui` (`DearPyGuiC` / `DearPyGuiUiLibrary` naming
+    as in that module)
+  - runtime adapter: `pyrolyze_dearpygui.legacy_host` (semantic v1 kinds
     such as `section` / `row`, like Qt/Tk)
-  - optional third-party dependency (`dearpygui`; package extra `dpg`)
 - `HydoUiLibrary`
   - testing-only fake toolkit surface
   - not currently shipped as a real backend package
@@ -41,18 +37,18 @@ Schema types:
 
 - [src/pyrolyze/backends/model.py](../../src/pyrolyze/backends/model.py)
 
-Shipped backend UI interfaces:
+Backend UI interfaces (each in its own distribution, not in core):
 
-- [src/pyrolyze/backends/common/generated_library.py](../../src/pyrolyze/backends/common/generated_library.py)
-- [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
-- [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
-- [src/pyrolyze/backends/dearpygui/generated_library.py](../../src/pyrolyze/backends/dearpygui/generated_library.py)
-- [src/pyrolyze/backends/dearpygui/author_ui.py](../../src/pyrolyze/backends/dearpygui/author_ui.py)
+- `pyrolyze_qt6.generated_library` (`pyrolyze-qt6`)
+- `pyrolyze_tk.generated_library` (`pyrolyze-tk`)
+- `pyrolyze_dearpygui.generated_library` and `pyrolyze_dearpygui.author_ui`
+  (`pyrolyze-dearpygui`)
 
 Testing-only fake toolkit:
 
 - [src/pyrolyze/testing/hydo.py](../../src/pyrolyze/testing/hydo.py)
-- [scratch/generated_hydo_library.py](../../scratch/generated_hydo_library.py)
+- [pyrolyze_tools/generate_hydo_library.py](../../pyrolyze_tools/generate_hydo_library.py)
+  (generates `HydoUiLibrary`; nothing generated is checked in)
 
 Related generation docs:
 
@@ -85,7 +81,7 @@ The intended meaning is:
 
 - `UiInterface.name`
   - human-readable library/interface name
-  - examples: `CoreUiLibrary`, `PySide6UiLibrary`
+  - examples: `PySide6UiLibrary`, `TkinterUiLibrary`
 - `UiInterface.owner`
   - the class that owns the interface
   - usually set by `@ui_interface`
@@ -96,7 +92,7 @@ The intended meaning is:
 
 - `UiInterfaceEntry.public_name`
   - the public authored name
-  - examples: `button`, `CQPushButton`
+  - examples: `CQPushButton`, `CButton`
 - `UiInterfaceEntry.kind`
   - the emitted/native kind string that downstream runtime and backend code
     resolve
@@ -112,7 +108,7 @@ The result is a class that provides:
 - `UI_INTERFACE`
   - structured manifest for compiler/runtime use
 - public component methods or functions
-  - examples: `CoreUiLibrary.button`, `PySide6UiLibrary.CQPushButton`
+  - examples: `PySide6UiLibrary.CQPushButton`, `TkinterUiLibrary.CButton`
 
 Those public callables are the authored entry points, while `UI_INTERFACE`
 provides the explicit schema that tools and runtime code can inspect.
@@ -120,31 +116,11 @@ provides the explicit schema that tools and runtime code can inspect.
 
 ## Current interface families
 
-### `CoreUiLibrary`
-
-Location:
-
-- [src/pyrolyze/backends/common/generated_library.py](../../src/pyrolyze/backends/common/generated_library.py)
-
-Purpose:
-
-- provide the common semantic/frozen surface:
-  - `section`
-  - `row`
-  - `badge`
-  - `button`
-  - `text_field`
-  - `toggle`
-  - `select_field`
-
-This is the “common one” now living under `backends/`.
-
-
 ### `PySide6UiLibrary`
 
 Location:
 
-- [src/pyrolyze/backends/pyside6/generated_library.py](../../src/pyrolyze/backends/pyside6/generated_library.py)
+- `pyrolyze_qt6.generated_library` in the `pyrolyze-qt6` distribution
 
 Purpose:
 
@@ -159,7 +135,7 @@ Purpose:
 
 Location:
 
-- [src/pyrolyze/backends/tkinter/generated_library.py](../../src/pyrolyze/backends/tkinter/generated_library.py)
+- `pyrolyze_tk.generated_library` in the `pyrolyze-tk` distribution
 
 Purpose:
 
@@ -173,22 +149,23 @@ Purpose:
 
 ### DearPyGui
 
-Locations:
+Locations (all in the `pyrolyze-dearpygui` distribution):
 
-- [src/pyrolyze/backends/dearpygui/generated_library.py](../../src/pyrolyze/backends/dearpygui/generated_library.py)
+- `pyrolyze_dearpygui.generated_library`
   — large checked-in generated catalog of `UiWidgetSpec` / mount metadata for
-  DearPyGui factory items (regenerate via `pyrolyze_tools/generate_dearpygui_library.py`).
-- [src/pyrolyze/backends/dearpygui/author_ui.py](../../src/pyrolyze/backends/dearpygui/author_ui.py)
+  DearPyGui factory items.
+- `pyrolyze_dearpygui.author_ui`
   — typed `UIElement` emitters for common DearPyGui kinds used in examples.
-- [src/pyrolyze/backends/dearpygui/learnings.py](../../src/pyrolyze/backends/dearpygui/learnings.py)
+- `pyrolyze_dearpygui.learnings`
   — hand-maintained overlay for generation, analogous to other backends.
 
 Purpose:
 
 - Unlike `PySide6UiLibrary` / `TkinterUiLibrary`, the checked-in DearPyGui
   artifact is primarily spec-oriented; author-facing convenience lives in
-  `author_ui.py` and in native-kind examples (see `examples/grid_app_dearpygui.py`).
-- The `pyrolyze_dearpygui` adapter still consumes the same **semantic v1**
+  `author_ui.py` and in native-kind examples (see `examples/grid_app_dearpygui.py`
+  in `pyrolyze-dearpygui`).
+- The `pyrolyze_dearpygui.legacy_host` adapter still consumes the same **semantic v1**
   `UIElement` kinds as the other first-party backends for the main grid example.
 
 
@@ -203,12 +180,13 @@ Current status:
 Current locations:
 
 - [src/pyrolyze/testing/hydo.py](../../src/pyrolyze/testing/hydo.py)
-- [scratch/generated_hydo_library.py](../../scratch/generated_hydo_library.py)
+- [pyrolyze_tools/generate_hydo_library.py](../../pyrolyze_tools/generate_hydo_library.py)
+  (generates `HydoUiLibrary`; nothing generated is checked in)
 
 So the repository currently has:
 
-- shipped backend trees under `src/pyrolyze/backends/` for common, PySide6,
-  tkinter, and DearPyGui (the latter with an optional runtime dependency)
+- backend UI interfaces for PySide6, tkinter and DearPyGui, each shipped in
+  its own distribution (`pyrolyze-qt6`, `pyrolyze-tk`, `pyrolyze-dearpygui`)
 - one testing-only UI interface (`Hydo`) for fake-platform verification
 
 
@@ -289,10 +267,10 @@ Current regression coverage:
 
 - [tests/test_generated_backend_libraries.py](../../tests/test_generated_backend_libraries.py)
 
-That test verifies that `CoreUiLibrary`, `PySide6UiLibrary`, and
+That test verifies that `PySide6UiLibrary` and
 `TkinterUiLibrary` import cleanly and expose real `UiInterface` manifests.
 
-DearPyGui is covered separately (for example
-`tests/test_dearpygui_generated_library.py` and
-`tests/test_pyrolyze_native_dearpygui.py`) because its checked-in artifact is
+DearPyGui is covered separately in the `pyrolyze-dearpygui` repository (for
+example `tests/test_dearpygui_generated_library.py` and
+`tests/test_pyrolyze_native_dearpygui.py` there) because its checked-in artifact is
 not the same `UiLibrary` class shape as PySide6/tkinter.

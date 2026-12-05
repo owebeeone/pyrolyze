@@ -14,9 +14,9 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QLayoutItem
 
 from pyrolyze.backends.model import MountState
 from pyrolyze.backends.mounts import MountedRef
-from pyrolyze.backends.pyside6.box_layout import reconcile_box_layout_children
-from pyrolyze.backends.pyside6.engine import PySide6WidgetEngine
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+from pyrolyze_qt6.box_layout import reconcile_box_layout_children
+from pyrolyze_qt6.engine import PySide6WidgetEngine
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
 
 class _CountingBoxLayout(QBoxLayout):

@@ -11,16 +11,14 @@ from collections.abc import Callable
 import pytest
 
 from pyrolyze.api import UIElement
-from pyrolyze.backends.dearpygui.host import RecordingDpgHost
-from pyrolyze.backends.dearpygui.generated_library import DearPyGuiUiLibrary
+from pyrolyze_dearpygui.host import RecordingDpgHost
+from pyrolyze_dearpygui.generated_library import DearPyGuiUiLibrary
 from pyrolyze.backends.mountable_engine import MountableEngine
-from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
-from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
-from pyrolyze.unified import (
-    DpgUnifiedNativeLibrary,
-    QtUnifiedNativeLibrary,
-    TkUnifiedNativeLibrary,
-)
+from pyrolyze_qt6.generated_library import PySide6UiLibrary
+from pyrolyze_tk.generated_library import TkinterUiLibrary
+from pyrolyze_dearpygui.unified import DpgUnifiedNativeLibrary
+from pyrolyze_qt6.unified import QtUnifiedNativeLibrary
+from pyrolyze_tk.unified import TkUnifiedNativeLibrary
 
 
 @pytest.mark.parametrize(

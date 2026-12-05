@@ -7,11 +7,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame
 
 from pyrolyze.api import UIElement
+from pyrolyze_dearpygui.unified import DpgUnifiedNativeLibrary
+from pyrolyze_qt6.unified import QtUnifiedNativeLibrary
+from pyrolyze_tk.unified import TkUnifiedNativeLibrary
 from pyrolyze.unified import (
     PYROLYZE_UNIFIED_BACKEND_ENV,
-    DpgUnifiedNativeLibrary,
-    QtUnifiedNativeLibrary,
-    TkUnifiedNativeLibrary,
     UnifiedNativeLibrary,
     get_unified_native_library,
 )
@@ -57,22 +57,22 @@ def test_default_backend_is_qt_when_env_unset(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_qt_native_library_type() -> None:
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
     lib = QtUnifiedNativeLibrary()
     assert lib.native_library_type is PySide6UiLibrary
 
 
 def test_qt_mounts_delegates_to_ui_library() -> None:
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary
 
     lib = QtUnifiedNativeLibrary()
     assert lib.mounts is PySide6UiLibrary.mounts
 
 
 def test_qt_ux_alias_exposes_generated_structural_component_refs() -> None:
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary
-    from pyrolyze.unified.qt import QtUx
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary
+    from pyrolyze_qt6.unified import QtUx
 
     assert QtUx is QtUnifiedNativeLibrary
     assert QtUnifiedNativeLibrary.CQMainWindow == PySide6UiLibrary.CQMainWindow
@@ -81,7 +81,7 @@ def test_qt_ux_alias_exposes_generated_structural_component_refs() -> None:
 
 
 def test_tk_mounts_delegates_to_ui_library() -> None:
-    from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary
+    from pyrolyze_tk.generated_library import TkinterUiLibrary
 
     lib = TkUnifiedNativeLibrary()
     assert lib.mounts is TkinterUiLibrary.mounts

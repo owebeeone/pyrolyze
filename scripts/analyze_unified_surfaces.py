@@ -15,24 +15,27 @@ import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "src"
 OUT = REPO_ROOT / "dev-docs" / "widget-reconcile" / "surface_analysis.json"
-DPG_GEN = REPO_ROOT / "src" / "pyrolyze" / "backends" / "dearpygui" / "generated_library.py"
-DPG_ITEMS = REPO_ROOT / "src" / "pyrolyze" / "backends" / "dearpygui" / "items.py"
+
+
+def _dearpygui_factories(module_file: str) -> set[str]:
+    """Scan a module of the installed ``pyrolyze_dearpygui`` package."""
+    text = files("pyrolyze_dearpygui").joinpath(module_file).read_text(encoding="utf-8")
+    return set(re.findall(r'FACTORY = "(add_[a-z0-9_]+)"', text))
 
 
 def _factories_from_generated_dpg() -> set[str]:
-    text = DPG_GEN.read_text(encoding="utf-8")
-    return set(re.findall(r'FACTORY = "(add_[a-z0-9_]+)"', text))
+    return _dearpygui_factories("generated_library.py")
 
 
 def _factories_from_items_py() -> set[str]:
-    text = DPG_ITEMS.read_text(encoding="utf-8")
-    return set(re.findall(r'FACTORY = "(add_[a-z0-9_]+)"', text))
+    return _dearpygui_factories("items.py")
 
 
 def _mount_selector_names(ns: Any) -> list[str]:
@@ -68,8 +71,8 @@ def _summarize_widget_spec(spec: Any) -> dict[str, Any]:
 
 def main() -> None:
     sys.path.insert(0, str(SRC))
-    from pyrolyze.backends.pyside6.generated_library import PySide6UiLibrary as Qt
-    from pyrolyze.backends.tkinter.generated_library import TkinterUiLibrary as Tk
+    from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+    from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
     dpg_gen = _factories_from_generated_dpg()
     dpg_items = _factories_from_items_py()
@@ -172,7 +175,7 @@ def main() -> None:
     }
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Wrote {OUT.relative_to(REPO_ROOT)}", file=sys.stderr)
 
 
