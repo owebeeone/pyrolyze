@@ -104,6 +104,11 @@ class UiEventSpec:
     name: str
     signal_name: str
     payload_policy: EventPayloadPolicy = EventPayloadPolicy.NONE
+    # Type expressions of the arguments the handler receives; empty means untyped.
+    arg_types: tuple[str, ...] = ()
+    # No-argument accessors walked from the widget to the object that owns the
+    # signal, for example ``("selectionModel",)``; empty means the widget itself.
+    source_path: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +225,9 @@ class UiMethodLearning:
 class UiEventLearning:
     signal_name: str
     payload_policy: EventPayloadPolicy = EventPayloadPolicy.NONE
+    # See ``UiEventSpec.arg_types`` and ``UiEventSpec.source_path``.
+    arg_types: tuple[str, ...] = ()
+    source_path: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

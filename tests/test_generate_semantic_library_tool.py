@@ -799,6 +799,176 @@ def test_apply_learnings_keeps_own_events_when_the_class_cannot_be_imported() ->
     assert resolved[0].event_learnings == events
 
 
+def _widget_with_events(events: dict[str, UiEventLearning]) -> DiscoveredWidgetClass:
+    return DiscoveredWidgetClass(
+        module_name="PySide6.QtWidgets",
+        class_name="QTableView",
+        public_name="CQTableView",
+        parameters=(),
+        event_learnings=frozendict(events),
+    )
+
+
+def test_event_arg_types_type_the_handler_annotation() -> None:
+    source = generate_library_source(
+        "PySide6",
+        [
+            _widget_with_events(
+                {
+                    "on_doubleClicked": UiEventLearning(
+                        signal_name="doubleClicked",
+                        payload_policy=EventPayloadPolicy.FIRST_ARG,
+                        arg_types=("PySide6.QtCore.QModelIndex",),
+                    ),
+                    "on_rangeMoved": UiEventLearning(
+                        signal_name="rangeMoved",
+                        payload_policy=EventPayloadPolicy.ALL_ARGS,
+                        arg_types=("int", "int"),
+                    ),
+                    "on_pressed": UiEventLearning(
+                        signal_name="pressed",
+                        payload_policy=EventPayloadPolicy.FIRST_ARG,
+                    ),
+                    "on_untypedMany": UiEventLearning(
+                        signal_name="untypedMany",
+                        payload_policy=EventPayloadPolicy.ALL_ARGS,
+                    ),
+                    "on_released": UiEventLearning(signal_name="released"),
+                }
+            )
+        ],
+    )
+
+    assert (
+        "on_doubleClicked: PyrolyzeHandler[[PySide6.QtCore.QModelIndex], None] | MissingType = MISSING"
+        in source
+    )
+    assert "on_rangeMoved: PyrolyzeHandler[[int, int], None] | MissingType = MISSING" in source
+    # Empty arg_types keeps today's annotations.
+    assert "on_pressed: PyrolyzeHandler[[Any], None] | MissingType = MISSING" in source
+    assert "on_untypedMany: PyrolyzeHandler[..., None] | MissingType = MISSING" in source
+    assert "on_released: PyrolyzeHandler[[], None] | MissingType = MISSING" in source
+
+
+def test_event_arg_types_and_source_path_render_into_the_event_spec() -> None:
+    source = generate_library_source(
+        "PySide6",
+        [
+            _widget_with_events(
+                {
+                    "on_currentRowChanged": UiEventLearning(
+                        signal_name="currentRowChanged",
+                        payload_policy=EventPayloadPolicy.ALL_ARGS,
+                        arg_types=("PySide6.QtCore.QModelIndex", "PySide6.QtCore.QModelIndex"),
+                        source_path=("selectionModel",),
+                    ),
+                    "on_pressed": UiEventLearning(
+                        signal_name="pressed",
+                        payload_policy=EventPayloadPolicy.FIRST_ARG,
+                    ),
+                }
+            )
+        ],
+    )
+
+    assert (
+        '                "on_currentRowChanged": UiEventSpec(\n'
+        '                    name="on_currentRowChanged",\n'
+        '                    signal_name="currentRowChanged",\n'
+        "                    payload_policy=EventPayloadPolicy.ALL_ARGS,\n"
+        '                    arg_types=("PySide6.QtCore.QModelIndex", "PySide6.QtCore.QModelIndex"),\n'
+        '                    source_path=("selectionModel",),\n'
+        "                ),\n"
+    ) in source
+    # Empty fields are left out, so untouched events render as before.
+    assert (
+        '                "on_pressed": UiEventSpec(\n'
+        '                    name="on_pressed",\n'
+        '                    signal_name="pressed",\n'
+        "                    payload_policy=EventPayloadPolicy.FIRST_ARG,\n"
+        "                ),\n"
+    ) in source
+
+
+def test_grouped_library_carries_typed_events_into_specs_and_facade_stub(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_fake_widget_package(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    widgets = apply_learnings(
+        discover_widget_classes("fakewidgets", widget_base_specs=("fakewidgets.base:WidgetBase",)),
+        {
+            "fakewidgets.widgets:AlphaWidget": UiWidgetLearning(
+                event_learnings=frozendict(
+                    {
+                        "on_moved": UiEventLearning(
+                            signal_name="moved",
+                            payload_policy=EventPayloadPolicy.ALL_ARGS,
+                            arg_types=("int", "str"),
+                            source_path=("model", "selection"),
+                        )
+                    }
+                )
+            )
+        },
+    )
+    package_name = "grouped_typed_events_fixture"
+    output = tmp_path / package_name
+    write_grouped_library(
+        "fakewidgets",
+        widgets,
+        families={widget.public_name: "controls" for widget in widgets},
+        maximum_kinds=2,
+        output_dir=output,
+    )
+    index = importlib.import_module(f"{package_name}.index")
+    alpha = index.ENTRIES["AlphaWidget"]
+    library = getattr(importlib.import_module(f"{package_name}.{alpha.module_name}"), alpha.class_name)
+    event = library.WIDGET_SPECS["AlphaWidget"].events["on_moved"]
+
+    assert event.arg_types == ("int", "str")
+    assert event.source_path == ("model", "selection")
+    assert "on_moved: PyrolyzeHandler[[int, str], None] | MissingType = MISSING" in (
+        output / "facade.pyi"
+    ).read_text()
+
+
+def test_generate_pyside6_learnings_source_renders_event_arg_types_and_source_path() -> None:
+    source = generate_pyside6_learnings_source(
+        frozendict(
+            {
+                "QTableView": UiWidgetLearning(
+                    event_learnings=frozendict(
+                        {
+                            "on_currentRowChanged": UiEventLearning(
+                                signal_name="currentRowChanged",
+                                payload_policy=EventPayloadPolicy.ALL_ARGS,
+                                arg_types=("PySide6.QtCore.QModelIndex", "PySide6.QtCore.QModelIndex"),
+                                source_path=("selectionModel",),
+                            ),
+                            "on_pressed": UiEventLearning(signal_name="pressed"),
+                        }
+                    )
+                ),
+            }
+        )
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(source, "<learnings>", "exec"), namespace)
+    events = namespace["LEARNINGS"]["QTableView"].event_learnings  # type: ignore[index]
+
+    assert events["on_currentRowChanged"] == UiEventLearning(
+        signal_name="currentRowChanged",
+        payload_policy=EventPayloadPolicy.ALL_ARGS,
+        arg_types=("PySide6.QtCore.QModelIndex", "PySide6.QtCore.QModelIndex"),
+        source_path=("selectionModel",),
+    )
+    assert events["on_pressed"] == UiEventLearning(signal_name="pressed")
+    assert "arg_types=()" not in source
+    assert "source_path=()" not in source
+
+
 def test_apply_learnings_overrides_method_source_props_and_constructor_equivalence() -> None:
     widgets = [
         DiscoveredWidgetClass(

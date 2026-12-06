@@ -741,6 +741,7 @@ def generate_pyside6_learnings_source(
                     f'                    "{event_name}": UiEventLearning(',
                     f'                        signal_name="{learning.signal_name}",',
                     f"                        payload_policy=EventPayloadPolicy.{learning.payload_policy.name},",
+                    *_render_optional_event_fields(learning, "                        "),
                     "                    ),",
                 ]
             )
@@ -1318,9 +1319,20 @@ def _render_widget_events(
                 f'                    name="{event_name}",',
                 f'                    signal_name="{learning.signal_name}",',
                 f"                    payload_policy=EventPayloadPolicy.{learning.payload_policy.name},",
+                *_render_optional_event_fields(learning, "                    "),
                 "                ),",
             ]
         )
+    return lines
+
+
+def _render_optional_event_fields(learning: UiEventLearning, indent: str) -> list[str]:
+    """Render ``arg_types`` and ``source_path`` only when set, keeping older output stable."""
+    lines: list[str] = []
+    if learning.arg_types:
+        lines.append(f"{indent}arg_types={_render_string_tuple(learning.arg_types)},")
+    if learning.source_path:
+        lines.append(f"{indent}source_path={_render_string_tuple(learning.source_path)},")
     return lines
 
 
@@ -2579,6 +2591,8 @@ def _public_parameters_for_widget(
 
 
 def _signature_annotation_for_event(learning: UiEventLearning) -> str:
+    if learning.arg_types:
+        return f"PyrolyzeHandler[[{', '.join(learning.arg_types)}], None] | MissingType"
     if learning.payload_policy is EventPayloadPolicy.NONE:
         return "PyrolyzeHandler[[], None] | MissingType"
     if learning.payload_policy is EventPayloadPolicy.FIRST_ARG:
