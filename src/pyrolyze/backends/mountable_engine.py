@@ -97,6 +97,7 @@ class MountableEngine:
         restore_placement: Callable[[object, object | None], None] | None = None,
         dispose_mountable: Callable[[object], None] | None = None,
         is_value_prop: Callable[[object, UiWidgetSpec, UiPropSpec], bool] | None = None,
+        after_event_dispatch: Callable[[object], None] | None = None,
     ):
         """``is_value_prop`` says which props hold a value the user can change in
         the widget. For those, an update whose prop equals the last applied value
@@ -104,6 +105,10 @@ class MountableEngine:
         disagrees, so a rejected or clamped user edit is reverted. The default
         treats props read through an adapter method or Python property
         (``AccessorKind.METHOD`` / ``PYTHON_PROPERTY`` getters) as value props.
+
+        ``after_event_dispatch`` is called with the mountable after an event
+        handler returns. A backend can use it to schedule
+        ``reassert_value_props`` for a handler that changed no state.
         """
         self._mountable_specs = mountable_specs
         self._is_value_prop = is_value_prop or _default_is_value_prop
@@ -113,6 +118,7 @@ class MountableEngine:
         self._capture_placement = capture_placement
         self._restore_placement = restore_placement
         self._dispose_mountable = dispose_mountable
+        self._after_event_dispatch = after_event_dispatch
         # Event bookkeeping is keyed by ``id(mountable)``; ``_event_mountables``
         # holds the mountable itself, so an id is never reused while it has
         # entries, and every lookup checks that the id still names that object.
@@ -120,6 +126,9 @@ class MountableEngine:
         self._event_widget_specs: dict[int, UiWidgetSpec] = {}
         self._connected_events: set[tuple[int, str]] = set()
         self._event_mountables: dict[int, object] = {}
+        # The node that currently holds each mountable, for
+        # ``reassert_value_props``; lookups check ``node.mountable`` too.
+        self._event_nodes: dict[int, MountedMountableNode] = {}
         # One frame per ``_mount_children`` call: mountables replaced in place
         # whose disposal waits until that parent has re-applied its mount states.
         self._deferred_disposals: list[list[object]] = []
@@ -266,7 +275,7 @@ class MountableEngine:
             element.children,
             parent_slot_id=key.slot_id,
         )
-        return MountedMountableNode(
+        node = MountedMountableNode(
             key=key,
             element=element,
             spec=spec,
@@ -275,6 +284,8 @@ class MountableEngine:
             child_nodes=child_nodes,
             mount_states=mount_states,
         )
+        self._event_nodes[id(mountable)] = node
+        return node
 
     def _replace_node_mountable(
         self,
@@ -301,6 +312,7 @@ class MountableEngine:
         node.effective_props = replacement.effective_props
         node.child_nodes = replacement.child_nodes
         node.mount_states = replacement.mount_states
+        self._event_nodes[id(node.mountable)] = node
         if self._restore_placement is not None:
             self._restore_placement(node.mountable, placement)
         for child in old_children:
@@ -498,6 +510,31 @@ class MountableEngine:
             return None
         return self._event_callbacks.get(id(mountable), {}).get(event_name)
 
+    def reassert_value_props(self, mountable: object) -> None:
+        """Write back each value prop whose live value left the declared one.
+
+        For a handler that changed no state, so no update follows: the widget
+        is returned to the node's effective props. Value props are those that
+        ``is_value_prop`` accepts; equal values are left alone. Does nothing
+        for a mountable the engine no longer tracks.
+        """
+
+        node = self._event_nodes.get(id(mountable))
+        if node is None or node.mountable is not mountable:
+            return
+        spec = node.spec
+        method_backed_source_props = _method_backed_source_props(spec)
+        pending: list[tuple[UiPropSpec, Any]] = []
+        for name, value in node.effective_props.items():
+            if name in method_backed_source_props:
+                continue
+            prop = spec.props.get(name)
+            if prop is None:
+                continue
+            if self._live_value_differs(mountable, spec, prop, value):
+                pending.append((prop, value))
+        self._apply_props(mountable, pending)
+
     def forget_events(self, mountable: object | None = None) -> None:
         """Drop the event bookkeeping of ``mountable``, or of every mountable.
 
@@ -511,6 +548,7 @@ class MountableEngine:
         self._event_mountables.clear()
         self._event_callbacks.clear()
         self._event_widget_specs.clear()
+        self._event_nodes.clear()
         self._connected_events.clear()
 
     def has_event_bindings(self) -> bool:
@@ -570,26 +608,37 @@ class MountableEngine:
             callback = self._event_callbacks.get(id(mountable), {}).get(event_spec.name)
             if callback is None:
                 return
-            if event_spec.payload_policy.value == "none":
-                callback()
-                return
-            if event_spec.payload_policy.value == "first_arg":
-                callback(args[0] if args else None)
-                return
-            if event_spec.payload_policy.value == "second_arg":
-                payload: Any = args[1] if len(args) > 1 else None
-                if payload is None and self._read_current_prop_value is not None:
-                    wspec = self._event_widget_specs.get(id(mountable))
-                    value_prop = None if wspec is None else wspec.props.get("value")
-                    if value_prop is not None and value_prop.getter_kind is not None:
-                        read = self._read_current_prop_value(mountable, wspec, "value")
-                        if read is not MISSING:
-                            payload = read
-                callback(payload)
-                return
-            callback(*args)
+            self._invoke_event_callback(mountable, event_spec, callback, args)
+            if self._after_event_dispatch is not None:
+                self._after_event_dispatch(mountable)
 
         return dispatch
+
+    def _invoke_event_callback(
+        self,
+        mountable: object,
+        event_spec: UiEventSpec,
+        callback: Callable[..., None],
+        args: tuple[Any, ...],
+    ) -> None:
+        if event_spec.payload_policy.value == "none":
+            callback()
+            return
+        if event_spec.payload_policy.value == "first_arg":
+            callback(args[0] if args else None)
+            return
+        if event_spec.payload_policy.value == "second_arg":
+            payload: Any = args[1] if len(args) > 1 else None
+            if payload is None and self._read_current_prop_value is not None:
+                wspec = self._event_widget_specs.get(id(mountable))
+                value_prop = None if wspec is None else wspec.props.get("value")
+                if value_prop is not None and value_prop.getter_kind is not None:
+                    read = self._read_current_prop_value(mountable, wspec, "value")
+                    if read is not MISSING:
+                        payload = read
+            callback(payload)
+            return
+        callback(*args)
 
     def _resolve_method_args(
         self,
@@ -1025,6 +1074,7 @@ class MountableEngine:
 
     def _forget_event_id(self, key: int) -> None:
         self._event_mountables.pop(key, None)
+        self._event_nodes.pop(key, None)
         callbacks = self._event_callbacks.pop(key, None) or {}
         spec = self._event_widget_specs.pop(key, None)
         for event_name in (*callbacks, *(() if spec is None else spec.events)):

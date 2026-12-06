@@ -486,7 +486,7 @@ class _ValueBox:
         return self.label
 
 
-def _value_box_specs() -> dict[str, Any]:
+def _value_box_specs(*, events: Any = None) -> dict[str, Any]:
     from frozendict import frozendict
 
     from pyrolyze.backends.model import AccessorKind, ChildPolicy, PropMode, TypeRef, UiPropSpec, UiWidgetSpec
@@ -510,6 +510,7 @@ def _value_box_specs() -> dict[str, Any]:
             props=frozendict({"value": prop("value", AccessorKind.METHOD), "label": prop("label", AccessorKind.METHOD)}),
             methods=frozendict(),
             child_policy=ChildPolicy.NONE,
+            events=frozendict(events or {}),
         )
     }
 
@@ -547,6 +548,148 @@ def test_eng7_is_value_prop_hook_limits_live_comparison() -> None:
     engine.update(node, E("ValueBox", "box", value=1, label="a"))
     assert box.sets == [("value", 1)]
     assert box.label == "edited"
+
+
+def _value_only(_mountable: object, _spec: Any, prop: Any) -> bool:
+    return prop.name == "value"
+
+
+def test_reassert_value_props_writes_back_a_diverged_value_and_leaves_an_equal_one() -> None:
+    engine = MountableEngine(
+        _value_box_specs(),
+        read_current_prop_value=_read_method_getter,
+        is_value_prop=_value_only,
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+
+    engine.reassert_value_props(box)
+    assert box.sets == []
+
+    box.value = 5  # the user edits the widget; no update follows
+    box.label = "edited"  # not a value prop, so it is left alone
+    engine.reassert_value_props(box)
+    assert box.sets == [("value", 1)]
+    assert box.value == 1
+    assert box.label == "edited"
+
+
+def test_reassert_value_props_uses_the_effective_props_of_the_last_update() -> None:
+    engine = MountableEngine(
+        _value_box_specs(),
+        read_current_prop_value=_read_method_getter,
+        is_value_prop=_value_only,
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    engine.update(node, E("ValueBox", "box", value=7, label="a"))
+    box = node.mountable
+    box.sets.clear()
+
+    engine.reassert_value_props(box)
+    assert box.sets == []
+    box.value = 5
+    engine.reassert_value_props(box)
+    assert box.sets == [("value", 7)]
+
+
+def test_reassert_value_props_ignores_a_forgotten_or_unknown_mountable() -> None:
+    engine = MountableEngine(
+        _value_box_specs(),
+        read_current_prop_value=_read_method_getter,
+        is_value_prop=_value_only,
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    box = node.mountable
+    box.sets.clear()
+    box.value = 5
+
+    engine.forget_events(box)
+    engine.reassert_value_props(box)
+    engine.reassert_value_props(_ValueBox())
+    assert box.sets == []
+
+
+def _value_box_event_specs() -> dict[str, Any]:
+    from pyrolyze.backends.model import EventPayloadPolicy, UiEventSpec
+
+    return _value_box_specs(
+        events={
+            "on_change": UiEventSpec(
+                name="on_change",
+                signal_name="changed",
+                payload_policy=EventPayloadPolicy.FIRST_ARG,
+            )
+        }
+    )
+
+
+def test_after_event_dispatch_is_called_with_the_mountable_after_the_handler_returns() -> None:
+    order: list[object] = []
+    dispatchers: dict[str, Any] = {}
+
+    def connect(_mountable: object, event_spec: Any, dispatch: Any) -> None:
+        dispatchers[event_spec.name] = dispatch
+
+    engine = MountableEngine(
+        _value_box_event_specs(),
+        read_current_prop_value=_read_method_getter,
+        connect_event_signal=connect,
+        after_event_dispatch=lambda mountable: order.append(("after", mountable)),
+    )
+    node = engine.mount(
+        E("ValueBox", "box", value=1, label="a", on_change=lambda value: order.append(("handler", value)))
+    )
+
+    dispatchers["on_change"](5)
+    assert order == [("handler", 5), ("after", node.mountable)]
+
+
+def test_after_event_dispatch_is_not_called_without_a_handler() -> None:
+    calls: list[object] = []
+    dispatchers: dict[str, Any] = {}
+
+    def connect(_mountable: object, event_spec: Any, dispatch: Any) -> None:
+        dispatchers[event_spec.name] = dispatch
+
+    engine = MountableEngine(
+        _value_box_event_specs(),
+        connect_event_signal=connect,
+        after_event_dispatch=calls.append,
+    )
+    node = engine.mount(E("ValueBox", "box", value=1, label="a", on_change=lambda _value: None))
+    engine.update(node, E("ValueBox", "box", value=1, label="a", on_change=None))
+
+    dispatchers["on_change"](5)
+    assert calls == []
+
+
+def test_reassert_value_props_follows_a_remounted_node() -> None:
+    from dataclasses import replace
+
+    from frozendict import frozendict
+
+    from pyrolyze.backends.model import PropMode
+
+    specs = _value_box_specs()
+    spec = specs["ValueBox"]
+    label = replace(spec.props["label"], mode=PropMode.CREATE_ONLY_REMOUNT)
+    specs["ValueBox"] = replace(spec, props=frozendict({**spec.props, "label": label}))
+    engine = MountableEngine(specs, read_current_prop_value=_read_method_getter, is_value_prop=_value_only)
+    node = engine.mount(E("ValueBox", "box", value=1, label="a"))
+    old_box = node.mountable
+    engine.update(node, E("ValueBox", "box", value=2, label="b"))
+    new_box = node.mountable
+    assert new_box is not old_box
+    new_box.sets.clear()
+    old_box.sets.clear()
+
+    new_box.value = 9
+    engine.reassert_value_props(new_box)
+    assert new_box.sets == [("value", 2)]
+    old_box.value = 9
+    engine.reassert_value_props(old_box)
+    assert old_box.sets == []
 
 
 # ===================================================================== ENG-8
