@@ -223,11 +223,12 @@ def _overlay_learnings(
 ) -> list[DiscoveredWidgetClass]:
     resolved: list[DiscoveredWidgetClass] = []
     for widget in widgets:
-        widget_learning = learnings.get(f"{widget.module_name}:{widget.class_name}")
+        widget_learning = _learning_for(learnings, widget.module_name, widget.class_name)
+        event_learnings = _inherited_event_learnings(widget, widget_learning, learnings)
         if widget_learning is None:
-            widget_learning = learnings.get(widget.class_name)
-        if widget_learning is None:
-            resolved.append(widget)
+            resolved.append(
+                replace(widget, event_learnings=event_learnings) if event_learnings else widget
+            )
             continue
         resolved.append(
             replace(
@@ -235,7 +236,7 @@ def _overlay_learnings(
                 public_name=widget_learning.public_name or widget.public_name,
                 prop_learnings=widget_learning.prop_learnings,
                 method_learnings=widget_learning.method_learnings,
-                event_learnings=widget_learning.event_learnings,
+                event_learnings=event_learnings,
                 mounted_type_name=widget_learning.mounted_type_name,
                 extra_props=widget_learning.extra_props,
                 mount_points=_apply_mount_point_learnings(
@@ -245,6 +246,54 @@ def _overlay_learnings(
             )
         )
     return resolved
+
+
+def _learning_for(
+    learnings: Mapping[str, UiWidgetLearning],
+    module_name: str,
+    class_name: str,
+) -> UiWidgetLearning | None:
+    """Return the learning keyed ``module:Class``, else the one keyed ``Class``."""
+    widget_learning = learnings.get(f"{module_name}:{class_name}")
+    if widget_learning is None:
+        widget_learning = learnings.get(class_name)
+    return widget_learning
+
+
+def _inherited_event_learnings(
+    widget: DiscoveredWidgetClass,
+    widget_learning: UiWidgetLearning | None,
+    learnings: Mapping[str, UiWidgetLearning],
+) -> frozendict[str, UiEventLearning]:
+    """Merge event learnings along the widget class's MRO, nearest class winning.
+
+    The widget's own learning is found by its discovered module and name; each
+    base class's by its ``__module__`` and ``__name__``. A widget class that
+    cannot be imported keeps only its own events.
+    """
+    merged: dict[str, UiEventLearning] = {}
+    for base in reversed(_base_classes(widget)):
+        base_learning = _learning_for(learnings, base.__module__, base.__name__)
+        if base_learning is not None:
+            merged.update(base_learning.event_learnings)
+    if widget_learning is not None:
+        merged.update(widget_learning.event_learnings)
+    if not merged:
+        return frozendict()
+    if widget_learning is not None and merged == dict(widget_learning.event_learnings):
+        return widget_learning.event_learnings
+    return frozendict(merged)
+
+
+def _base_classes(widget: DiscoveredWidgetClass) -> tuple[type[Any], ...]:
+    """Return the widget class's MRO without the class itself and ``object``."""
+    try:
+        widget_class = getattr(importlib.import_module(widget.module_name), widget.class_name)
+    except (ImportError, AttributeError):
+        return ()
+    if not isinstance(widget_class, type):
+        return ()
+    return tuple(base for base in widget_class.__mro__[1:] if base is not object)
 
 
 def _apply_mount_point_learnings(

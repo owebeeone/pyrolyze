@@ -16,6 +16,7 @@ from pyrolyze.backends.model import (
     MethodMode,
     MountReplayKind,
     TypeRef,
+    UiEventLearning,
     UiMethodLearning,
     UiMountPointLearning,
     UiMountParamLearning,
@@ -698,6 +699,104 @@ def test_apply_learnings_prefers_module_qualified_widget_keys_for_duplicates() -
 
     assert resolved[0].public_name == "CRawPanedWindow"
     assert resolved[1].public_name == "CFallbackPanedWindow"
+
+
+def _write_fake_event_hierarchy_package(root: Path) -> None:
+    package_dir = root / "fakeevents"
+    package_dir.mkdir()
+    (package_dir / "__init__.py").write_text("")
+    (package_dir / "widgets.py").write_text(
+        "class BaseWidget:\n"
+        "    pass\n"
+        "\n"
+        "class MiddleWidget(BaseWidget):\n"
+        "    pass\n"
+        "\n"
+        "class LeafWidget(MiddleWidget):\n"
+        "    pass\n"
+    )
+
+
+def test_apply_learnings_merges_event_learnings_through_the_mro(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_fake_event_hierarchy_package(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    widgets = [
+        DiscoveredWidgetClass(
+            module_name="fakeevents.widgets",
+            class_name=class_name,
+            public_name=f"C{class_name}",
+            parameters=(),
+        )
+        for class_name in ("BaseWidget", "MiddleWidget", "LeafWidget")
+    ]
+    base_events = {
+        "on_pressed": UiEventLearning(signal_name="pressed"),
+        "on_changed": UiEventLearning(
+            signal_name="baseChanged",
+            payload_policy=EventPayloadPolicy.FIRST_ARG,
+        ),
+    }
+
+    resolved = apply_learnings(
+        widgets,
+        frozendict(
+            {
+                "fakeevents.widgets:BaseWidget": UiWidgetLearning(
+                    event_learnings=frozendict(base_events)
+                ),
+                "LeafWidget": UiWidgetLearning(
+                    public_name="CLeaf",
+                    event_learnings=frozendict(
+                        {
+                            "on_changed": UiEventLearning(
+                                signal_name="leafChanged",
+                                payload_policy=EventPayloadPolicy.ALL_ARGS,
+                            ),
+                            "on_leafOnly": UiEventLearning(signal_name="leafOnly"),
+                        }
+                    ),
+                ),
+            }
+        ),
+    )
+    by_class = {widget.class_name: widget for widget in resolved}
+
+    assert dict(by_class["BaseWidget"].event_learnings) == base_events
+    # A class with no learning of its own inherits its bases' events.
+    assert dict(by_class["MiddleWidget"].event_learnings) == base_events
+    assert by_class["MiddleWidget"].public_name == "CMiddleWidget"
+    # The nearest class wins for an event both declare.
+    assert dict(by_class["LeafWidget"].event_learnings) == {
+        "on_pressed": UiEventLearning(signal_name="pressed"),
+        "on_changed": UiEventLearning(
+            signal_name="leafChanged",
+            payload_policy=EventPayloadPolicy.ALL_ARGS,
+        ),
+        "on_leafOnly": UiEventLearning(signal_name="leafOnly"),
+    }
+    assert by_class["LeafWidget"].public_name == "CLeaf"
+
+
+def test_apply_learnings_keeps_own_events_when_the_class_cannot_be_imported() -> None:
+    widgets = [
+        DiscoveredWidgetClass(
+            module_name="no_such_module_for_event_learnings",
+            class_name="GhostWidget",
+            public_name="CGhostWidget",
+            parameters=(),
+        )
+    ]
+    events = frozendict({"on_boo": UiEventLearning(signal_name="boo")})
+
+    resolved = apply_learnings(
+        widgets,
+        frozendict({"GhostWidget": UiWidgetLearning(event_learnings=events)}),
+    )
+
+    assert resolved[0].event_learnings == events
 
 
 def test_apply_learnings_overrides_method_source_props_and_constructor_equivalence() -> None:
