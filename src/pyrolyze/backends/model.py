@@ -111,6 +111,24 @@ class UiEventSpec:
     source_path: tuple[str, ...] = ()
 
 
+ON_MOUNT_PROP_NAME = "on_mount"
+ON_UNMOUNT_PROP_NAME = "on_unmount"
+
+
+@dataclass(frozen=True, slots=True)
+class UiLifecycleSpec:
+    """The lifecycle handler props a widget accepts.
+
+    The ``mount_prop`` handler is called with the mountable once its props,
+    methods, events and declared children exist; the ``unmount_prop`` handler
+    is called with it before it is disposed. Neither is a widget prop: both are
+    admitted like event handlers and never diffed.
+    """
+
+    mount_prop: str = ON_MOUNT_PROP_NAME
+    unmount_prop: str = ON_UNMOUNT_PROP_NAME
+
+
 @dataclass(frozen=True, slots=True)
 class MountParamSpec:
     name: str
@@ -204,6 +222,8 @@ class UiWidgetSpec:
     mount_points: frozendict[str, MountPointSpec] = frozendict()
     default_child_mount_point_name: str | None = None
     default_attach_mount_point_names: tuple[str, ...] = ()
+    # ``None`` means the widget accepts no lifecycle handler props.
+    lifecycle: UiLifecycleSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +323,8 @@ __all__ = [
     "MountCallShape",
     "MountState",
     "OMITTED_MOUNT_ARGUMENT",
+    "ON_MOUNT_PROP_NAME",
+    "ON_UNMOUNT_PROP_NAME",
     "OmittedMountArgument",
     "PropMode",
     "TypeRef",
@@ -310,6 +332,7 @@ __all__ = [
     "UiEventSpec",
     "UiInterface",
     "UiInterfaceEntry",
+    "UiLifecycleSpec",
     "UiMethodLearning",
     "UiMethodSpec",
     "UiParamSpec",

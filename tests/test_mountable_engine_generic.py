@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from frozendict import frozendict
@@ -17,6 +17,7 @@ from pyrolyze.backends.model import (
     PropMode,
     TypeRef,
     UiEventSpec,
+    UiLifecycleSpec,
     UiMethodSpec,
     UiParamSpec,
     UiPropSpec,
@@ -888,3 +889,325 @@ def test_mountable_engine_removing_handler_stops_delivery() -> None:
     assert engine.current_event_callback(widget, "on_click") is None
     recorder.dispatchers[0]()
     assert received == []
+
+
+@dataclass
+class _FakeLifecycleWidget:
+    """Mountable with a value prop, an event and children, for lifecycle order."""
+
+    name: str
+    generation: int = 0
+    children: list[object] = field(default_factory=list)
+
+    def set_name(self, value: str) -> None:
+        self.name = value
+
+    def sync_children(self, children: list[object]) -> None:
+        self.children = list(children)
+
+
+def _lifecycle_spec() -> UiWidgetSpec:
+    return UiWidgetSpec(
+        kind="Lifecycle",
+        mounted_type_name="tests.test_mountable_engine_generic._FakeLifecycleWidget",
+        constructor_params=frozendict(
+            {
+                "name": UiParamSpec(name="name", annotation=TypeRef("str")),
+                "generation": UiParamSpec(name="generation", annotation=TypeRef("int"), default_repr="0"),
+            }
+        ),
+        props=frozendict(
+            {
+                "name": UiPropSpec(
+                    name="name",
+                    annotation=TypeRef("str"),
+                    mode=PropMode.CREATE_UPDATE,
+                    constructor_name="name",
+                    setter_kind=AccessorKind.METHOD,
+                    setter_name="set_name",
+                ),
+                "generation": UiPropSpec(
+                    name="generation",
+                    annotation=TypeRef("int"),
+                    mode=PropMode.CREATE_ONLY_REMOUNT,
+                    constructor_name="generation",
+                ),
+            }
+        ),
+        methods=frozendict(),
+        child_policy=ChildPolicy.NONE,
+        events=frozendict(
+            {
+                "on_click": UiEventSpec(
+                    name="on_click",
+                    signal_name="clicked",
+                    payload_policy=EventPayloadPolicy.NONE,
+                ),
+            }
+        ),
+        mount_points=frozendict(
+            {
+                "standard": MountPointSpec(
+                    name="standard",
+                    accepted_produced_type=TypeRef("tests.test_mountable_engine_generic._FakeLifecycleWidget"),
+                    sync_method_name="sync_children",
+                )
+            }
+        ),
+        default_child_mount_point_name="standard",
+        default_attach_mount_point_names=("standard",),
+        lifecycle=UiLifecycleSpec(),
+    )
+
+
+@dataclass
+class _LifecycleLog:
+    entries: list[tuple[str, str]] = field(default_factory=list)
+
+    def mount(self, label: str) -> Callable[[object], None]:
+        return lambda mountable: self.entries.append(("mount", f"{label}:{mountable.name}"))
+
+    def unmount(self, label: str) -> Callable[[object], None]:
+        return lambda mountable: self.entries.append(("unmount", f"{label}:{mountable.name}"))
+
+
+def _lifecycle_engine(log: _LifecycleLog, **kwargs: Any) -> MountableEngine:
+    return MountableEngine(
+        {"Lifecycle": _lifecycle_spec()},
+        dispose_mountable=lambda mountable: log.entries.append(("dispose", mountable.name)),
+        **kwargs,
+    )
+
+
+def _lifecycle(props: dict[str, object], *children: UIElement) -> UIElement:
+    return UIElement(kind="Lifecycle", props=props, children=children)
+
+
+def test_on_mount_runs_after_props_events_and_children() -> None:
+    recorder = _ConnectRecorder()
+    engine = _lifecycle_engine(_LifecycleLog(), connect_event_signal=recorder)
+    seen: list[tuple[object, ...]] = []
+
+    def on_mount(widget: _FakeLifecycleWidget) -> None:
+        seen.append(
+            (
+                widget.name,
+                [child.name for child in widget.children],
+                recorder.calls == [(widget, "on_click")],
+            )
+        )
+
+    def on_child_mount(widget: _FakeLifecycleWidget) -> None:
+        seen.append((widget.name, "child"))
+
+    node = engine.mount(
+        _lifecycle(
+            {"name": "parent", "on_click": lambda: None, "on_mount": on_mount},
+            _lifecycle({"name": "leaf", "on_mount": on_child_mount}),
+        ),
+        slot_id=("root", "lifecycle", 1),
+        call_site_id=910,
+    )
+
+    assert seen == [("leaf", "child"), ("parent", ["leaf"], True)]
+    assert "on_mount" not in {prop.name for prop in node.spec.props.values()}
+
+
+def test_lifecycle_handler_change_does_not_rerun_on_mount_and_only_latest_unmount_runs() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle(
+            {"name": "parent"},
+            _lifecycle({"name": "leaf", "on_mount": log.mount("first"), "on_unmount": log.unmount("first")}),
+        ),
+        slot_id=("root", "lifecycle", 2),
+        call_site_id=911,
+    )
+    leaf = node.child_nodes[0].mountable
+
+    engine.update(
+        node,
+        _lifecycle(
+            {"name": "parent"},
+            _lifecycle({"name": "leaf", "on_mount": log.mount("second"), "on_unmount": log.unmount("second")}),
+        ),
+    )
+
+    assert node.child_nodes[0].mountable is leaf
+    assert log.entries == [("mount", "first:leaf")]
+
+    engine.update(node, _lifecycle({"name": "parent"}))
+
+    assert log.entries == [("mount", "first:leaf"), ("unmount", "second:leaf"), ("dispose", "leaf")]
+
+
+def test_lifecycle_props_are_not_diffed_as_props() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle({"name": "one", "on_mount": log.mount("first")}),
+        slot_id=("root", "lifecycle", 3),
+        call_site_id=912,
+    )
+    widget = node.mountable
+
+    engine.update(node, _lifecycle({"name": "one", "on_mount": log.mount("second")}))
+
+    assert node.mountable is widget
+    assert log.entries == [("mount", "first:one")]
+
+
+def test_remount_unmounts_the_old_widget_and_mounts_the_new_one() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle({"name": "w", "on_mount": log.mount("first"), "on_unmount": log.unmount("first")}),
+        slot_id=("root", "lifecycle", 4),
+        call_site_id=913,
+    )
+    old = node.mountable
+
+    engine.update(
+        node,
+        _lifecycle(
+            {
+                "name": "w",
+                "generation": 1,
+                "on_mount": log.mount("second"),
+                "on_unmount": log.unmount("second"),
+            }
+        ),
+    )
+
+    assert node.mountable is not old
+    assert node.mountable.generation == 1
+    assert log.entries == [
+        ("mount", "first:w"),
+        ("mount", "second:w"),
+        ("unmount", "second:w"),
+        ("dispose", "w"),
+    ]
+
+
+def test_kind_change_unmounts_the_old_widget_with_its_own_handler() -> None:
+    log = _LifecycleLog()
+    specs = {"Lifecycle": _lifecycle_spec(), "Other": replace(_lifecycle_spec(), kind="Other")}
+    engine = MountableEngine(
+        specs,
+        dispose_mountable=lambda mountable: log.entries.append(("dispose", mountable.name)),
+    )
+    node = engine.mount(
+        _lifecycle({"name": "w", "on_unmount": log.unmount("old")}),
+        slot_id=("root", "lifecycle", 5),
+        call_site_id=914,
+    )
+
+    engine.update(node, UIElement(kind="Other", props={"name": "w", "on_mount": log.mount("new")}))
+
+    assert log.entries == [("mount", "new:w"), ("unmount", "old:w"), ("dispose", "w")]
+
+
+def test_disposing_a_subtree_unmounts_each_node_before_its_disposal() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle(
+            {"name": "root"},
+            _lifecycle(
+                {"name": "branch", "on_unmount": log.unmount("u")},
+                _lifecycle({"name": "leaf", "on_unmount": log.unmount("u")}),
+            ),
+        ),
+        slot_id=("root", "lifecycle", 6),
+        call_site_id=915,
+    )
+
+    engine.update(node, _lifecycle({"name": "root"}))
+
+    assert log.entries == [
+        ("unmount", "u:branch"),
+        ("unmount", "u:leaf"),
+        ("dispose", "leaf"),
+        ("dispose", "branch"),
+    ]
+
+
+def test_raising_on_mount_leaves_the_node_fully_mounted() -> None:
+    recorder = _ConnectRecorder()
+    engine = _lifecycle_engine(_LifecycleLog(), connect_event_signal=recorder)
+    mounted: list[_FakeLifecycleWidget] = []
+    clicks: list[str] = []
+
+    def on_mount(widget: _FakeLifecycleWidget) -> None:
+        mounted.append(widget)
+        raise RuntimeError("on_mount failed")
+
+    with pytest.raises(RuntimeError, match="on_mount failed"):
+        engine.mount(
+            _lifecycle(
+                {"name": "w", "on_click": lambda: clicks.append("click"), "on_mount": on_mount},
+                _lifecycle({"name": "leaf"}),
+            ),
+            slot_id=("root", "lifecycle", 7),
+            call_site_id=916,
+        )
+
+    (widget,) = mounted
+    assert [child.name for child in widget.children] == ["leaf"]
+    assert recorder.calls == [(widget, "on_click")]
+    recorder.dispatchers[0]()
+    assert clicks == ["click"]
+
+
+def test_raising_on_unmount_still_disposes_the_widget() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+
+    def on_unmount(_widget: _FakeLifecycleWidget) -> None:
+        raise RuntimeError("on_unmount failed")
+
+    node = engine.mount(
+        _lifecycle({"name": "root"}, _lifecycle({"name": "leaf", "on_unmount": on_unmount})),
+        slot_id=("root", "lifecycle", 8),
+        call_site_id=917,
+    )
+    leaf = node.child_nodes[0].mountable
+
+    with pytest.raises(RuntimeError, match="on_unmount failed"):
+        engine.update(node, _lifecycle({"name": "root"}))
+
+    assert log.entries == [("dispose", "leaf")]
+    assert engine.current_event_callback(leaf, "on_click") is None
+
+
+class _SelfBuildingEngine(MountableEngine):
+    """Builds its widgets itself and never calls the base ``_create_mountable``."""
+
+    def _create_mountable(self, spec: UiWidgetSpec, effective_props: Any) -> object:
+        return _FakeLifecycleWidget(name=f"built:{effective_props['name']}")
+
+
+def test_on_mount_reaches_an_engine_that_overrides_create_mountable() -> None:
+    log = _LifecycleLog()
+    engine = _SelfBuildingEngine({"Lifecycle": _lifecycle_spec()})
+
+    node = engine.mount(
+        _lifecycle({"name": "w", "on_mount": log.mount("m")}),
+        slot_id=("root", "lifecycle", 9),
+        call_site_id=918,
+    )
+
+    assert node.mountable.name == "built:w"
+    assert log.entries == [("mount", "m:built:w")]
+
+
+def test_lifecycle_props_are_rejected_without_a_lifecycle_spec() -> None:
+    engine = MountableEngine({"Lifecycle": replace(_lifecycle_spec(), lifecycle=None)})
+
+    with pytest.raises(ValueError, match="unsupported prop 'on_mount'"):
+        engine.mount(
+            _lifecycle({"name": "w", "on_mount": lambda _widget: None}),
+            slot_id=("root", "lifecycle", 10),
+            call_site_id=919,
+        )
