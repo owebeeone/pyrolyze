@@ -26,7 +26,8 @@ def test_partition_preserves_accepted_function_and_spec_ast() -> None:
     assert nodes(shard) == nodes(accepted)
     stub = ast.parse(output["facade.pyi"])
     method = next(node for node in ast.walk(stub) if isinstance(node, ast.FunctionDef) and node.name == "CButton")
-    assert not method.args.kwonlyargs
+    # The stub keeps the accepted signature: only the lifecycle props, not new_argument.
+    assert [arg.arg for arg in method.args.kwonlyargs] == ["on_mount", "on_unmount"]
 
 
 def test_checked_in_groups_can_supply_the_next_partition(tmp_path: Path) -> None:

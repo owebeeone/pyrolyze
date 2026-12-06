@@ -17,6 +17,7 @@ from pyrolyze.backends.model import (
     MountReplayKind,
     TypeRef,
     UiEventLearning,
+    UiLifecycleSpec,
     UiMethodLearning,
     UiMountPointLearning,
     UiMountParamLearning,
@@ -1380,3 +1381,53 @@ def test_tkinter_keyword_options_are_discovered_with_trailing_underscore() -> No
         pytest.skip("Tk is not available")
     assert "from_" in names
     assert "from" not in names
+
+
+def test_every_widget_gets_lifecycle_props_typed_by_its_mounted_type() -> None:
+    source = generate_library_source("PySide6", [_widget_with_events({})])
+
+    assert (
+        "on_mount: PyrolyzeHandler[[PySide6.QtWidgets.QTableView], None] | MissingType = MISSING"
+        in source
+    )
+    assert (
+        "on_unmount: PyrolyzeHandler[[PySide6.QtWidgets.QTableView], None] | MissingType = MISSING"
+        in source
+    )
+    assert "            on_mount=on_mount,\n" in source
+    assert "            on_unmount=on_unmount,\n" in source
+    assert "            lifecycle=UiLifecycleSpec(),\n" in source
+
+
+def test_lifecycle_props_fall_back_to_any_for_a_mounted_type_outside_the_package() -> None:
+    widget = replace(_widget_with_events({}), mounted_type_name="elsewhere.adapters.TableAdapter")
+
+    source = generate_library_source("PySide6", [widget])
+
+    assert "on_mount: PyrolyzeHandler[[Any], None] | MissingType = MISSING" in source
+
+
+def test_grouped_library_carries_lifecycle_into_specs_and_facade_stub(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_fake_widget_package(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    widgets = discover_widget_classes("fakewidgets", widget_base_specs=("fakewidgets.base:WidgetBase",))
+    package_name = "grouped_lifecycle_fixture"
+    output = tmp_path / package_name
+    write_grouped_library(
+        "fakewidgets",
+        widgets,
+        families={widget.public_name: "controls" for widget in widgets},
+        maximum_kinds=2,
+        output_dir=output,
+    )
+    index = importlib.import_module(f"{package_name}.index")
+    alpha = index.ENTRIES["AlphaWidget"]
+    library = getattr(importlib.import_module(f"{package_name}.{alpha.module_name}"), alpha.class_name)
+
+    assert library.WIDGET_SPECS["AlphaWidget"].lifecycle == UiLifecycleSpec()
+    stub = (output / "facade.pyi").read_text()
+    assert "on_mount: PyrolyzeHandler[[fakewidgets.widgets.AlphaWidget], None] | MissingType = MISSING" in stub
+    assert "on_unmount: PyrolyzeHandler[[fakewidgets.widgets.AlphaWidget], None] | MissingType = MISSING" in stub

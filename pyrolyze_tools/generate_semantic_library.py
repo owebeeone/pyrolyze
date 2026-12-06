@@ -29,6 +29,7 @@ from pyrolyze.backends.model import (
     MethodMode,
     MountReplayKind,
     UiEventLearning,
+    UiLifecycleSpec,
     UiMethodLearning,
     UiMountPointLearning,
     UiMountParamLearning,
@@ -36,6 +37,9 @@ from pyrolyze.backends.model import (
     UiPropSpec,
     UiWidgetLearning,
 )
+
+# Every generated widget accepts the default lifecycle handler props.
+_GENERATED_LIFECYCLE = UiLifecycleSpec()
 
 
 @dataclass(frozen=True, slots=True)
@@ -847,6 +851,7 @@ def _generate_library_source(
         "    UiEventSpec,",
         "    UiInterface,",
         "    UiInterfaceEntry,",
+        "    UiLifecycleSpec,",
         "    UiMethodSpec,",
         "    UiParamSpec,",
         "    UiPropSpec,",
@@ -993,6 +998,7 @@ def _render_single_widget_spec(
             f"            default_child_mount_point_name={default_child_mount_point_name!r},",
             f"            default_attach_mount_point_names={default_attach_mount_point_names!r},",
             "            child_policy=ChildPolicy.NONE,",
+            "            lifecycle=UiLifecycleSpec(),",
             "        ),",
         ]
     )
@@ -2587,7 +2593,33 @@ def _public_parameters_for_widget(
             )
         )
         known_names.add(event_name)
+    lifecycle_annotation = _signature_annotation_for_lifecycle(package_name, widget)
+    for lifecycle_name in (_GENERATED_LIFECYCLE.mount_prop, _GENERATED_LIFECYCLE.unmount_prop):
+        if lifecycle_name in known_names:
+            continue
+        parameters.append(
+            DiscoveredParameter(
+                name=lifecycle_name,
+                kind=inspect.Parameter.KEYWORD_ONLY,
+                annotation_source=lifecycle_annotation,
+                default_source="MISSING",
+                coerced_expression=lifecycle_name,
+            )
+        )
+        known_names.add(lifecycle_name)
     return tuple(parameters)
+
+
+def _signature_annotation_for_lifecycle(package_name: str, widget: DiscoveredWidgetClass) -> str:
+    """Type the handler by the mountable it receives.
+
+    A mounted type outside ``package_name`` is not imported by the generated
+    module, so its handler takes ``Any``.
+    """
+    mounted_type_name = widget.mounted_type_name or f"{widget.module_name}.{widget.class_name}"
+    if mounted_type_name.split(".", 1)[0] != package_name:
+        mounted_type_name = "Any"
+    return f"PyrolyzeHandler[[{mounted_type_name}], None] | MissingType"
 
 
 def _signature_annotation_for_event(learning: UiEventLearning) -> str:

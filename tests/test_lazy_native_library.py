@@ -47,7 +47,8 @@ def test_facade_preserves_binding_and_loads_only_requested_group(lazy_package: t
     assert all(result is (facade.CButton if i % 2 == 0 else facade.CLabel) for i, result in enumerate(results))
     assert callback is facade.CButton
     assert callback.__self__ is facade
-    assert tuple(inspect.signature(callback).parameters) == ()
+    # A widget with no parameters still takes the two lifecycle handler props.
+    assert tuple(inspect.signature(callback).parameters) == ("on_mount", "on_unmount")
     assert callback._pyrolyze_meta is not None
     assert facade.WIDGET_SPECS["Button"] is facade.WIDGET_SPECS["Button"]
     assert f"{package}.{index.ENTRIES['Row'].module_name}" not in sys.modules
