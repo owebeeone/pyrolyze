@@ -779,3 +779,112 @@ def test_mountable_engine_public_event_binding_accessors() -> None:
     engine.forget_events()
     assert engine.current_event_callback(other, "on_click") is None
     assert not engine.has_event_bindings()
+
+
+def _lazy_clickable_spec() -> UiWidgetSpec:
+    return UiWidgetSpec(
+        kind="FakeClickable",
+        mounted_type_name="tests.test_mountable_engine_generic._FakeClickable",
+        constructor_params=frozendict(),
+        props=frozendict(),
+        methods=frozendict(),
+        child_policy=ChildPolicy.NONE,
+        events=frozendict(
+            {
+                "on_click": UiEventSpec(
+                    name="on_click",
+                    signal_name="clicked",
+                    payload_policy=EventPayloadPolicy.NONE,
+                ),
+            }
+        ),
+        mount_points=frozendict(),
+        default_child_mount_point_name=None,
+        default_attach_mount_point_names=(),
+    )
+
+
+@dataclass
+class _ConnectRecorder:
+    calls: list[tuple[object, str]] = field(default_factory=list)
+    dispatchers: list[Callable[..., None]] = field(default_factory=list)
+
+    def __call__(
+        self,
+        mountable: object,
+        event_spec: UiEventSpec,
+        dispatcher: Callable[..., None],
+    ) -> None:
+        self.calls.append((mountable, event_spec.name))
+        self.dispatchers.append(dispatcher)
+
+
+def _clickable(props: dict[str, object]) -> UIElement:
+    return UIElement(kind="FakeClickable", props=props)
+
+
+def _mount_clickable(engine: MountableEngine, props: dict[str, object]) -> Any:
+    return engine.mount(
+        _clickable(props),
+        slot_id=("root", "lazy_clickable", 1),
+        call_site_id=903,
+    )
+
+
+def test_mountable_engine_mount_without_handler_connects_nothing() -> None:
+    recorder = _ConnectRecorder()
+    engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
+
+    node = _mount_clickable(engine, {})
+
+    assert recorder.calls == []
+    assert engine.current_event_callback(node.mountable, "on_click") is None
+
+
+def test_mountable_engine_update_adding_handler_connects_once() -> None:
+    recorder = _ConnectRecorder()
+    engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
+    received: list[str] = []
+
+    node = _mount_clickable(engine, {})
+    widget = node.mountable
+
+    def handler() -> None:
+        received.append("clicked")
+
+    engine.update(node, _clickable({"on_click": handler}))
+    engine.update(node, _clickable({"on_click": handler}))
+
+    assert recorder.calls == [(widget, "on_click")]
+    recorder.dispatchers[0]()
+    assert received == ["clicked"]
+
+
+def test_mountable_engine_swapping_handler_does_not_reconnect() -> None:
+    recorder = _ConnectRecorder()
+    engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
+    received: list[str] = []
+
+    node = _mount_clickable(engine, {"on_click": lambda: received.append("first")})
+    widget = node.mountable
+    engine.update(node, _clickable({"on_click": lambda: received.append("second")}))
+
+    assert recorder.calls == [(widget, "on_click")]
+    recorder.dispatchers[0]()
+    assert received == ["second"]
+
+
+def test_mountable_engine_removing_handler_stops_delivery() -> None:
+    recorder = _ConnectRecorder()
+    engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
+    received: list[str] = []
+
+    node = _mount_clickable(engine, {"on_click": lambda: received.append("clicked")})
+    widget = node.mountable
+    # An omitted prop keeps its effective value; ``None`` removes the handler.
+    engine.update(node, _clickable({"on_click": None}))
+
+    assert recorder.calls == [(widget, "on_click")]
+    assert engine.current_event_callback(widget, "on_click") is None
+    recorder.dispatchers[0]()
+    assert received == []

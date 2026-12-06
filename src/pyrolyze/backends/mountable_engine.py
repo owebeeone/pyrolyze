@@ -532,7 +532,13 @@ class MountableEngine:
         callbacks = self._event_callbacks.setdefault(id(mountable), {})
         for event_name, event_spec in spec.events.items():
             callback = effective_props.get(event_name)
-            callbacks[event_name] = callback if callable(callback) else None
+            if not callable(callback):
+                # Connect lazily: a signal is connected the first time its
+                # handler is callable. A handler removed later stays
+                # connected; the dispatcher returns while the callback is None.
+                callbacks[event_name] = None
+                continue
+            callbacks[event_name] = callback
             self._ensure_event_connected(mountable, event_spec)
         self._event_widget_specs[id(mountable)] = spec
 
