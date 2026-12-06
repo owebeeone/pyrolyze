@@ -203,7 +203,7 @@ wheels = [
 
 [[package]]
 name = "pyrolyze"
-version = "0.1.0rc5"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "compat-sentinel" },
@@ -260,7 +260,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-qt6"
-version = "0.1.0rc4"
+version = "0.1.0"
 source = { editable = "../pyrolyze-qt6" }
 dependencies = [
     { name = "frozendict" },
@@ -271,7 +271,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0rc5,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.0,<0.2" },
     { name = "pyside6", specifier = ">=6.8,<7" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
@@ -279,7 +279,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-tk"
-version = "0.1.0rc4"
+version = "0.1.0"
 source = { editable = "../pyrolyze-tk" }
 dependencies = [
     { name = "frozendict" },
@@ -289,7 +289,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0rc5,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.0,<0.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
 provides-extras = ["test"]
