@@ -1399,3 +1399,253 @@ def test_lifecycle_props_are_rejected_without_a_lifecycle_spec() -> None:
             slot_id=("root", "lifecycle", 10),
             call_site_id=919,
         )
+
+
+_RENDERED_LIFECYCLE_SOURCE = '''
+from typing import Any
+from pyrolyze.api import MISSING, MissingType, PyrolyzeHandler, UIElement, call_native, pyrolyze, use_state
+
+calls = []
+setters = {}
+
+
+def _element(**kwds: Any) -> UIElement:
+    return UIElement(kind="Lifecycle", props=kwds)
+
+
+@pyrolyze
+def Box(
+    name: str,
+    *,
+    generation: int | MissingType = MISSING,
+    on_mount: PyrolyzeHandler[[Any], None] | MissingType = MISSING,
+    on_unmount: PyrolyzeHandler[[Any], None] | MissingType = MISSING,
+) -> None:
+    call_native(_element)(name=name, generation=generation, on_mount=on_mount, on_unmount=on_unmount)
+
+
+@pyrolyze
+def app() -> None:
+    shown, set_shown = use_state(True)
+    tick, set_tick = use_state(0)
+    generation, set_generation = use_state(0)
+    setters["shown"] = set_shown
+    setters["tick"] = set_tick
+    setters["generation"] = set_generation
+    with Box(
+        "root",
+        on_mount=lambda widget: calls.append(("mount", tick, widget)),
+        on_unmount=lambda widget: calls.append(("unmount", tick, widget)),
+    ):
+        if shown:
+            Box(
+                "leaf",
+                generation=generation,
+                on_mount=lambda widget: calls.append(("mount", tick, widget)),
+                on_unmount=lambda widget: calls.append(("unmount", tick, widget)),
+            )
+'''
+
+
+@dataclass
+class _RenderedLifecycleHost:
+    """A ``RenderContext`` reconciled into a lifecycle engine after every flush."""
+
+    ctx: Any
+    engine: MountableEngine
+    namespace: dict[str, Any]
+    disposed: list[object]
+    pending: list[Callable[[], None]] = field(default_factory=list)
+    root: Any = None
+
+    @property
+    def calls(self) -> list[tuple[str, int, object]]:
+        return self.namespace["calls"]
+
+    def set(self, name: str, value: object) -> None:
+        self.namespace["setters"][name](value)
+        while self.pending:
+            self.pending.pop(0)()
+        self.reconcile()
+
+    def reconcile(self) -> None:
+        (element,) = self.ctx.committed_ui()
+        if self.root is None:
+            self.root = self.engine.mount(element)
+        else:
+            self.engine.update(self.root, element)
+
+
+def _render_lifecycle_host() -> _RenderedLifecycleHost:
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime import RenderContext, dirtyof
+
+    namespace = load_transformed_namespace(
+        _RENDERED_LIFECYCLE_SOURCE,
+        module_name="tests.mountable_engine_rendered_lifecycle",
+        filename="/virtual/tests/mountable_engine_rendered_lifecycle.py",
+    )
+    disposed: list[object] = []
+    engine = MountableEngine({"Lifecycle": _lifecycle_spec()}, dispose_mountable=disposed.append)
+    ctx = RenderContext()
+    host = _RenderedLifecycleHost(ctx=ctx, engine=engine, namespace=namespace, disposed=disposed)
+    ctx.set_flush_poster(host.pending.append)
+    app = namespace["app"]
+    ctx.mount(lambda: app._pyrolyze_meta._func(ctx, dirtyof()))
+    host.reconcile()
+    return host
+
+
+def test_rendered_child_removal_calls_the_latest_on_unmount_once_with_the_widget() -> None:
+    host = _render_lifecycle_host()
+    root = host.root.mountable
+    (leaf_node,) = host.root.child_nodes
+    leaf = leaf_node.mountable
+    assert host.calls == [("mount", 0, leaf), ("mount", 0, root)]
+
+    host.set("tick", 1)
+    host.set("shown", False)
+
+    assert host.calls[2:] == [("unmount", 1, leaf)]
+    assert host.disposed == [leaf]
+    assert root.children == []
+
+
+def test_rendered_remount_unmounts_the_old_widget_and_mounts_the_new_one() -> None:
+    host = _render_lifecycle_host()
+    (old_node,) = host.root.child_nodes
+    old_leaf = old_node.mountable
+
+    host.set("generation", 1)
+
+    (new_node,) = host.root.child_nodes
+    new_leaf = new_node.mountable
+    assert new_leaf is not old_leaf
+    assert host.calls[2:] == [("unmount", 0, old_leaf), ("mount", 0, new_leaf)]
+    assert host.disposed == [old_leaf]
+
+
+def test_rendered_root_close_unmounts_the_tree_after_the_render_context_retires() -> None:
+    host = _render_lifecycle_host()
+    root = host.root.mountable
+    (leaf_node,) = host.root.child_nodes
+    leaf = leaf_node.mountable
+    host.set("tick", 1)
+
+    host.ctx.unmount()
+    host.engine.unmount(host.root)
+
+    assert host.calls[2:] == [("unmount", 1, root), ("unmount", 1, leaf)]
+    assert host.disposed == [leaf, root]
+    assert host.engine.current_event_callback(root, "on_click") is None
+
+
+def test_rendered_event_handler_of_a_live_widget_stops_after_it_is_dropped() -> None:
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime import RenderContext, dirtyof
+
+    namespace = load_transformed_namespace(
+        """
+from typing import Any
+from pyrolyze.api import MISSING, MissingType, PyrolyzeHandler, UIElement, call_native, pyrolyze, use_state
+
+clicks = []
+setters = {}
+
+
+def _element(**kwds: Any) -> UIElement:
+    return UIElement(kind="Lifecycle", props=kwds)
+
+
+@pyrolyze
+def Box(name: str, *, on_click: PyrolyzeHandler[[], None] | MissingType = MISSING) -> None:
+    call_native(_element)(name=name, on_click=on_click)
+
+
+@pyrolyze
+def app() -> None:
+    armed, set_armed = use_state(True)
+    setters["armed"] = set_armed
+    if armed:
+        Box("w", on_click=lambda: clicks.append("click"))
+    else:
+        Box("w")
+""",
+        module_name="tests.mountable_engine_rendered_event_retirement",
+        filename="/virtual/tests/mountable_engine_rendered_event_retirement.py",
+    )
+    engine = MountableEngine({"Lifecycle": _lifecycle_spec()})
+    ctx = RenderContext()
+    pending: list[Callable[[], None]] = []
+    ctx.set_flush_poster(pending.append)
+    app = namespace["app"]
+    ctx.mount(lambda: app._pyrolyze_meta._func(ctx, dirtyof()))
+    node = engine.mount(ctx.committed_ui()[0])
+    handler = engine.current_event_callback(node.mountable, "on_click")
+    handler()
+
+    namespace["setters"]["armed"](False)
+    while pending:
+        pending.pop(0)()
+    engine.update(node, ctx.committed_ui()[0])
+
+    assert namespace["clicks"] == ["click"]
+    with pytest.raises(RuntimeError, match="event handler is inactive"):
+        engine.current_event_callback(node.mountable, "on_click")()
+
+
+def test_unmount_runs_on_unmount_parent_first_then_disposes_the_subtree() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle(
+            {"name": "root", "on_unmount": log.unmount("u")},
+            _lifecycle({"name": "leaf", "on_unmount": log.unmount("u")}),
+        ),
+        slot_id=("root", "lifecycle", 30),
+        call_site_id=930,
+    )
+
+    engine.unmount(node)
+
+    assert log.entries == [
+        ("unmount", "u:root"),
+        ("unmount", "u:leaf"),
+        ("dispose", "leaf"),
+        ("dispose", "root"),
+    ]
+
+
+def test_unmount_raises_handler_errors_after_the_whole_subtree_is_disposed() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+
+    def fail(label: str) -> Callable[[object], None]:
+        def on_unmount(_widget: object) -> None:
+            raise RuntimeError(f"on_unmount failed: {label}")
+
+        return on_unmount
+
+    node = engine.mount(
+        _lifecycle(
+            {"name": "root", "on_unmount": fail("root")},
+            _lifecycle({"name": "a", "on_unmount": fail("a")}),
+            _lifecycle({"name": "b", "on_unmount": log.unmount("u")}),
+        ),
+        slot_id=("root", "lifecycle", 31),
+        call_site_id=931,
+    )
+
+    with pytest.raises(ExceptionGroup) as raised:
+        engine.unmount(node)
+
+    assert [str(error) for error in raised.value.exceptions] == [
+        "on_unmount failed: root",
+        "on_unmount failed: a",
+    ]
+    assert log.entries == [
+        ("unmount", "u:b"),
+        ("dispose", "a"),
+        ("dispose", "b"),
+        ("dispose", "root"),
+    ]

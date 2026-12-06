@@ -25,7 +25,12 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
     _callback_key: object | None = managed(
         default=None, init=False, compare="identity", tx_key=PASS_TX_KEY
     )
-    _dispatch: Callable[..., None] | None = local_store(default=None)
+    # The callback selected when the handler retired. Event dispatch never
+    # reads it; only ``EventHandlerDispatch.final_callback`` does.
+    _retired_callback: Callable[..., Any] | None = managed(
+        default=None, init=False, compare="identity", tx_key=PASS_TX_KEY
+    )
+    _dispatch: EventHandlerDispatch | None = local_store(default=None)
 
     def stage_callback(
         self, *, callback: Callable[..., Any], dirty: bool
@@ -58,6 +63,9 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
             return self._dispatch_callable()
 
     def _stage_retirement(self) -> None:
+        callback = self._callback
+        if callback is not None:
+            self._retired_callback = callback
         self._callback = None
         self._callback_key = None
 
@@ -75,14 +83,49 @@ class EventHandlerSlotContextStateMgr(SlotContextStateMgr):
                 _note_membership_change(parent)
                 parent.children_state = children
 
-    def _dispatch_callable(self) -> Callable[..., None]:
+    def _dispatch_callable(self) -> EventHandlerDispatch:
         if self._dispatch is None:
-
-            def dispatch(*args: Any, **kwargs: Any) -> None:
-                callback = self.current._callback
-                if callback is None:
-                    raise RuntimeError("event handler is inactive")
-                callback(*args, **kwargs)
-
-            self._dispatch = dispatch
+            self._dispatch = EventHandlerDispatch(self)
         return self._dispatch
+
+
+class EventHandlerDispatch:
+    """The stable callable a slot-wrapped ``PyrolyzeHandler`` argument becomes.
+
+    Calling it delivers to the handler's committed callback and raises once the
+    handler has retired. ``final_callback`` serves a lifecycle handler
+    (``on_unmount``) of a widget removed in the same render that retired the
+    handler: the render commits before the host disposes the widget.
+    """
+
+    __slots__ = ("_handler", "__weakref__")
+
+    def __init__(self, handler: EventHandlerSlotContextStateMgr) -> None:
+        self._handler = handler
+
+    def __call__(self, *args: Any, **kwargs: Any) -> None:
+        callback = self._handler.current._callback
+        if callback is None:
+            raise RuntimeError("event handler is inactive")
+        callback(*args, **kwargs)
+
+    def final_callback(self) -> Callable[..., Any] | None:
+        """The committed callback, or the last one selected before retirement."""
+
+        current = self._handler.current
+        callback = current._callback
+        if callback is not None:
+            return callback
+        return current._retired_callback
+
+
+def final_handler_callback(handler: Callable[..., Any]) -> Callable[..., Any] | None:
+    """Resolve ``handler`` for a final lifecycle call on a widget being disposed.
+
+    A slot-wrapped handler resolves to its committed callback, or to the one it
+    held when it retired; any other callable is returned unchanged.
+    """
+
+    if isinstance(handler, EventHandlerDispatch):
+        return handler.final_callback()
+    return handler

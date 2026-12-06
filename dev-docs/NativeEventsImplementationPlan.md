@@ -304,6 +304,15 @@ Repos: `pyrolyze` (engine, generator), then each backend regenerates. Decision
   new sibling mounts. A raising `on_mount` or `on_unmount` does not abort the
   tree change: the outermost `mount` or `update` raises the collected errors
   (one as itself, several as an `ExceptionGroup`) after the tree is committed.
+- **Retired handlers.** The render that removes a widget commits, and retires
+  its slot-wrapped handlers, before the host reconciles and the engine
+  disposes the widget. Calling a retired handler still raises, so events stop
+  at commit; the engine calls `on_unmount` through
+  `EventHandlerDispatch.final_callback`, the callback the handler held when it
+  retired.
+- **Root teardown.** `MountableEngine.unmount(node)` runs the subtree's
+  `on_unmount` (parent first) and disposes it, raising collected handler
+  errors afterwards like `update`. Hosts use it to close a root.
 
 **Tests first**, in `pyrolyze/tests/test_mountable_engine_generic.py`: order
 relative to props, events and children; remount; child disposal; a handler

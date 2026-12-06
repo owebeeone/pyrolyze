@@ -21,6 +21,7 @@ from pyrolyze.api import (
     UIElement,
 )
 from pyrolyze.backends.mounts import MountedRef, apply_mount_states
+from pyrolyze.runtime.context_state_lcm.event_handler_slot_context import final_handler_callback
 from pyrolyze.backends.model import (
     AccessorKind,
     FillPolicy,
@@ -187,6 +188,20 @@ class MountableEngine:
     ) -> MountedMountableNode:
         with self._collecting_handler_errors():
             return self._update_node(node, element, slot_id=slot_id, call_site_id=call_site_id)
+
+    def unmount(self, node: MountedMountableNode) -> None:
+        """Tear down ``node``: run its subtree's ``on_unmount``, then dispose it.
+
+        For a host closing a mounted root, or dropping one before mounting a
+        new root. Handlers run parent first, before any disposal, as for a
+        child removed by ``update``. A raising handler does not stop the
+        teardown; the errors are raised once the whole subtree is disposed.
+        The caller detaches the root widget from its native parent, if any.
+        """
+
+        with self._collecting_handler_errors():
+            self._unmount_node_subtree(node)
+            self._dispose_node_subtree(node)
 
     def _update_node(
         self,
@@ -1215,8 +1230,14 @@ class MountableEngine:
         effective_props: Mapping[str, Any],
         mountable: object,
     ) -> None:
-        if spec.lifecycle is not None:
-            self._call_lifecycle_handler(effective_props.get(spec.lifecycle.unmount_prop), mountable)
+        if spec.lifecycle is None:
+            return
+        handler = effective_props.get(spec.lifecycle.unmount_prop)
+        if callable(handler):
+            # The render that removed this widget has already committed and may
+            # have retired a slot-wrapped handler; call the callback it held.
+            handler = final_handler_callback(handler)
+        self._call_lifecycle_handler(handler, mountable)
 
     def _forget_mountable_events(self, mountable: object) -> None:
         """Drop the event bookkeeping of ``mountable``."""
