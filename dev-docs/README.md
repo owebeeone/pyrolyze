@@ -39,7 +39,7 @@ portable events and toolkit escape hatches, written from building an
 application on the rc1 releases. The
 [implementation plan](NativeEventsImplementationPlan.md) restates what remains
 against the current source and splits it into slices. Its decisions are
-accepted; implementation has not landed yet.
+accepted; slices 1 to 5 and 7 are implemented, and slice 6 is design only.
 
 ## Sentinel dependency migration
 

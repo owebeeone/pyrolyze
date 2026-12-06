@@ -1,6 +1,7 @@
 # PyRolyze events: implementation plan
 
-**Status** · Plan, decisions accepted, not yet implemented. Written against
+**Status** · Slices 1 to 5 and 7 implemented; slice 6 is design only.
+Written against
 the `grip-pyrolyze-wz` workspace at `pyrolyze 0.1.0rc4`, `pyrolyze-qt6 0.1.0rc3`, `pyrolyze-tk
 0.1.0rc3`. It follows the [events proposal](NativeEventsProposal.md) and corrects it where the
 current source differs from the rc1 wheel the proposal was written from.
@@ -382,7 +383,11 @@ Work per repo:
   `_curated_generation.py` if it lists public parameters). Add one test that an
   AppKit widget receives `on_mount` after its props and events are applied, and
   `on_unmount` before disposal. Slices 2, 3 and 5 need a macOS run of the full
-  suite. Without one, the AppKit release waits, and rc5 is not tagged.
+  suite before AppKit's first release.
+- **macOS gate waived for core rc5 (owner, 2026-12-07).** `pyrolyze-appkit`
+  has never been published, so no installed AppKit can meet core rc5 untested.
+  The rc3 releases of `pyrolyze-qt6` and `pyrolyze-tk` pass the core suite
+  against the rc5 wheel. The macOS run gates the AppKit release instead.
 
 Not in scope: Tk and DearPyGui still do not suppress events caused by the
 engine's own writes (see the table at the top). That stays a known gap.
@@ -402,8 +407,8 @@ remove it, and assert one call each, in order.
 3. `pyrolyze-tk`, `pyrolyze-dearpygui`, `pyrolyze-appkit` (slice 7), each with
    floor `pyrolyze>=0.1.0rc5` and its own release. AppKit overrides several
    private engine methods (`_create_mountable`, `_event_dispatcher`,
-   `_apply_prop`, `update`), so slices 2, 3 and 5 need a macOS run before rc5
-   is tagged.
+   `_apply_prop`, `update`), so slices 2, 3 and 5 need a macOS run before the
+   AppKit release (the gate on core rc5 is waived; see slice 7).
 
 Slices 1 to 5 can start now. Slice 7 waits on the merged core changes.
 
