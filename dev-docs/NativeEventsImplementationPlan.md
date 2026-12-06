@@ -285,8 +285,9 @@ Repos: `pyrolyze` (engine, generator), then each backend regenerates. Decision
   the call inside `_create_mountable`: backends override that method.
   `_AppKitEngine._create_mountable` (`pyrolyze-appkit`,
   `src/pyrolyze_appkit/native_host.py`) builds the widget itself and never
-  calls the base method, so a call placed there would never reach AppKit. No
-  backend overrides `_mount_node`. Before disposal in
+  calls the base method, so a call placed there would never reach AppKit.
+  `DpgMountableEngine` overrides `_mount_node` but delegates to the base
+  method, so it is covered. Before disposal in
   `_dispose_node_subtree` and `_replace_node_mountable`, call
   `on_unmount(mountable)`. A remount calls unmount on the old widget and mount
   on the new one. The names are admitted in `update` the way event names are,
@@ -296,6 +297,13 @@ Repos: `pyrolyze` (engine, generator), then each backend regenerates. Decision
   rule.
 - A handler change after mount does not re-run `on_mount`. Only the latest
   `on_unmount` is called.
+- **As implemented (pending owner confirmation).** On a remount or kind
+  change, `on_unmount` runs on the old widget and its subtree (parent first)
+  before the replacement is built, and the replacement's `on_mount` runs after
+  it has taken the old widget's place. Removed children are unmounted before a
+  new sibling mounts. A raising `on_mount` or `on_unmount` does not abort the
+  tree change: the outermost `mount` or `update` raises the collected errors
+  (one as itself, several as an `ExceptionGroup`) after the tree is committed.
 
 **Tests first**, in `pyrolyze/tests/test_mountable_engine_generic.py`: order
 relative to props, events and children; remount; child disposal; a handler
