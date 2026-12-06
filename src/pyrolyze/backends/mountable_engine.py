@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import importlib
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from frozendict import frozendict
 
@@ -86,6 +87,24 @@ class _SelectorRoutingResult:
     selectors: tuple[SlotSelector, ...] | None
 
 
+@dataclass(frozen=True, slots=True)
+class _PendingMountHandler:
+    spec: UiWidgetSpec
+    effective_props: Mapping[str, Any]
+    mountable: object
+
+
+@dataclass(slots=True)
+class _MountHandlerHold:
+    """Holds back ``on_mount`` of the next ``_mount_node`` call (a remount).
+
+    The replacement's ``on_mount`` runs only once it has taken the old
+    widget's place, after the old widget's ``on_unmount``.
+    """
+
+    pending: _PendingMountHandler | None = None
+
+
 class MountableEngine:
     def __init__(
         self,
@@ -132,6 +151,10 @@ class MountableEngine:
         # One frame per ``_mount_children`` call: mountables replaced in place
         # whose disposal waits until that parent has re-applied its mount states.
         self._deferred_disposals: list[list[object]] = []
+        # Lifecycle handler errors of the outermost ``mount`` / ``update``. They
+        # never abort the tree change; they are raised once it is committed.
+        self._handler_errors: list[Exception] | None = None
+        self._mount_handler_hold: _MountHandlerHold | None = None
 
     def mount(
         self,
@@ -140,18 +163,19 @@ class MountableEngine:
         slot_id: Any | None = None,
         call_site_id: int | str | None = None,
     ) -> MountedMountableNode:
-        spec = self._spec_for(element.kind)
-        effective_props = self._initial_effective_props(spec, element)
-        return self._mount_node(
-            element=element,
-            spec=spec,
-            effective_props=effective_props,
-            key=MountableNodeKey(
-                slot_id=slot_id if slot_id is not None else element.slot_id,
-                call_site_id=call_site_id if call_site_id is not None else element.call_site_id,
-                kind=element.kind,
-            ),
-        )
+        with self._collecting_handler_errors():
+            spec = self._spec_for(element.kind)
+            effective_props = self._initial_effective_props(spec, element)
+            return self._mount_node(
+                element=element,
+                spec=spec,
+                effective_props=effective_props,
+                key=MountableNodeKey(
+                    slot_id=slot_id if slot_id is not None else element.slot_id,
+                    call_site_id=call_site_id if call_site_id is not None else element.call_site_id,
+                    kind=element.kind,
+                ),
+            )
 
     def update(
         self,
@@ -161,6 +185,17 @@ class MountableEngine:
         slot_id: Any | None = None,
         call_site_id: int | str | None = None,
     ) -> MountedMountableNode:
+        with self._collecting_handler_errors():
+            return self._update_node(node, element, slot_id=slot_id, call_site_id=call_site_id)
+
+    def _update_node(
+        self,
+        node: MountedMountableNode,
+        element: UIElement,
+        *,
+        slot_id: Any | None,
+        call_site_id: int | str | None,
+    ) -> MountedMountableNode:
         spec = self._spec_for(element.kind)
         next_key = MountableNodeKey(
             slot_id=slot_id if slot_id is not None else node.key.slot_id,
@@ -169,8 +204,10 @@ class MountableEngine:
         )
 
         if spec.kind != node.spec.kind:
-            replacement = self.mount(element, slot_id=next_key.slot_id, call_site_id=next_key.call_site_id)
-            self._replace_node_mountable(node, replacement)
+            self._remount_node(
+                node,
+                lambda: self.mount(element, slot_id=next_key.slot_id, call_site_id=next_key.call_site_id),
+            )
             return node
 
         next_effective = dict(node.effective_props)
@@ -216,13 +253,15 @@ class MountableEngine:
             for name in _lifecycle_prop_names(spec):
                 if name in next_effective:
                     node.effective_props[name] = next_effective[name]
-            replacement = self._mount_node(
-                element=element,
-                spec=spec,
-                effective_props=next_effective,
-                key=next_key,
+            self._remount_node(
+                node,
+                lambda: self._mount_node(
+                    element=element,
+                    spec=spec,
+                    effective_props=next_effective,
+                    key=next_key,
+                ),
             )
-            self._replace_node_mountable(node, replacement)
             return node
 
         self._apply_changed_props(node.mountable, spec, changed_props)
@@ -275,6 +314,9 @@ class MountableEngine:
         effective_props: Mapping[str, Any],
         key: MountableNodeKey,
     ) -> MountedMountableNode:
+        # Taken on entry, so only this node's ``on_mount`` is held, not its children's.
+        hold = self._mount_handler_hold
+        self._mount_handler_hold = None
         mountable = self._create_mountable(spec, effective_props)
         child_nodes, mount_states = self._mount_children(
             mountable,
@@ -294,8 +336,37 @@ class MountableEngine:
         self._event_nodes[id(mountable)] = node
         # Called here, not in ``_create_mountable``: backends override that.
         # The node is complete first, so a raising handler leaves it mounted.
-        self._call_on_mount(spec, effective_props, mountable)
+        if hold is not None:
+            hold.pending = _PendingMountHandler(
+                spec=spec, effective_props=dict(effective_props), mountable=mountable
+            )
+        else:
+            self._call_on_mount(spec, effective_props, mountable)
         return node
+
+    def _remount_node(
+        self,
+        node: MountedMountableNode,
+        mount_replacement: Callable[[], MountedMountableNode],
+    ) -> None:
+        """Replace ``node``'s mountable: unmount the old subtree, then mount the new one.
+
+        ``on_unmount`` runs on the old widget and its subtree before the
+        replacement is built. The replacement's own ``on_mount`` runs after it
+        has taken the old widget's place and placement.
+        """
+
+        self._unmount_node_subtree(node)
+        hold = _MountHandlerHold()
+        self._mount_handler_hold = hold
+        try:
+            replacement = mount_replacement()
+        finally:
+            self._mount_handler_hold = None
+        self._replace_node_mountable(node, replacement)
+        pending = hold.pending
+        if pending is not None:
+            self._call_on_mount(pending.spec, pending.effective_props, pending.mountable)
 
     def _replace_node_mountable(
         self,
@@ -304,6 +375,7 @@ class MountableEngine:
     ) -> None:
         """Swap ``replacement``'s mountable and subtree into ``node``.
 
+        The caller has already run the old subtree's ``on_unmount`` handlers.
         The old children were not reused by the replacement, so their subtrees
         are disposed. The old mountable is disposed only after the parent has
         re-applied its mount states (which still name it), or at once when
@@ -312,8 +384,6 @@ class MountableEngine:
 
         old_mountable = node.mountable
         old_children = node.child_nodes
-        old_spec = node.spec
-        old_effective_props = node.effective_props
         placement = (
             None if self._capture_placement is None else self._capture_placement(old_mountable)
         )
@@ -327,16 +397,13 @@ class MountableEngine:
         self._event_nodes[id(node.mountable)] = node
         if self._restore_placement is not None:
             self._restore_placement(node.mountable, placement)
-        try:
-            self._call_on_unmount(old_spec, old_effective_props, old_mountable)
-        finally:
-            for child in old_children:
-                self._dispose_node_subtree(child)
-            self._forget_mountable_events(old_mountable)
-            if self._deferred_disposals:
-                self._deferred_disposals[-1].append(old_mountable)
-            elif self._dispose_mountable is not None:
-                self._dispose_mountable(old_mountable)
+        for child in old_children:
+            self._dispose_node_subtree(child)
+        self._forget_mountable_events(old_mountable)
+        if self._deferred_disposals:
+            self._deferred_disposals[-1].append(old_mountable)
+        elif self._dispose_mountable is not None:
+            self._dispose_mountable(old_mountable)
 
     def _spec_for(self, kind: str) -> UiWidgetSpec:
         spec = self._mountable_specs.get(kind)
@@ -756,7 +823,7 @@ class MountableEngine:
         routed_inputs = self._build_mount_advert_dag(spec, natural_inputs)
         flattened_children = self._flatten_native_mount_attachments(spec, routed_inputs)
         reusable_children = _child_node_pool(old_child_nodes or [])
-        child_nodes: list[MountedMountableNode] = []
+        matched_children: list[tuple[UIElement, Any, int | str | None, MountedMountableNode | None]] = []
         for index, attachment in enumerate(flattened_children):
             child = self._with_implicit_parent_constructor_props(
                 attachment.element,
@@ -771,6 +838,13 @@ class MountableEngine:
                 slot_id=child_slot_id,
                 call_site_id=child_call_site_id,
             )
+            matched_children.append((child, child_slot_id, child_call_site_id, current))
+        removed_children = _remaining_reusable_children(reusable_children)
+        # Removed children are unmounted before any new child mounts.
+        for removed_child in removed_children:
+            self._unmount_node_subtree(removed_child)
+        child_nodes: list[MountedMountableNode] = []
+        for child, child_slot_id, child_call_site_id, current in matched_children:
             if current is None:
                 child_nodes.append(
                     self.mount(
@@ -791,7 +865,7 @@ class MountableEngine:
         mount_states = self._build_mount_states(child_nodes, flattened_children)
 
         self._apply_child_mount_states(parent, child_nodes, mount_states, old_mount_states)
-        for removed_child in _remaining_reusable_children(reusable_children):
+        for removed_child in removed_children:
             self._dispose_node_subtree(removed_child)
         return child_nodes, mount_states
 
@@ -1071,17 +1145,60 @@ class MountableEngine:
                 return False
         return True
 
+    def _unmount_node_subtree(self, node: MountedMountableNode) -> None:
+        """Call ``on_unmount`` on ``node``, then on its subtree, before any disposal.
+
+        Each node's handler runs before its children's, so it still sees the
+        subtree whole.
+        """
+
+        self._call_on_unmount(node.spec, node.effective_props, node.mountable)
+        for child in node.child_nodes:
+            self._unmount_node_subtree(child)
+
     def _dispose_node_subtree(self, node: MountedMountableNode) -> None:
+        """Dispose ``node``'s subtree; its ``on_unmount`` handlers have already run."""
+
         mountable = node.mountable
+        for child in node.child_nodes:
+            self._dispose_node_subtree(child)
+        self._forget_mountable_events(mountable)
+        if self._dispose_mountable is not None:
+            self._dispose_mountable(mountable)
+
+    @contextmanager
+    def _collecting_handler_errors(self) -> Iterator[None]:
+        """Collect lifecycle handler errors until the outermost operation ends.
+
+        The outermost ``mount`` / ``update`` raises them after its tree change
+        is complete: the error itself when one handler failed, otherwise an
+        ``ExceptionGroup`` in call order.
+        """
+
+        if self._handler_errors is not None:
+            yield
+            return
+        errors: list[Exception] = []
+        self._handler_errors = errors
         try:
-            # Before the subtree goes, so the handler still sees it whole.
-            self._call_on_unmount(node.spec, node.effective_props, mountable)
+            yield
         finally:
-            for child in node.child_nodes:
-                self._dispose_node_subtree(child)
-            self._forget_mountable_events(mountable)
-            if self._dispose_mountable is not None:
-                self._dispose_mountable(mountable)
+            self._handler_errors = None
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup("mountable lifecycle handlers failed", errors)
+
+    def _call_lifecycle_handler(self, handler: object, mountable: object) -> None:
+        if not callable(handler):
+            return
+        if self._handler_errors is None:
+            handler(mountable)
+            return
+        try:
+            handler(mountable)
+        except Exception as exc:
+            self._handler_errors.append(exc)
 
     def _call_on_mount(
         self,
@@ -1090,7 +1207,7 @@ class MountableEngine:
         mountable: object,
     ) -> None:
         if spec.lifecycle is not None:
-            _call_lifecycle_handler(effective_props.get(spec.lifecycle.mount_prop), mountable)
+            self._call_lifecycle_handler(effective_props.get(spec.lifecycle.mount_prop), mountable)
 
     def _call_on_unmount(
         self,
@@ -1099,7 +1216,7 @@ class MountableEngine:
         mountable: object,
     ) -> None:
         if spec.lifecycle is not None:
-            _call_lifecycle_handler(effective_props.get(spec.lifecycle.unmount_prop), mountable)
+            self._call_lifecycle_handler(effective_props.get(spec.lifecycle.unmount_prop), mountable)
 
     def _forget_mountable_events(self, mountable: object) -> None:
         """Drop the event bookkeeping of ``mountable``."""
@@ -1392,11 +1509,6 @@ class MountableEngine:
 
 def _default_is_value_prop(_mountable: object, _spec: UiWidgetSpec, prop: UiPropSpec) -> bool:
     return prop.getter_kind in {AccessorKind.METHOD, AccessorKind.PYTHON_PROPERTY}
-
-
-def _call_lifecycle_handler(handler: object, mountable: object) -> None:
-    if callable(handler):
-        handler(mountable)
 
 
 def _lifecycle_prop_names(spec: UiWidgetSpec) -> tuple[str, ...]:

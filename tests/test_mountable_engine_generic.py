@@ -1084,9 +1084,9 @@ def test_remount_unmounts_the_old_widget_and_mounts_the_new_one() -> None:
     assert node.mountable.generation == 1
     assert log.entries == [
         ("mount", "first:w"),
-        ("mount", "second:w"),
         ("unmount", "second:w"),
         ("dispose", "w"),
+        ("mount", "second:w"),
     ]
 
 
@@ -1105,7 +1105,7 @@ def test_kind_change_unmounts_the_old_widget_with_its_own_handler() -> None:
 
     engine.update(node, UIElement(kind="Other", props={"name": "w", "on_mount": log.mount("new")}))
 
-    assert log.entries == [("mount", "new:w"), ("unmount", "old:w"), ("dispose", "w")]
+    assert log.entries == [("unmount", "old:w"), ("dispose", "w"), ("mount", "new:w")]
 
 
 def test_disposing_a_subtree_unmounts_each_node_before_its_disposal() -> None:
@@ -1179,6 +1179,194 @@ def test_raising_on_unmount_still_disposes_the_widget() -> None:
 
     assert log.entries == [("dispose", "leaf")]
     assert engine.current_event_callback(leaf, "on_click") is None
+
+
+@dataclass
+class _WidgetRef:
+    """The usual ref pattern: ``on_mount`` stores the widget, ``on_unmount`` clears it."""
+
+    widget: object | None = None
+
+    def on_mount(self, widget: object) -> None:
+        self.widget = widget
+
+    def on_unmount(self, _widget: object) -> None:
+        self.widget = None
+
+
+def test_remount_leaves_a_ref_pointing_at_the_live_widget() -> None:
+    ref = _WidgetRef()
+    engine = _lifecycle_engine(_LifecycleLog())
+    props = {"name": "w", "on_mount": ref.on_mount, "on_unmount": ref.on_unmount}
+    node = engine.mount(_lifecycle(props), slot_id=("root", "lifecycle", 11), call_site_id=920)
+
+    engine.update(node, _lifecycle({**props, "generation": 1}))
+
+    assert ref.widget is node.mountable
+
+
+def test_remount_unmounts_the_old_subtree_before_mounting_the_new_one() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+    node = engine.mount(
+        _lifecycle(
+            {"name": "w", "on_mount": log.mount("m"), "on_unmount": log.unmount("u")},
+            _lifecycle({"name": "leaf", "on_mount": log.mount("m"), "on_unmount": log.unmount("u")}),
+        ),
+        slot_id=("root", "lifecycle", 12),
+        call_site_id=921,
+    )
+    log.entries.clear()
+
+    engine.update(
+        node,
+        _lifecycle(
+            {"name": "w", "generation": 1, "on_mount": log.mount("m"), "on_unmount": log.unmount("u")},
+            _lifecycle({"name": "leaf", "on_mount": log.mount("m"), "on_unmount": log.unmount("u")}),
+        ),
+    )
+
+    assert log.entries == [
+        ("unmount", "u:w"),
+        ("unmount", "u:leaf"),
+        ("mount", "m:leaf"),
+        ("dispose", "leaf"),
+        ("dispose", "w"),
+        ("mount", "m:w"),
+    ]
+
+
+def test_root_remount_calls_on_mount_after_placement_is_restored() -> None:
+    events: list[str] = []
+    engine = MountableEngine(
+        {"Lifecycle": _lifecycle_spec()},
+        capture_placement=lambda _widget: "placement",
+        restore_placement=lambda widget, _placement: events.append(f"restore:{widget.generation}"),
+    )
+    node = engine.mount(
+        _lifecycle({"name": "w", "on_mount": lambda widget: events.append(f"mount:{widget.generation}")}),
+        slot_id=("root", "lifecycle", 13),
+        call_site_id=922,
+    )
+
+    engine.update(
+        node,
+        _lifecycle(
+            {"name": "w", "generation": 1, "on_mount": lambda widget: events.append(f"mount:{widget.generation}")}
+        ),
+    )
+
+    assert events == ["mount:0", "restore:1", "mount:1"]
+
+
+def test_swapping_siblings_leaves_a_ref_pointing_at_the_live_widget() -> None:
+    ref = _WidgetRef()
+    engine = _lifecycle_engine(_LifecycleLog())
+
+    def child(name: str, call_site_id: int) -> UIElement:
+        return UIElement(
+            kind="Lifecycle",
+            props={"name": name, "on_mount": ref.on_mount, "on_unmount": ref.on_unmount},
+            call_site_id=call_site_id,
+        )
+
+    node = engine.mount(
+        _lifecycle({"name": "root"}, child("a", 1)),
+        slot_id=("root", "lifecycle", 14),
+        call_site_id=923,
+    )
+
+    engine.update(node, _lifecycle({"name": "root"}, child("b", 2)))
+
+    assert [child_node.mountable.name for child_node in node.child_nodes] == ["b"]
+    assert ref.widget is node.child_nodes[0].mountable
+
+
+def test_raising_on_unmount_still_commits_the_parent_and_disposes_every_removed_child() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+
+    def on_unmount(_widget: _FakeLifecycleWidget) -> None:
+        raise RuntimeError("on_unmount failed")
+
+    node = engine.mount(
+        _lifecycle(
+            {"name": "root"},
+            _lifecycle({"name": "a", "on_unmount": on_unmount}),
+            _lifecycle({"name": "b", "on_unmount": log.unmount("u")}),
+        ),
+        slot_id=("root", "lifecycle", 15),
+        call_site_id=924,
+    )
+    old_a = node.child_nodes[0].mountable
+
+    with pytest.raises(RuntimeError, match="on_unmount failed"):
+        engine.update(node, _lifecycle({"name": "root"}))
+
+    assert log.entries == [("unmount", "u:b"), ("dispose", "a"), ("dispose", "b")]
+    assert node.child_nodes == []
+    assert node.mount_states == {}
+    assert node.mountable.children == []
+
+    engine.update(node, _lifecycle({"name": "root"}, _lifecycle({"name": "a", "on_mount": log.mount("m")})))
+
+    assert node.child_nodes[0].mountable is not old_a
+    assert log.entries[-1] == ("mount", "m:a")
+    assert node.mountable.children == [node.child_nodes[0].mountable]
+
+
+def test_raising_on_unmount_in_a_subtree_still_disposes_the_whole_subtree() -> None:
+    log = _LifecycleLog()
+    engine = _lifecycle_engine(log)
+
+    def on_unmount(widget: _FakeLifecycleWidget) -> None:
+        raise RuntimeError(f"on_unmount failed: {widget.name}")
+
+    node = engine.mount(
+        _lifecycle(
+            {"name": "root"},
+            _lifecycle(
+                {"name": "branch", "on_unmount": on_unmount},
+                _lifecycle({"name": "x", "on_unmount": on_unmount}),
+                _lifecycle({"name": "y", "on_unmount": log.unmount("u")}),
+            ),
+        ),
+        slot_id=("root", "lifecycle", 16),
+        call_site_id=925,
+    )
+
+    with pytest.raises(ExceptionGroup) as raised:
+        engine.update(node, _lifecycle({"name": "root"}))
+
+    assert [str(error) for error in raised.value.exceptions] == [
+        "on_unmount failed: branch",
+        "on_unmount failed: x",
+    ]
+    assert log.entries == [
+        ("unmount", "u:y"),
+        ("dispose", "x"),
+        ("dispose", "y"),
+        ("dispose", "branch"),
+    ]
+    assert node.child_nodes == []
+
+
+def test_raising_on_mount_of_an_added_child_still_commits_the_parent() -> None:
+    engine = _lifecycle_engine(_LifecycleLog())
+    node = engine.mount(_lifecycle({"name": "root"}), slot_id=("root", "lifecycle", 17), call_site_id=926)
+
+    def on_mount(_widget: _FakeLifecycleWidget) -> None:
+        raise RuntimeError("on_mount failed")
+
+    with pytest.raises(RuntimeError, match="on_mount failed"):
+        engine.update(node, _lifecycle({"name": "root"}, _lifecycle({"name": "c", "on_mount": on_mount})))
+
+    (child,) = node.child_nodes
+    assert node.mountable.children == [child.mountable]
+
+    engine.update(node, _lifecycle({"name": "root"}, _lifecycle({"name": "c"})))
+
+    assert node.child_nodes == [child]
 
 
 class _SelfBuildingEngine(MountableEngine):
