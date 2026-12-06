@@ -225,7 +225,20 @@ def test_main_limits_the_audit_to_the_accepted_catalog(
     assert "QAxWidget" not in report
 
 
-def test_main_emit_prints_learning_source(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_emit_prints_learning_source(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pyrolyze_tools.audit_qt_signals as audit
+
+    # Audit against learnings without the QAbstractItemView entry, so the test
+    # does not depend on which signals the live learnings already cover.
+    live = audit.load_learnings(audit.ROOT_MODULE)
+    monkeypatch.setattr(
+        audit,
+        "load_learnings",
+        lambda _root: frozendict({k: v for k, v in live.items() if k != "QAbstractItemView"}),
+    )
     # The whole accepted catalog is audited; --kind only selects what is printed.
     # doubleClicked is declared by QAbstractItemView, so it is proposed there.
     assert main(["--emit", "--kind", "QAbstractItemView", "--kind", "QTableView"]) == 0
