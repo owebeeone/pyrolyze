@@ -205,6 +205,12 @@ Repos: `pyrolyze` (hook), `pyrolyze-qt6` (policy). Decision 2 accepted.
   boxes, `currentText` or `currentIndex` for `QComboBox`. Cache per class.
 - This costs one property read per update for one prop per widget, not one per
   prop.
+- **Skip equal writes (confirmed by the owner, 2026-12-07).** The Qt engine
+  does not write a USER property the widget already holds (Qt-property getter,
+  same type, equal value), on any update. Without it, typing in a declared
+  `QLineEdit` would lose the cursor on every flush. `QTextEdit.html` and
+  `QTextBrowser.html` stay uncontrolled, because Qt normalises the HTML it
+  returns.
 
 **3b. Reassert when no update follows.** 3a only acts when an update runs. A
 handler that changes no state leaves the widget on the user's value.
@@ -297,13 +303,17 @@ Repos: `pyrolyze` (engine, generator), then each backend regenerates. Decision
   rule.
 - A handler change after mount does not re-run `on_mount`. Only the latest
   `on_unmount` is called.
-- **As implemented (pending owner confirmation).** On a remount or kind
+- **Order and errors (confirmed by the owner, 2026-12-07).** On a remount or kind
   change, `on_unmount` runs on the old widget and its subtree (parent first)
   before the replacement is built, and the replacement's `on_mount` runs after
   it has taken the old widget's place. Removed children are unmounted before a
   new sibling mounts. A raising `on_mount` or `on_unmount` does not abort the
   tree change: the outermost `mount` or `update` raises the collected errors
-  (one as itself, several as an `ExceptionGroup`) after the tree is committed.
+  (one as itself, several as an `ExceptionGroup`) after the tree is committed. Host
+  close in Qt, Tk and AppKit follows the same rule.
+- **A dropped `on_unmount` (confirmed).** When a live widget stops declaring
+  `on_unmount`, the prop keeps its effective value like any omitted prop, so
+  the widget still gets the last handler it had.
 - **Retired handlers.** The render that removes a widget commits, and retires
   its slot-wrapped handlers, before the host reconciles and the engine
   disposes the widget. Calling a retired handler still raises, so events stop
