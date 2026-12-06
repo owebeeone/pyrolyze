@@ -12,9 +12,8 @@ In the current package, PyRolyze includes:
 - a source API in `src/pyrolyze/api.py`
 - a versioned AST compiler in `src/pyrolyze/compiler/`
 - a context-graph runtime in `src/pyrolyze/runtime/`
-- a shared engine for generated backend libraries; the PySide6, Tkinter and
-  Dear PyGui backends are separate packages (`pyrolyze-qt6`, `pyrolyze-tk`,
-  `pyrolyze-dearpygui`) that depend on `pyrolyze`
+- a shared engine for generated backend libraries, with Qt 6 and Tkinter
+  released as `pyrolyze-qt6` and `pyrolyze-tk`
 - source-backed golden tests and versioned Python test runs
 
 What it is good for:

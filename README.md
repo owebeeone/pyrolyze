@@ -28,7 +28,7 @@ pip install pyrolyze pyrolyze-tk    # Tkinter (needs a Python build with Tcl/Tk)
 | Qt 6 | `pyrolyze-qt6` | `pyrolyze_qt6.generated_library` |
 | Tkinter | `pyrolyze-tk` | `pyrolyze_tk.generated_library` |
 
-## Enabling the compiler
+## Loading components
 
 PyRolyze compiles a module when it is imported through its import hook, and
 only modules marked with a `#@pyrolyze` comment in their first two lines:
@@ -38,17 +38,16 @@ only modules marked with a `#@pyrolyze` comment in their first two lines:
 from pyrolyze.api import pyrolyze, use_state
 ```
 
-The hook has to be active before the module is imported:
+The hook has to be active before the module is loaded:
 
-- **Plain `python`:** run `pyrolyze-import-hook-pth install` once in your
-  virtual environment. It writes a `pyrolyze_import_hook.pth` file into
-  `site-packages` that installs the hook at interpreter start-up.
-  `pyrolyze-import-hook-pth remove` takes it out again. To install the hook
-  from your own code instead, call
-  `pyrolyze.import_hook.install_startup_import_hook()` before importing any
-  marked module.
-- **pytest:** installing `pyrolyze` registers a pytest plugin that enables the
-  hook automatically. To run pytest without it, use `pytest -p no:pyrolyze`.
+- **Launching from a Python script:** import `pyrolyze` in the launcher before
+  importing your marked component modules.
+- **Launching a marked module with `python -m`:** run
+  `pyrolyze-import-hook-pth install` once in the virtual environment to load the
+  hook at interpreter startup. Remove it with
+  `pyrolyze-import-hook-pth remove`.
+- **pytest:** the installed `pyrolyze` plugin enables the hook before test
+  collection. Disable the plugin with `pytest -p no:pyrolyze`.
 
 The hook leaves unmarked modules alone and caches compiled bytecode next to the
 source, so later imports do not recompile.
@@ -158,6 +157,7 @@ if __name__ == "__main__":
 - [Authoring overview](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Authoring_Overview.md)
 - [Hooks and state](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Hooks_And_State.md)
 - [Mount and mount points](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Mount_And_Mount_Points.md)
+- [Native widgets and lifecycle callbacks](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Native_UI_And_UIElement.md)
 - [Testing PyRolyze code](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Testing_Pyrolyze_Code.md)
 - [Architecture](https://github.com/owebeeone/pyrolyze/blob/main/docs/design/Architecture.md)
 - [Contributor guide](https://github.com/owebeeone/pyrolyze/blob/main/docs/contributor/README.md)

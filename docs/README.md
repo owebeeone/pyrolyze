@@ -1,8 +1,8 @@
 # PyRolyze Docs
 
-This docs tree describes the `pyrolyze` package as it exists today. The
-PySide6, tkinter and Dear PyGui backends are separate packages
-(`pyrolyze-qt6`, `pyrolyze-tk`, `pyrolyze-dearpygui`).
+This docs tree describes the `pyrolyze` package. PyRolyze 0.1.0 supports Qt 6
+(`pyrolyze-qt6`) and Tkinter (`pyrolyze-tk`) as separate backend packages.
+AppKit and Dear PyGui are works in progress.
 
 It is organized by reader and task:
 

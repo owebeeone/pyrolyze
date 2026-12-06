@@ -31,8 +31,8 @@ Current runtime contract:
 
 ## Kinds
 
-Generated backend libraries (`pyrolyze_qt6`, `pyrolyze_tk`,
-`pyrolyze_dearpygui`) define their own kinds, one per generated component, and
+The generated Qt and Tkinter libraries (`pyrolyze_qt6`, `pyrolyze_tk`)
+define their own kinds, one per generated component, and
 reconcile them with the shared mountable engine.
 
 The semantic v1 reconciler (`src/pyrolyze/runtime/mount_reconciler.py`) knows
@@ -48,3 +48,23 @@ this frozen set of normalized kinds:
 
 Custom kinds require reconciler and backend work. See
 [Building_A_UI_Library.md](Building_A_UI_Library.md).
+
+## Native widget lifecycle callbacks
+
+Pass `on_mount` or `on_unmount` to a generated widget when you need its
+native toolkit object. For example, in a Qt component:
+
+```python
+Qt.CQLineEdit(text="Edit me", on_mount=lambda widget: widget.selectAll())
+```
+
+- `on_mount(widget)` runs after the engine sets up the widget, connects its
+  events and mounts its declared children. A later update can replace the
+  callback without running it again for the same widget.
+- `on_unmount(widget)` runs before disposal, while the toolkit object still
+  exists. The engine calls the parent's handler before the children's handlers.
+- A replacement unmounts the old widget before mounting the new one.
+  Callback errors are reported after the engine completes the tree change.
+
+Use [component hooks](Hooks_And_State.md) for component-owned resources such
+as subscriptions.
