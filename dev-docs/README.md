@@ -32,6 +32,15 @@ removes eager transformation before Python's warm bytecode lookup. Diagnostic
 compiler artifacts remain available on demand; this does not implement widget
 sharding or change the lazy-loading design's acceptance scope.
 
+## Native Events
+
+The [events proposal](NativeEventsProposal.md) describes toolkit signals,
+portable events and toolkit escape hatches, written from building an
+application on the rc1 releases. The
+[implementation plan](NativeEventsImplementationPlan.md) restates what remains
+against the current source and splits it into slices. Its decisions are
+accepted; implementation has not landed yet.
+
 ## Sentinel dependency migration
 
 The operator authorized replacing active PyRolyze-owned fixed sentinels with
