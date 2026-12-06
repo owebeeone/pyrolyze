@@ -14,6 +14,12 @@ widgets (Qt 6 or Tkinter).
 
 Supported Python versions: 3.12, 3.13, 3.14 and 3.15.
 
+For UIs backed by application data, pair PyRolyze with
+[GRIP–PyRolyze](https://github.com/owebeeone/grip-pyrolyze). Components read
+named values, and the app chooses which providers supply them. The
+[GRIP quickstart](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/GRIP_Quickstart.md)
+shows how to swap a test value for data from a file using the same view.
+
 ## Install
 
 `pyrolyze` is the compiler and runtime. Install it with a backend:
