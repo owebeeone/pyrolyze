@@ -1476,14 +1476,16 @@ class _RenderedLifecycleHost:
             self.engine.update(self.root, element)
 
 
-def _render_lifecycle_host() -> _RenderedLifecycleHost:
+def _render_lifecycle_host(
+    source: str = _RENDERED_LIFECYCLE_SOURCE, name: str = "mountable_engine_rendered_lifecycle"
+) -> _RenderedLifecycleHost:
     from pyrolyze.compiler import load_transformed_namespace
     from pyrolyze.runtime import RenderContext, dirtyof
 
     namespace = load_transformed_namespace(
-        _RENDERED_LIFECYCLE_SOURCE,
-        module_name="tests.mountable_engine_rendered_lifecycle",
-        filename="/virtual/tests/mountable_engine_rendered_lifecycle.py",
+        source,
+        module_name=f"tests.{name}",
+        filename=f"/virtual/tests/{name}.py",
     )
     disposed: list[object] = []
     engine = MountableEngine({"Lifecycle": _lifecycle_spec()}, dispose_mountable=disposed.append)
@@ -1538,6 +1540,71 @@ def test_rendered_root_close_unmounts_the_tree_after_the_render_context_retires(
     assert host.calls[2:] == [("unmount", 1, root), ("unmount", 1, leaf)]
     assert host.disposed == [leaf, root]
     assert host.engine.current_event_callback(root, "on_click") is None
+
+
+_FORWARDED_LIFECYCLE_SOURCE = '''
+from typing import Any
+from pyrolyze.api import MISSING, MissingType, PyrolyzeHandler, UIElement, call_native, pyrolyze, use_state
+
+calls = []
+setters = {}
+
+
+def _element(**kwds: Any) -> UIElement:
+    return UIElement(kind="Lifecycle", props=kwds)
+
+
+@pyrolyze
+def Box(name: str, *, on_unmount: PyrolyzeHandler[[Any], None] | MissingType = MISSING) -> None:
+    call_native(_element)(name=name, on_unmount=on_unmount)
+
+
+@pyrolyze
+def Middle(name: str, *, on_unmount: PyrolyzeHandler[[Any], None] | MissingType = MISSING) -> None:
+    Box(name, on_unmount=on_unmount)
+
+
+@pyrolyze
+def Outer(name: str, *, on_unmount: PyrolyzeHandler[[Any], None] | MissingType = MISSING) -> None:
+    Middle(name, on_unmount=on_unmount)
+
+
+@pyrolyze
+def app() -> None:
+    shown, set_shown = use_state(True)
+    tick, set_tick = use_state(0)
+    setters["shown"] = set_shown
+    setters["tick"] = set_tick
+    with Box("root"):
+        if shown:
+            Outer("leaf", on_unmount=lambda widget: calls.append(("unmount", tick, widget)))
+'''
+
+
+def test_rendered_child_removal_calls_an_on_unmount_forwarded_through_components() -> None:
+    host = _render_lifecycle_host(_FORWARDED_LIFECYCLE_SOURCE, "mountable_engine_forwarded_lifecycle")
+    (leaf_node,) = host.root.child_nodes
+    leaf = leaf_node.mountable
+
+    host.set("tick", 1)
+    host.set("shown", False)
+
+    assert host.calls == [("unmount", 1, leaf)]
+    assert host.disposed == [leaf]
+
+
+def test_rendered_root_close_calls_an_on_unmount_forwarded_through_components() -> None:
+    host = _render_lifecycle_host(_FORWARDED_LIFECYCLE_SOURCE, "mountable_engine_forwarded_lifecycle_close")
+    root = host.root.mountable
+    (leaf_node,) = host.root.child_nodes
+    leaf = leaf_node.mountable
+    host.set("tick", 1)
+
+    host.ctx.unmount()
+    host.engine.unmount(host.root)
+
+    assert host.calls == [("unmount", 1, leaf)]
+    assert host.disposed == [leaf, root]
 
 
 def test_rendered_event_handler_of_a_live_widget_stops_after_it_is_dropped() -> None:

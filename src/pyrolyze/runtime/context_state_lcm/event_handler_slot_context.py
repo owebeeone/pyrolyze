@@ -110,22 +110,32 @@ class EventHandlerDispatch:
         callback(*args, **kwargs)
 
     def final_callback(self) -> Callable[..., Any] | None:
-        """The committed callback, or the last one selected before retirement."""
+        """The committed callback, or the last one selected before retirement.
 
-        current = self._handler.current
-        callback = current._callback
-        if callback is not None:
-            return callback
-        return current._retired_callback
+        A handler forwarded through components holds another component's
+        dispatch; that one resolves the same way, down to the user callback.
+        """
+
+        return final_handler_callback(self)
 
 
 def final_handler_callback(handler: Callable[..., Any]) -> Callable[..., Any] | None:
     """Resolve ``handler`` for a final lifecycle call on a widget being disposed.
 
     A slot-wrapped handler resolves to its committed callback, or to the one it
-    held when it retired; any other callable is returned unchanged.
+    held when it retired, repeatedly while that is itself slot-wrapped (a
+    handler forwarded through components); any other callable is returned
+    unchanged.
     """
 
-    if isinstance(handler, EventHandlerDispatch):
-        return handler.final_callback()
-    return handler
+    seen: set[int] = set()
+    callback: Callable[..., Any] | None = handler
+    while isinstance(callback, EventHandlerDispatch):
+        if id(callback) in seen:
+            return None
+        seen.add(id(callback))
+        current = callback._handler.current
+        callback = current._callback
+        if callback is None:
+            callback = current._retired_callback
+    return callback
