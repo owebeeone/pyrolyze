@@ -1,12 +1,12 @@
-# Direct Mode Design Proposal (Revision 4)
+# Direct Mode Design Proposal (Revision 5)
 
-**Status:** Revised design proposal (not yet implemented in production; ready for final Consistency and Safety GO closure against Round 3 verdict).  
-**Scope:** Specifies a **process-wide, opt-in Direct Mode** runtime (`DirectRuntimeMode`) as an alternative to the default YIDL-backed Transactional Mode (`TransactionalRuntimeMode`). The initial implementation and acceptance scope is **Qt-first** (`pyrolyze` core + `grip-pyrolyze` + `pyrolyze-qt6`), designed around `MountableEngine`’s adapter-owned seam so `pyrolyze-tk` and `pyrolyze-dearpygui` can be admitted in subsequent backend slices without redesigning the core runtime.  
+**Status:** Revised design proposal (not yet implemented in production; ready for re-review).
+**Scope:** Specifies a **process-wide, opt-in Direct Mode** runtime (`DirectRuntimeMode`) as an alternative to the default YIDL-backed Transactional Mode (`TransactionalRuntimeMode`), selectable either via `configure_runtime(...)` or the zero-code-edit `PYROLYZE_RUNTIME_MODE` CLI/environment toggle. The initial implementation and acceptance scope is **Qt-first** (`pyrolyze` core + `grip-pyrolyze` + `pyrolyze-qt6`), designed around `MountableEngine`’s adapter-owned seam so `pyrolyze-tk` and `pyrolyze-dearpygui` can be admitted in subsequent backend slices without redesigning the core runtime.
 **Key architectural decisions:**
-1. **Single mode per process (immutable at startup):** A process runs either all Transactional (default) or all Direct; mixed-mode execution within one process is disallowed.
+1. **Single mode per process (immutable at startup):** A process runs either all Transactional (default) or all Direct, configured by `configure_runtime(...)` or `PYROLYZE_RUNTIME_MODE`; mixed-mode execution within one process is disallowed.
 2. **`#@pyrolyze` compilation stays mandatory:** No compilerless `@pyrolyze` decoration. Existing `PyrolyzeNotCompiledError` import-time diagnostics remain unchanged.
-3. **Explicit frame passing & adapter-owned native seam:** Direct-transformed bodies take an explicit local frame argument (foreign/untransformed callers cannot borrow an active render frame), and native creation, prop/method/event patching, layout replacement, child-only remount propagation, and controlled-widget registration route through `MountableEngine`’s subclass-hookable methods.
-4. **Pure Direct failure semantics only:** Staged pre-native-write discard is removed from this specification’s acceptance scope and isolated as a non-normative research note in Appendix A.
+3. **Explicit frame passing, keyed hook identity & context-provider subscriptions:** Direct-transformed bodies take an explicit local frame argument (foreign/untransformed callers cannot borrow an active render frame), hooks are keyed by `(site_id, key_path, inner_ordinal)` so conditional and keyed-loop hooks never mis-attach, `app_context_override` updates notify subscribed descendants across skipped intermediate components, and a component body runs completely into a fresh emission list before mutating live hooks or widgets.
+4. **Adapter-owned native seam & Pure Direct failure semantics:** Native creation, patching, layout replacement, child-only remount propagation, and top-level shown-window presentation route through `MountableEngine`’s subclass-hookable methods and `QtRoot`. Staged pre-native-write discard remains isolated as a non-normative research note in Appendix A.
 
 ---
 
@@ -41,9 +41,9 @@ A narrow, read-only local prototype (`scratch/direct-mode-probe/direct_runtime.p
 
 ## 2. Process-Wide Mode Selection & Qt Root Lifecycle
 
-### 2.1 Immutable Startup Mode Selection (Single Mode Per Process)
+### 2.1 Immutable Startup Mode Selection & Zero-Code-Edit CLI Toggle
 
-Runtime mode is selected **once per process before any `#@pyrolyze` module is imported or any root is mounted**, using explicit runtime mode objects (no magic strings or enums):
+Runtime mode is selected **once per process before any `#@pyrolyze` module is imported or any root is mounted**, using either an explicit runtime mode object (no magic strings or enums in the Python API) or the zero-code-edit CLI environment toggle `PYROLYZE_RUNTIME_MODE`:
 
 ```python
 # pyrolyze.api (or pyrolyze.runtime)
@@ -54,11 +54,23 @@ def configure_runtime(mode: TransactionalRuntimeMode | DirectRuntimeMode) -> Non
 def active_runtime_mode() -> TransactionalRuntimeMode | DirectRuntimeMode: ...
 ```
 
-**Lifecycle rules:**
-1. Before the first `#@pyrolyze` module transformation or first root mount, `configure_runtime(DirectRuntimeMode())` selects Direct Mode for the process. If never called, the process locks into `TransactionalRuntimeMode()` on first `#@pyrolyze` import or root mount.
-2. Calling `configure_runtime(...)` with a different mode after the process mode is locked raises `RuntimeError("pyrolyze runtime mode is already locked to ...")`. Calling it with the same mode type is an idempotent no-op.
+**Zero-code-edit CLI usage:**
+```sh
+PYROLYZE_RUNTIME_MODE=direct python app.py
+PYROLYZE_RUNTIME_MODE=transactional python app.py
+```
+
+**Resolution, precedence, and immutability rules:**
+1. **Before lock** (before the first `#@pyrolyze` module transformation, first root mount, or first `active_runtime_mode()` read):
+   - Calling `configure_runtime(mode)` explicitly sets and locks the process mode (taking precedence over `PYROLYZE_RUNTIME_MODE`).
+   - Otherwise, on the first `#@pyrolyze` import, root mount, or `active_runtime_mode()` call, PyRolyze reads `os.environ.get("PYROLYZE_RUNTIME_MODE")`:
+     - Unset or empty `""` → locks `TransactionalRuntimeMode()`.
+     - `"transactional"` → locks `TransactionalRuntimeMode()`.
+     - `"direct"` → locks `DirectRuntimeMode()`.
+     - Any other value → raises `ValueError("unsupported PYROLYZE_RUNTIME_MODE ...")` immediately before compiling or allocating host resources.
+2. **After lock:** Calling `configure_runtime(...)` with a different mode raises `RuntimeError("pyrolyze runtime mode is already locked to ...")`. Calling it with the same mode type is an idempotent no-op. Subsequent edits to `os.environ["PYROLYZE_RUNTIME_MODE"]` have no effect on the locked process.
 3. Because only one mode exists in a process, mixed Direct/Transactional nesting is impossible by construction.
-4. Separate processes (including pytest workers or benchmark subprocesses) freely test either mode against the exact same authored source files.
+4. Separate processes (including pytest workers, demo runs, or paired benchmark subprocesses) freely switch modes on the exact same authored source files with zero code edits.
 
 ### 2.2 Preservation of Import-Time Diagnostics (`PyrolyzeNotCompiledError`)
 
@@ -113,53 +125,57 @@ def mount_root(
 
 ## 3. Author Execution Contract (Thin Direct AST Transform)
 
-When `DirectRuntimeMode` is active at import time, the `#@pyrolyze` import hook runs the **existing AST validator** (rejecting unkeyed `for` loops containing component/native/hook calls, invalid hook positions, etc.) and emits a **thin Direct transform** (no `SlotExpr`, no `DirtyStateContext`/`DM`, no YIDL `pass_scope`, and no 60-`MISSING`-kwarg nested wrappers for generated widgets):
+When `DirectRuntimeMode` is active at import time, the `#@pyrolyze` import hook runs the existing `#@pyrolyze` structural loop validation (rejecting unkeyed `for` loops that emit components or native widgets) and emits a **thin Direct transform** (no `SlotExpr`, no `DirtyStateContext`/`DM`, no YIDL `pass_scope`, and no 60-`MISSING`-kwarg nested wrappers for generated widgets). Unlike flat call-order hook arrays, Direct Mode identifies every hook slot by **`(site_id, key_path, inner_ordinal)`** so conditional hooks (`if cond: use_state(...)`) and hooks inside `keyed(...)` loops cannot mis-attach or swap state across branches or reordered rows:
 
 ```mermaid
 flowchart LR
-    Src["#@pyrolyze Module Source"] --> Val["Existing AST Validator (rejects unkeyed loops & bad hooks)"]
+    Src["#@pyrolyze Module Source"] --> Val["Existing Structural Validation (rejects unkeyed emit loops)"]
     Val -->|TransactionalRuntimeMode| TX["Existing v3_14 Transactional Rewrite (SlotExpr + DM + YIDL)"]
-    Val -->|DirectRuntimeMode| DX["Thin Direct Rewrite (Explicit Frame Param + Direct Helpers)"]
+    Val -->|DirectRuntimeMode| DX["Thin Direct Rewrite (Explicit Frame + Site/Key Hook Identity)"]
     TX --> ME["Shared MountableEngine Subclass Seam"]
     DX --> ME
 ```
 
-### 3.1 Supported Author Forms & Exact Dispatch Rules
+### 3.1 Supported Author Forms, Hook Identity & Explicit Differences
 
 | Author form | Direct-transform lowering & runtime dispatch |
 |---|---|
 | `@pyrolyze def comp(a, b): ...` | Emits `def __pyr_direct_comp(__pyr_frame, a, b): ...` taking the explicit local render frame as its first parameter. The public `comp` symbol remains a wrapper that **always raises `CallFromNonPyrolyzeContext`** (matching `rewrite.py:500–523`) and carries `ComponentMetadata('comp', _func=None, direct_func=__pyr_direct_comp)`. Calls to `comp(x, y)` **inside** a transformed Direct body are rewritten to `__pyr_direct_emit(__pyr_frame, comp, site_id, x, y)`. Foreign or untransformed callers therefore **cannot** emit into an active frame. |
 | `call_native(factory)(*args, **kwargs)` | Direct transform lowers `call_native(factory)(*args, **kwargs)` inside a transformed body to `__pyr_direct_call_native(__pyr_frame, site_id, factory, *args, **kwargs)` (and in a `with` header, `__pyr_direct_native_container(__pyr_frame, site_id, factory, *args, **kwargs)`). Calling `call_native(...)` outside a transformed Direct body still raises `CallFromNonPyrolyzeContext`. |
 | Generated UI catalog calls (`Qt.CQLabel("Hi")`, `with Qt.CQVBoxLayout(spacing=0):`) | Under `DirectRuntimeMode`, generated catalog classes expose sparse direct-call emission bound against `WIDGET_SPECS`, invoked via `__pyr_direct_emit_widget(__pyr_frame, site_id, widget_desc, *args, **kwargs)` so positional/keyword arguments map directly into a sparse `_NativeEmit` without packing `MISSING` defaults or spawning a nested component fiber. |
-| Built-in & custom `SlotRuntimeContext`-annotated / `@pyrolyze_slotted` helpers (`Consistency P2-2`) | Direct transform reuses PyRolyze’s **exact annotation-based parameter resolution** (`runtime_context_param_name` and `call_with_optional_runtime_context` from `pyrolyze.runtime.slot_call_core`). Rather than hard-coding `__pyrolyze_ctx`, it inspects the callee’s `SlotRuntimeContext`-annotated parameter name (e.g., `ctx` for `use_toggle`, `__pyrolyze_ctx` for `use_state`/`use_grip_child_context`, `runtime` for `advertise_mount`), injects `_DirectSlotContext(__pyr_frame)` **only when the caller did not already supply that keyword**, and preserves any explicitly supplied caller argument. Return values are handled uniformly by `__pyr_direct_handle_result(__pyr_frame, result)`: `UseEffectRequest` registers a post-patch effect, `ExternalStoreRef` binds/unwraps a fenced subscription hook and returns `ref.get()`, and `PyrolyzeMountAdvertisementRequest` appends a `_MountAdvertEmit` into the active container’s child list. |
-| `for x in keyed(seq, key=fn):` | Lowers to `__pyr_direct_keyed(__pyr_frame, seq, key_fn=fn, loop_site=N)` which pushes `(loop_site, key_val)` onto `__pyr_frame.key_stack`, checks duplicate keys within that loop invocation, and pops on exit. |
-| `with mount(*selectors):` & `with app_context_override[KEY](val):` | Lower to `__pyr_direct_mount(__pyr_frame, *selectors)` and `__pyr_direct_override(__pyr_frame, KEY, val)` pushing/popping on `__pyr_frame.mount_stack` / `__pyr_frame.override_stack` in `try/finally`. |
+| Built-in & custom `SlotRuntimeContext`-annotated / `@pyrolyze_slotted` helpers (`Consistency P2-2`) | Direct transform assigns each call a static `site_id: int` and reuses PyRolyze’s **exact annotation-based parameter resolution** (`runtime_context_param_name` and `call_with_optional_runtime_context` from `pyrolyze.runtime.slot_call_core`). It inspects the callee’s `SlotRuntimeContext`-annotated parameter name (e.g., `ctx` for `use_toggle`, `__pyrolyze_ctx` for `use_state`/`use_grip_child_context`, `runtime` for `advertise_mount`), injects `_DirectSlotContext(__pyr_frame, site_id)` **only when the caller did not already supply that keyword**, and preserves any explicitly supplied caller argument. Inside that call, each hook storage access is keyed by **`(site_id, tuple(__pyr_frame.key_stack), inner_ordinal)`** on `fiber.hooks: dict[tuple[int, tuple[tuple[int, Any], ...], int], Any]` (where `inner_ordinal` numbers sequential hook reads within one call, e.g., the two `use_state` calls inside `use_toggle`). Return values are handled uniformly by `__pyr_direct_handle_result(__pyr_frame, site_id, result)`: `UseEffectRequest` registers a post-patch effect, `ExternalStoreRef` binds/unwraps a fenced subscription hook at `(site_id, key_path, inner_ordinal)` and returns `ref.get()`, and `PyrolyzeMountAdvertisementRequest` appends a `_MountAdvertEmit` into the active container’s child list. |
+| `for x in keyed(seq, key=fn):` | Lowers to `__pyr_direct_keyed(__pyr_frame, seq, key_fn=fn, loop_site=N)` which pushes `(loop_site, key_val)` onto `__pyr_frame.key_stack`, checks duplicate keys within that loop invocation, and pops on exit. Hooks and children inside the loop inherit the full `key_path`, so state follows its key on reorder and unvisited keys retire cleanly when items are removed. |
+| `with mount(*selectors):` & `with app_context_override[KEY](val):` | `mount` pushes/pops on `__pyr_frame.mount_stack`. `app_context_override[KEY](val)` binds a persistent `_ContextProvider` node keyed by `(site_id, key_path)` on the providing fiber and pushes `(KEY, provider)` onto `__pyr_frame.provider_stack` (see §4.1a for propagation across skipped intermediate components). |
 
-**Explicitly excluded / unchanged:**
-- No new `use_external_store` public export is added. Core `pyrolyze.hooks.use_grip(source)` and `grip_pyrolyze.use_grip(grip, ctx=...)` remain distinct existing hooks, both returning `ExternalStoreRef` handled identically by `__pyr_direct_handle_result`.
-- Uncompiled `@pyrolyze` functions outside `#@pyrolyze` modules remain rejected (`PyrolyzeNotCompiledError`).
+**Explicitly decided & documented Direct Mode differences:**
+1. **`@pyrolyze_slotted` helpers rerun on owning-component render (not input-cached):** Unlike Transactional Mode’s `SlotCallSlotContext` caching, Direct Mode does **not** automatically memoize arbitrary `@pyrolyze_slotted` helper calls across renders (because custom helpers may read ambient context or inner hooks). Authors who need memoized expensive computation across both modes should use `use_memo(factory, deps=...)`, which is cached identically in both modes.
+2. **Inline `lambda` arguments re-render child components:** Direct Mode compares child component arguments using `values_equal` (`is` / `==`). A fresh inline `lambda` created on every parent render compares unequal to the previous render’s closure, so the child component reruns (matching React and Edifice). Authors who want to avoid child reruns from inline callbacks can hoist the function or memoize it with `use_memo(..., deps=...)`. Note that inline `lambda` event handlers passed directly to native widgets (e.g. `Qt.CQPushButton(on_clicked=lambda: ...)`) only update the adapter’s lightweight callback dict in `O(1)` without reconnecting the Qt signal.
+3. **No new `use_external_store` public export:** Core `pyrolyze.hooks.use_grip(source)` and `grip_pyrolyze.use_grip(grip, ctx=...)` remain distinct existing hooks, both returning `ExternalStoreRef` handled identically by `__pyr_direct_handle_result`.
+4. **Uncompiled `@pyrolyze` functions remain rejected:** Modules without `#@pyrolyze` still raise `PyrolyzeNotCompiledError`.
 
 ### 3.2 Concrete Author Traces
 
 **Trace A — Published Qt README (`hello_ui.py`: `hello` → `counter_button` → `call_native(UIElement)`):**
 1. `mount_root(hello)` creates `frame` and invokes `__pyr_direct_hello(frame)`.
-2. `count, set_count = use_state(0)` calls `call_with_optional_runtime_context(use_state, (0,), {}, _DirectSlotContext(frame))` → injects `__pyrolyze_ctx=...`, allocates `_StateHook(0)` at `fiber.hooks[0]`, returns `(0, set_count)`.
+2. `count, set_count = use_state(0)` calls `call_with_optional_runtime_context(use_state, (0,), {}, _DirectSlotContext(frame, site_id=1))` → injects `__pyrolyze_ctx=...`, allocates `_StateHook(0)` at `fiber.hooks[(1, (), 0)]`, returns `(0, set_count)`.
 3. `with Qt.CQMainWindow(...):` → `with Qt.CQWidget():` → `with Qt.CQVBoxLayout():` push sparse `_NativeEmit` containers onto `frame.emit_stack`.
 4. `Qt.CQLabel("Hello from PyRolyze")` appends sparse `_NativeEmit("QLabel", {"text": "Hello from PyRolyze"})`.
 5. `counter_button(count, set_count)` executes `__pyr_direct_emit(frame, counter_button, site_id, 0, set_count)`.
 6. Reconciler invokes `__pyr_direct_counter_button(child_frame, 0, set_count)`; `call_native(UIElement)(kind=button.kind, props=dict(button.props))` executes `__pyr_direct_call_native`, emitting `_NativeEmit(kind="QPushButton", props=...)`.
 
 **Trace B — Documented custom hook (`docs/user/Hooks_And_State.md`: `use_toggle(False)` with `ctx: SlotRuntimeContext`):**
-1. Inside a Direct component, `on, flips, toggle = use_toggle(False)` runs through `call_with_optional_runtime_context`.
-2. `runtime_context_param_name(use_toggle)` inspects annotations and finds keyword parameter `"ctx"` (not `"__pyrolyze_ctx"`). Because the caller did not pass `ctx`, Direct Mode passes `ctx=_DirectSlotContext(frame)`.
-3. Inside `use_toggle`, `use_state(initial, __pyrolyze_ctx=ctx)` and `use_state(0, __pyrolyze_ctx=ctx)` both receive the explicitly forwarded `ctx` (preserved by `call_with_optional_runtime_context` because `__pyrolyze_ctx` is already supplied!). Each call advances `_DirectSlotContext`’s cursor on the calling fiber, storing `on` at `fiber.hooks[k]` and `flips` at `fiber.hooks[k + 1]`.
-4. Likewise, `use_grip_child_context("coins:1")` receives `__pyrolyze_ctx=_DirectSlotContext(frame)` (preserving an explicit `ctx=...` if passed), and `advertise_mount(key="header", target=...)` receives `runtime=_DirectSlotContext(frame)` and emits a `_MountAdvertEmit` via `__pyr_direct_handle_result`.
+1. Inside a Direct component at `site_id=4`, `on, flips, toggle = use_toggle(False)` runs through `call_with_optional_runtime_context`.
+2. `runtime_context_param_name(use_toggle)` finds keyword parameter `"ctx"` (not `"__pyrolyze_ctx"`). Because the caller did not pass `ctx`, Direct Mode passes `ctx=_DirectSlotContext(frame, site_id=4)`.
+3. Inside `use_toggle`, `use_state(initial, __pyrolyze_ctx=ctx)` and `use_state(0, __pyrolyze_ctx=ctx)` both receive the explicitly forwarded `ctx` (preserved by `call_with_optional_runtime_context` because `__pyrolyze_ctx` is already supplied!). Each call advances `ctx`’s `inner_ordinal`, storing `on` at `fiber.hooks[(4, key_path, 0)]` and `flips` at `fiber.hooks[(4, key_path, 1)]`.
+4. Conditional and keyed-loop hooks (`if flag: use_state(1)` at `site_id=7`, `for x in keyed(...): use_state(0)` at `site_id=8`) receive distinct keys `(7, (), 0)` and `(8, ((loop_site, key_val),), 0)`. When `flag` flips `True → False` or a keyed row is removed, unvisited hook keys are retired after the fiber body completes, so remaining hooks never shift or swap state.
+5. Likewise, `use_grip_child_context("coins:1")` receives `__pyrolyze_ctx=_DirectSlotContext(frame, site_id)` (preserving an explicit `ctx=...` if passed), and `advertise_mount(key="header", target=...)` receives `runtime=_DirectSlotContext(frame, site_id)` and emits a `_MountAdvertEmit` via `__pyr_direct_handle_result`.
 
-**Trace C — Nested GRIP helper (`grip_pyrolyze.push_grip_context`):**
-1. `push_grip_context("coins:1", coin_panel)` invokes `__pyr_direct_push_grip_context(child_frame, "coins:1", coin_panel)`.
-2. `next_ctx = use_grip_child_context("coins:1")` resolves `GRIP_CONTEXT_KEY` (falling back to `GRIP_PYROLYZE_SESSION_KEY.main_presentation_context`) via `_DirectSlotContext` and returns the child `GripContext`.
-3. `with app_context_override[GRIP_CONTEXT_KEY](next_ctx):` pushes `(GRIP_CONTEXT_KEY, next_ctx)` onto `child_frame.override_stack`; `coin_panel()` captures that override map on its `_ComponentFiber`.
-4. Inside `coin_panel`, `price = use_grip(COIN_PRICE_USD)` returns `ExternalStoreRef(identity=drip, subscribe=..., get=drip.get)`, which `__pyr_direct_handle_result` binds as a fenced `_SubscriptionEntry` at `fiber.hooks[cursor]` and unwraps to `drip.get()`.
+**Trace C — Nested GRIP helper (`grip_pyrolyze.push_grip_context` across a skipped intermediate component):**
+1. `push_grip_context("coins:1", middle_shell)` invokes `__pyr_direct_push_grip_context(child_frame, "coins:1", middle_shell)`.
+2. `next_ctx = use_grip_child_context("coins:1")` resolves `GRIP_CONTEXT_KEY` via `_DirectSlotContext` (subscribing the calling fiber to the nearest `_ContextProvider` if overridden, else reading `GRIP_PYROLYZE_SESSION_KEY.main_presentation_context`) and returns the child `GripContext`.
+3. `with app_context_override[GRIP_CONTEXT_KEY](next_ctx):` binds a `_ContextProvider(key=GRIP_CONTEXT_KEY, value=next_ctx, subscribers=set())` on `push_grip_context`’s fiber and pushes it onto `child_frame.provider_stack`.
+4. `middle_shell()` takes no props and mounts `coin_column()`. Inside `coin_column`, `price = use_grip(COIN_PRICE_USD)` reads `GRIP_CONTEXT_KEY` through `_DirectSlotContext`, which records `coin_column`’s fiber in the `_ContextProvider.subscribers` set, returns `ExternalStoreRef(identity=drip, ...)`, and binds a fenced `_SubscriptionEntry` at `coin_column.hooks[(site_id, key_path, 0)]`.
+5. On a later update where `push_grip_context` switches `"coins:1" → "coins:2"`: `_ContextProvider.value` changes under `values_changed` → every live fiber in `provider.subscribers` (`coin_column`) is marked dirty in the **same** depth-ordered flush. `middle_shell` is skipped (unchanged args), while `coin_column` reruns, rebinds `use_grip(COIN_PRICE_USD)` to `"coins:2"`, and patches its label directly.
 
 ---
 
@@ -173,8 +189,16 @@ All active render state lives inside a root-owned `@dataclass(slots=True)` `_Dir
 - `emit_stack: list[list[_EmitItem]]`
 - `key_stack: list[tuple[int, Any]]`
 - `mount_stack: list[tuple[SlotSelector, ...]]`
-- `override_stack: list[tuple[AppContextKey[Any], Any]]`
+- `provider_stack: list[tuple[AppContextKey[Any], _ContextProvider]]`
 - `attempt: _AttemptResourceLog`
+
+### 4.1a Context Override Propagation Across Skipped Descendants
+
+Each `with app_context_override[KEY](val):` scope owns a persistent `@dataclass(slots=True)` `_ContextProvider(key, value, subscribers: set[_ComponentFiber])` stored on the providing fiber under `(site_id, key_path)`:
+- Every descendant `_ComponentFiber` inherits a lexical mapping `providers: dict[AppContextKey[Any], _ContextProvider]` pointing to its nearest enclosing `_ContextProvider` for each overridden key (rather than copying static values).
+- Whenever a descendant fiber reads `KEY` via `use_app_context(KEY)` or `_DirectSlotContext.get_authored_app_context(KEY)` (including `grip_pyrolyze.use_grip` reading `GRIP_CONTEXT_KEY`), it subscribes itself to `provider.subscribers` (and removes itself on unmount or if the fiber stops reading `KEY`).
+- When the providing fiber reruns and `values_changed(provider.value, next_val)` is `True`, it updates `provider.value = next_val` and marks every live `sub in provider.subscribers` dirty in the **current depth-ordered flush**.
+- Skipped intermediate components stay skipped (`O(1)`), while every reading descendant (at greater depth) reruns in the exact same flush with the updated context value. If an override scope is removed, its provider’s subscribers are marked dirty and resolve against the outer provider (or `AppContextStore`).
 
 **Why foreign callbacks cannot borrow an active render frame:**
 - There is **no ambient module/thread-local frame lookup** used by public `@pyrolyze` wrappers or `call_native(...)`.
@@ -213,16 +237,16 @@ Direct Mode routes **all** native operations through `MountableEngine`’s subcl
 `DirectRenderContext` enforces both single-active-flush serialization and per-subscription fencing:
 - `_active_operation_depth: int` guards mount, flush, native patching, and post-patch effect delivery (one active operation per root); `_rearm_flush: bool` records dirty requests arriving while `_active_operation_depth > 0`.
 - **Per-subscription delivery fencing (surviving fiber rebind):**
-  - Each bound external-store / GRIP hook stores a unique `@dataclass(slots=True)` `_SubscriptionEntry(identity=ref.identity, unsubscribe=..., active=True)` at `fiber.hooks[idx]`.
-  - The listener registered with `ref.subscribe` closes over `(fiber, idx, entry)` and, on both synchronous and posted GUI-thread delivery, checks:
+  - Each bound external-store / GRIP hook stores a unique `@dataclass(slots=True)` `_SubscriptionEntry(identity=ref.identity, unsubscribe=..., active=True)` at `fiber.hooks[hook_key]` (where `hook_key = (site_id, key_path, inner_ordinal)`).
+  - The listener registered with `ref.subscribe` closes over `(fiber, hook_key, entry)` and, on both synchronous and posted GUI-thread delivery, checks:
     ```python
     if self._closed or fiber.unmounted or not entry.active:
         return
-    if idx >= len(fiber.hooks) or fiber.hooks[idx] is not entry:
+    if fiber.hooks.get(hook_key) is not entry:
         return
     ```
-  - When a surviving fiber rebinds hook `idx` from subscription `S1` to `S2` (e.g., `ctx` or `grip` changed), it sets `entry_s1.active = False`, calls `entry_s1.unsubscribe()`, and installs `entry_s2` at `fiber.hooks[idx]`.
-  - **Trace (`S1` snapshotted before unsubscribe, replaced by `S2`, then `S1` delivers late):** GRIP `Drip` snapshots `S1`’s listener under lock before `unsubscribe()`. The surviving fiber rebinds to `S2` (`entry_s1.active = False`, `fiber.hooks[idx] = entry_s2`). The queued `S1` callback arrives on the GUI thread, fails `entry_s1.active` and `fiber.hooks[idx] is entry_s1`, and returns without dirtying the fiber (zero redundant rerender and zero spurious `deps=None` effect execution). Subsequent `S2` notifications pass all guards and schedule normally.
+  - When a surviving fiber rebinds `hook_key` from subscription `S1` to `S2` (e.g., `ctx` or `grip` changed), it sets `entry_s1.active = False`, calls `entry_s1.unsubscribe()`, and installs `entry_s2` at `fiber.hooks[hook_key]`.
+  - **Trace (`S1` snapshotted before unsubscribe, replaced by `S2`, then `S1` delivers late):** GRIP `Drip` snapshots `S1`’s listener under lock before `unsubscribe()`. The surviving fiber rebinds to `S2` (`entry_s1.active = False`, `fiber.hooks[hook_key] = entry_s2`). The queued `S1` callback arrives on the GUI thread, fails `entry_s1.active` and `fiber.hooks.get(hook_key) is entry_s1`, and returns without dirtying the fiber (zero redundant rerender and zero spurious `deps=None` effect execution). Subsequent `S2` notifications pass all guards and schedule normally.
 - **Reentry & close traces:**
   - `value 1 → nested notification for value 2`: Outer flush (`depth == 1`) patches `value 1`; nested notification marks dirty and sets `_rearm_flush = True` without starting an overlapping flush; on exit to `depth == 0`, one follow-up flush posts and applies `value 2`.
   - `close()` inside nested loop: sets `closed = True`; retirement waits until outermost exit to `depth == 0`, suppresses `_rearm_flush`, runs `_retire()`, and renders any remaining queued callbacks inert.
@@ -253,10 +277,17 @@ Resource cleanup ownership begins **at raw object construction, before any falli
      - Before invoking `_connect_event_signal` for each event, event metadata is registered and tracked; if any prop setter, method call, or event connector raises, the `except` block immediately runs `self._forget_mountable_events(mountable)` (clearing `_event_mountables`, `_event_nodes`, `_event_callbacks`, `_connected_events`) and `self._dispose_mountable(mountable)` **exactly once**, then re-raises.
      - Because `direct_create_node` did not return a node, the outer `_AttemptResourceLog` never receives `mountable` and **cannot double-dispose it**.
    - **Trace (construction succeeds → prop set → 2nd event connector raises):** `mountable` is constructed; prop setter succeeds; 1st event connects; 2nd event connector raises → local `except` removes all event bookkeeping for `id(mountable)` and disposes `mountable` once → exception propagates to outer `_AttemptResourceLog`, which retires only previously completed sibling nodes and subscriptions (each exactly once).
-2. **Outer `_AttemptResourceLog` (across siblings in an attempt):**
-   - Records every completed `MountedMountableNode` and every subscribed `_SubscriptionEntry` immediately upon acquisition (before parent child-list installation).
+2. **Ordinary component-body exception during an update (old UI stays alive; root is NOT retired):**
+   - During a fiber re-render, the component body executes into a fresh `emitted` list and stages any newly created hook entries, subscription rebindings, and context-provider updates in a per-fiber body buffer **before** mutating `fiber.hooks`, `fiber.child_fibers`, existing subscriptions, or any native widget.
+   - If the component body raises an ordinary Python exception before returning:
+     1. Every tentative resource acquired inside that failed body invocation (e.g., any newly created `_SubscriptionEntry`) is deactivated and unsubscribed immediately; existing committed hooks, subscriptions, `fiber.child_fibers`, and live native widgets remain **completely unchanged**.
+     2. The root is **not** retired and the window stays open and responsive; the next valid update re-runs the component and recovers cleanly.
+     3. The exception propagates out of `flush()` (with `QtRoot` / `QtUiPoster` following the existing posted-flush error behavior, and synchronous callers receiving the exception directly).
+   - Only after the component body returns normally does the runtime commit the fiber’s staged hook updates, retire any unvisited hook keys from that fiber (unsubscribing removed branch/loop hooks), and reconcile `emitted` against `fiber.child_fibers` and native widgets.
+3. **Outer `_AttemptResourceLog` (across siblings in an attempt):**
+   - Records every completed `MountedMountableNode` and every newly committed `_SubscriptionEntry` immediately upon acquisition (before parent child-list installation).
    - **Failure during initial mount (e.g., child B fails after child A completed):** `mount` catches the exception, unwinds `_AttemptResourceLog` (disposing child A’s widget, deregistering its events, and setting `active = False` + unsubscribing child A’s subscriptions), closes `AppContextStore`, and re-raises.
-   - **Failure mid-attachment or remount (uncertain native state):** Marks `self._retired_on_fault = True`, drains idempotent teardown of all installed fibers and remaining `_AttemptResourceLog` entries (collecting teardown errors into an `ExceptionGroup` per `MountableEngine` rules), closes the host, and re-raises so the caller knows a fresh root is required.
+   - **Failure mid-attachment or remount (uncertain native state after live native mutation/detachment began):** Marks `self._retired_on_fault = True`, drains idempotent teardown of all installed fibers and remaining `_AttemptResourceLog` entries (collecting teardown errors into an `ExceptionGroup` per `MountableEngine` rules), closes the host, and re-raises so the caller knows a fresh root is required.
    - **Post-patch lifecycle or `use_effect` failure:** All remaining effects/cleanups drain; errors are collected and raised after the pass completes. The root stays usable unless `close()` was invoked.
 
 ---
@@ -265,11 +296,14 @@ Resource cleanup ownership begins **at raw object construction, before any falli
 
 | Semantic Rule | Transactional Mode (`RenderContext` + YIDL) | Direct Mode (`DirectRenderContext`) |
 |---|---|---|
-| Process selection | Default (`TransactionalRuntimeMode`) | Opt-in at startup (`DirectRuntimeMode`); single mode per process |
-| `#@pyrolyze` compilation & AST validation | Required (`PyrolyzeNotCompiledError` if missing) | Required (`PyrolyzeNotCompiledError` if missing); rejects unkeyed loops & bad hooks |
-| Supported author forms | Full PyRolyze surface | Full Qt-first surface (`@pyrolyze`, `call_native`, generated `Qt.CQ*`, built-in & custom `SlotRuntimeContext`-annotated hooks, `@pyrolyze_slotted`, `keyed`, `mount`, `advertise_mount`, `app_context_override`, core & GRIP `use_grip`) |
+| Process selection | Default (`TransactionalRuntimeMode`) | Opt-in at startup via `configure_runtime(DirectRuntimeMode())` or `PYROLYZE_RUNTIME_MODE=direct`; single mode per process |
+| `#@pyrolyze` compilation & structural validation | Required (`PyrolyzeNotCompiledError` if missing) | Required (`PyrolyzeNotCompiledError` if missing); rejects unkeyed emit loops |
+| Hook identity (conditional & keyed-loop hooks) | Scoped by AST `SlotId` & keyed loop item | Keyed by `(site_id, key_path, inner_ordinal)`; conditional & keyed-loop hooks preserve state and retire unvisited keys cleanly |
+| `app_context_override` across skipped children | Subscribed descendants rerun even when intermediate components skip | `_ContextProvider.subscribers` marks reading descendants dirty in the same flush even when intermediate components skip |
+| `@pyrolyze_slotted` helper caching | Cached when inputs unchanged (`SlotCallSlotContext`) | **Reruns on owning-component render**; use `use_memo(..., deps=...)` for cross-mode memoization |
+| Inline `lambda` child props | Skipped when captured values unchanged | **Reruns child component** (fresh closure compares unequal under `values_equal`); native widget event props update callback dict in `O(1)` without signal reconnect |
 | Statement-level dirt skipping (`DM`) | Yes | No (component-boundary memoization via `values_equal`) |
-| Mid-render failure recovery | Candidate graph rollback prior to native reconcile; sibling isolation in posted drain | **No rollback:** initial mount cleans all acquired resources from construction onward; mid-mutation fault retires root cleanly |
+| Mid-render failure recovery | Candidate graph rollback prior to native reconcile; sibling isolation in posted drain | **Component-body exception on update:** body runs before mutating fiber/widgets, so old UI stays live and next update recovers. **Mid-native-mutation / remount fault:** root retires cleanly. **Initial mount failure:** all acquired resources released. |
 | `use_effect` timing | Runs during `flush()` **before** `QtRoot.reconcile()` (reads prior native widget state on update) | Runs **after** native patching within flush (reads **updated** native widget state on update; intentional difference, tested explicitly) |
 | Controlled widgets & live value-prop reassertion | Supported (`_event_nodes` + `after_event_dispatch`) | Supported via same `MountableEngine._event_nodes` + `after_event_dispatch` |
 | Initial backend scope | Qt, Tk, DearPyGui | Qt-first (`pyrolyze-qt6`); Tk and DearPyGui admitted in separate backend slices |
@@ -280,10 +314,10 @@ Resource cleanup ownership begins **at raw object construction, before any falli
 
 Verification distinguishes **shared author-facing behavioral fixtures** (executed in separate Transactional and Direct subprocesses so single-mode-per-process is respected) from **mode-specific tests** (compiler AST goldens and YIDL rollback tests stay Transactional-only; Direct effect timing, fault-retirement, and startup mode-lock tests are Direct-specific):
 
-1. **Slice 0 — Process mode configuration, thin Direct AST transform & core fiber runtime (Hydo generic backend)**
-   - Implement `TransactionalRuntimeMode` / `DirectRuntimeMode`, `configure_runtime`, mode-keyed bytecode caching, and the thin Direct transform (explicit `__pyr_frame` parameter, `call_with_optional_runtime_context` annotation-based injection, `__pyr_direct_handle_result`).
-   - Implement `_DirectExecutionFrame`, `DirectRenderContext`, `_DirectSlotContext`, fenced `_SubscriptionEntry` delivery, nested `key_path` + duplicate-key diagnostics, `values_equal` memoization, raw-acquisition + `_AttemptResourceLog` cleanup, and `MountableEngine` direct adapter methods (`direct_create_node`, `direct_patch_props`, `direct_sync_children`, `direct_remount_node` with parent resync + deferred disposal).
-   - Gate: Hydo fixtures for hooks, unchanged `use_toggle(False)` custom hook, `call_native`, nested keyed loops, duplicate keys, array-like props (`test_rr_l03_equality.py` fixture), `advertise_mount`, nested Direct roots (`Direct A → Direct B`), foreign callback rejection during active render, replaced-subscription stale delivery (`S1` after `S2`), and fault-injected creation (event-connector failure) / partial mount / remount retirement.
+1. **Slice 0 — Process mode configuration, CLI toggle, thin Direct AST transform & core fiber runtime (Hydo generic backend)**
+   - Implement `TransactionalRuntimeMode` / `DirectRuntimeMode`, `configure_runtime`, `PYROLYZE_RUNTIME_MODE` env-var resolution (with `ValueError` on invalid values and lock immutability), mode-keyed bytecode caching, and the thin Direct transform (explicit `__pyr_frame` parameter, `call_with_optional_runtime_context` annotation-based injection, `(site_id, key_path, inner_ordinal)` hook keys, `__pyr_direct_handle_result`).
+   - Implement `_DirectExecutionFrame`, `DirectRenderContext`, `_DirectSlotContext`, `_ContextProvider` subscriber propagation across skipped intermediate components, fenced `_SubscriptionEntry` delivery, nested `key_path` + duplicate-key diagnostics, `values_equal` memoization, pre-mutation component-body error isolation on update, raw-acquisition + `_AttemptResourceLog` cleanup, and `MountableEngine` direct adapter methods (`direct_create_node`, `direct_patch_props`, `direct_sync_children`, `direct_remount_node` with parent resync + deferred disposal).
+   - Gate: Hydo fixtures for hooks, conditional & keyed-loop hooks (state follows key across reorder and retires on removal), unchanged `use_toggle(False)` custom hook, `app_context_override` updating a reading leaf across a skipped intermediate component, component-body exception during update keeping old UI live and recovering on next update, `call_native`, nested keyed loops, duplicate keys, array-like props (`test_rr_l03_equality.py` fixture), `advertise_mount`, nested Direct roots (`Direct A → Direct B`), foreign callback rejection during active render, replaced-subscription stale delivery (`S1` after `S2`), invalid `PYROLYZE_RUNTIME_MODE` rejection, and fault-injected creation (event-connector failure) / partial mount / remount retirement.
 2. **Slice 1 — Scoped contexts, GRIP integration & `QtRoot` admission**
    - Support `app_context_override`, `use_app_context`, core `use_grip`, and `grip_pyrolyze` (`use_grip`, `push_grip_context`, `use_grip_child_context`).
    - Update `pyrolyze_qt6.native_host.mount_root` (`configure_store`) and `QtRoot` (Direct flush skipping `reconcile_window_content`, `MountedWidgetNode` wrapping, `on_root_replaced` preserving `host._shown` + attached window chrome, single-owner Direct native teardown), and wire sparse direct dispatch on `PySide6UiLibrary`.
