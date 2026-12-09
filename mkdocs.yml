@@ -1,0 +1,131 @@
+site_name: PyRolyze
+site_description: >-
+  Reactive Python components compiled ahead of time and rendered as native
+  Qt, Tkinter, Dear PyGui and AppKit widgets, with GRIP for application state.
+site_url: https://owebeeone.github.io/pyrolyze/
+repo_url: https://github.com/owebeeone/pyrolyze
+repo_name: owebeeone/pyrolyze
+edit_uri: edit/main/docs/
+copyright: LGPL-2.1-or-later
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - content.tabs.link
+    - search.suggest
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep orange
+      accent: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep orange
+      accent: deep orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  # Example code on the site is included from runnable files that the test
+  # suite executes (tests/test_doc_examples.py), so a broken example fails CI.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+hooks:
+  - docs_hooks.py
+
+exclude_docs: |
+  DocumentationPlan.md
+
+nav:
+  - Home: README.md
+  - Getting Started:
+      - Install: Install.md
+      - Quick Start: Quick_Start.md
+      - Tutorial: Tutorial.md
+      - Demos: Demos.md
+  - Guides:
+      - Overview: user/README.md
+      - State with GRIP: user/State_With_Grip.md
+      - Choosing a Runtime Mode: user/Runtime_Modes.md
+      - Backends: user/Backends.md
+      - Authoring Overview: user/Authoring_Overview.md
+      - Components and Containers: user/Components_Containers_And_Function_Semantics.md
+      - Decorators and Annotations: user/Decorators_And_Annotations.md
+      - Hooks and Local State: user/Hooks_And_State.md
+      - Swapping Data Sources: user/GRIP_Quickstart.md
+      - Mount and Mount Points: user/Mount_And_Mount_Points.md
+      - Native UI and UIElement: user/Native_UI_And_UIElement.md
+      - Testing: user/Testing_Pyrolyze_Code.md
+      - Backend Examples: user/Examples.md
+      - Building a UI Library: user/Building_A_UI_Library.md
+  - Concepts:
+      - What Is PyRolyze: overview/What_Is_PyRolyze.md
+      - Why PyRolyze: overview/Why_PyRolyze.md
+      - System Map: overview/System_Map.md
+  - Reference:
+      - Overview: reference/README.md
+      - Public API: reference/Public_API_Surface.md
+      - Glossary: reference/Glossary.md
+      - Unified Native Methods: reference/Unified_Native_Methods.md
+      - Generated Widget Reference:
+          - Overview: reference/generated/README.md
+          - PySide6 Entities: reference/generated/pyside6/entities.md
+          - PySide6 Properties: reference/generated/pyside6/properties.md
+          - Tkinter Entities: reference/generated/tkinter/entities.md
+          - Tkinter Properties: reference/generated/tkinter/properties.md
+          - Dear PyGui Entities: reference/generated/dearpygui/entities.md
+          - Dear PyGui Properties: reference/generated/dearpygui/properties.md
+  - Internals:
+      - Architecture: design/Architecture.md
+      - Transform and Structural Model: design/Pyrolyze_Transform_And_Structural_Model.md
+      - Compiler and Kernels: design/Compiler_And_Kernels.md
+      - Loader and Import Hook: design/Loader_And_Import_Hook.md
+      - Runtime Context Graph: design/Runtime_Context_Graph.md
+      - Event Management and Scheduler: design/Event_Management_And_Scheduler.md
+      - App Context Framework: design/App_Context_Framework.md
+      - Reconciler and UI Node Model: design/Reconciler_And_UI_Node_Model.md
+      - UI Interface Schema: design/UI_Interface_Schema.md
+      - UI Libraries and Backend Adapters: design/UI_Libraries_And_Backend_Adapters.md
+      - Packed Keywords Optimization: design/Packed_Kwds_UI_Interface_Optimization.md
+      - Python Version Support: design/Python_Version_Support_And_AST_Kernel_Strategy.md
+      - Integrated Test Environment: design/Integrated_Test_Environment.md
+      - Generated Reference Spec: reference/Generated_UI_Library_Reference_Doc_Spec.md
+      - Contributing:
+          - Overview: contributor/README.md
+          - Testing and Goldens: contributor/Testing_And_Goldens.md
+          - Versioned Test Runs: contributor/Versioned_Test_Runs.md
+          - Generic Backend Testing: contributor/Generic_Backend_Testing.md
+          - Backend Generation: contributor/Backend_Generation_And_Learnings.md
+          - Backend and Shape Visualization: contributor/Comprehensive_Backend_And_Shape_Visualization.md
+          - Adding an AST Kernel: contributor/Adding_A_New_AST_Kernel.md
+          - Diagnosing AST Regressions: contributor/Diagnosing_AST_Regressions.md
+          - Runtime Call Resolution: contributor/Runtime_Call_Resolution_And_Site_Metadata.md
+          - Tracing and Debugging: contributor/Tracing_And_Debugging.md
