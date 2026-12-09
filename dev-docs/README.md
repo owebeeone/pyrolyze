@@ -5,13 +5,17 @@ landed; use its status and the recorded acceptance scope.
 
 ## Direct Mode (Runtime Performance Proposal)
 
-The [Direct Mode design proposal](DirectModeDesign.md) specifies an opt-in,
-per-root non-transactional runtime (`DirectRenderRuntime`) alongside existing
-Transactional Mode, reusing `@pyrolyze` source, `UiWidgetSpec` catalogs, and
-backend adapters. It records paired empirical probe results against Edifice
-5.0.1 and evaluates an optional buffered-commit / undo-log transactional
-extension directly on the fiber runtime. Status: design proposal only (not
-implemented in production).
+The [Direct Mode design proposal](DirectModeDesign.md) (Revision 2) specifies
+an opt-in, **single-mode-per-process** Direct Mode runtime
+(`DirectRuntimeMode`) alongside the default Transactional Mode, retaining
+mandatory `#@pyrolyze` compilation and routing native creation, patching, and
+layout placement through `MountableEngine`'s adapter-owned seam. Its initial
+implementation scope is Qt-first (`pyrolyze` core, `grip-pyrolyze`,
+`pyrolyze-qt6`), with Tk and DearPyGui deferred to later backend-admission
+slices and pre-native-write staging isolated as a non-normative research
+appendix. The initial review verdict and reports are filed in
+[DirectModeDesign-ReviewVerdict.md](DirectModeDesign-ReviewVerdict.md). Status:
+revised design proposal (not implemented in production; awaiting re-review).
 
 ## Native Backend Repository Split
 
