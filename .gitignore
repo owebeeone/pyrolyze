@@ -13,3 +13,7 @@ tests/actual_test_results/
 diagnostics/
 scratch/
 *-old.py
+
+# MkDocs build output
+/site/
+/_site/

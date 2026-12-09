@@ -1,0 +1,44 @@
+site_name: PyRolyze
+site_description: Compile-time reactive UI framework for Python with native Qt and Tk widgets
+site_url: https://owebeeone.github.io/pyrolyze/
+repo_url: https://github.com/owebeeone/pyrolyze
+repo_name: owebeeone/pyrolyze
+edit_uri: edit/main/docs/
+docs_dir: docs
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+    unrecognized_links: warn
+
+hooks:
+  - tools/mkdocs/github_links.py

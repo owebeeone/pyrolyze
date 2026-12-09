@@ -11,6 +11,9 @@ either mode. They differ in how a render reaches the native widgets.
   without a transaction. It is much faster for large trees and frequent
   updates, and it has weaker failure guarantees.
 
+Direct Mode is new in PyRolyze 0.1.2 and is provisional: its behavior and its
+API may change in a later 0.1.x release. Transactional Mode stays the default.
+
 ## Choosing a mode
 
 Set the mode once per process, before the first root is mounted:
@@ -43,9 +46,13 @@ A process runs one mode. To compare the two, run separate processes.
 The backend `mount_root` functions read the mode and build the matching render
 context:
 
-- `pyrolyze_qt6.native_host.mount_root`
-- `pyrolyze_tk.native_host.mount_root`
-- `pyrolyze_dearpygui.native_host.mount_root`
+- `pyrolyze_qt6.native_host.mount_root`, from `pyrolyze-qt6` 0.1.2
+- `pyrolyze_tk.native_host.mount_root`, from `pyrolyze-tk` 0.1.1
+- `pyrolyze_dearpygui.native_host.mount_root` (the DearPyGui backend is not
+  published on PyPI yet)
+
+Earlier backend releases do not read the mode: with them, `mount_root` runs
+Transactional Mode even when `PYROLYZE_RUNTIME_MODE=direct` is set.
 
 Code that builds a `RenderContext` itself always runs Transactional Mode,
 whatever the setting. Use `mount_root` if you want the mode to be selectable.
@@ -123,6 +130,11 @@ points and controlled widgets behave the same in both modes.
 
 - `current_generation_id()` is not available on the slot runtime context in
   Direct Mode.
+- Keyed loops keep an entry for every key they have seen, so a loop whose keys
+  keep changing grows over the life of the root.
+- `use_state` setters are posted to the render thread only once a flush poster
+  is set. `mount_root` sets one; a `DirectRenderContext` you build yourself
+  needs `set_flush_poster(...)` before setters are called from other threads.
 
 ## Testing in both modes
 

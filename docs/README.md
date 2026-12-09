@@ -25,6 +25,9 @@ It is organized by reader and task:
 - [user/README.md](user/README.md)
   - authoring guide entry point
   - decorators, annotations, hooks, native UI, testing
+- [user/Runtime_Modes.md](user/Runtime_Modes.md)
+  - Transactional Mode (the default) and Direct Mode
+  - choosing a mode, and how the two behave differently
 - [contributor/README.md](contributor/README.md)
   - maintainer workflows
   - goldens, versioned test runs, AST kernels, tracing

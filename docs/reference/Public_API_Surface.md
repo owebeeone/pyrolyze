@@ -147,6 +147,11 @@ in `pyrolyze.runtime.*` submodules and is internal.
   `pyrolyze.api` and the `pyrolyze` package also re-export the mode names. The
   `PYROLYZE_RUNTIME_MODE` environment variable selects the mode; see
   [../user/Runtime_Modes.md](../user/Runtime_Modes.md).
+- Direct Mode (`DirectRenderContext`, `DirectRuntimeMode`, `is_direct_mode`)
+  is provisional in 0.1.x: it may change in a later 0.1 release. The
+  `MountableEngine` methods backends implement for it (`direct_*`,
+  `_operation_scope`, `_node_scope`) are internal to the backend packages and
+  are not public API.
 - Names lowered modules import: `LiteralFunctionProvider`, `SlotId`,
   `SlotIdPath`, `ModuleId`, `ModuleRegistry`, `module_registry`, `dirtyof`,
   `dm_from_dirty_state`, `slot_params`, `slot_params_dirt`
