@@ -50,6 +50,13 @@ Calling an `@pyrolyze` function whose module was not compiled raises
 A compile error is a `PyRolyzeCompileError` reported as `path:line: CODE: message`
 (for example `demo.py:6: PYR-E-MISSING-KEY: Mutable loop must use keyed(items, key=...)`).
 
+## Running in Direct Mode
+
+The same compiled source runs in either of PyRolyze's two runtimes. Set
+`PYROLYZE_RUNTIME_MODE=direct`, or call `pyrolyze.configure_runtime(...)`, to
+use the faster Direct Mode with a backend's `mount_root`. See
+[Runtime_Modes.md](Runtime_Modes.md).
+
 Read next:
 
 - [Decorators_And_Annotations.md](Decorators_And_Annotations.md)

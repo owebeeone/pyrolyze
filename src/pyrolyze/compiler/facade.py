@@ -41,13 +41,6 @@ def lower_plan_to_ast(
     *,
     filename: str | None = None,
 ) -> Any:
-    from ..runtime.mode import is_direct_mode
-
-    if is_direct_mode():
-        from .direct_lower import lower_plan_to_direct_ast
-
-        with _source_location(filename or plan.filename):
-            return lower_plan_to_direct_ast(plan)
     kernel = load_ast_kernel()
     with _source_location(filename or plan.filename):
         module_ast = kernel.lower_module_plan(plan)

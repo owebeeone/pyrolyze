@@ -210,11 +210,20 @@ class MountableEngine:
         The caller detaches the root widget from its native parent, if any.
         """
 
-        with self._collecting_handler_errors():
+        with self._operation_scope(), self._collecting_handler_errors():
             self._unmount_node_subtree(node)
             self._dispose_node_subtree(node)
 
     # ----------------------------------------------------------------- Direct seam
+
+    @contextmanager
+    def direct_defer_disposals(self) -> Iterator[None]:
+        """Defer native widget disposal until the enclosing reconciliation exits."""
+        self._deferred_disposals.append([])
+        try:
+            yield
+        finally:
+            self._dispose_deferred(self._deferred_disposals.pop())
 
     @contextmanager
     def _operation_scope(self) -> Iterator[None]:
@@ -275,6 +284,29 @@ class MountableEngine:
         """Fire ``on_mount`` for a node created with ``fire_on_mount=False``."""
         with self._operation_scope(), self._collecting_handler_errors():
             self._call_on_mount(node.spec, node.effective_props, node.mountable)
+
+    def direct_would_remount(
+        self,
+        node: MountedMountableNode,
+        kind: str,
+        next_props: Mapping[str, Any],
+    ) -> bool:
+        """Return True if patching ``node`` with ``(kind, next_props)`` requires remount."""
+        spec = self._spec_for(kind)
+        if spec.kind != node.spec.kind:
+            return True
+        effective = node.effective_props
+        for name, value in next_props.items():
+            if value is MISSING:
+                continue
+            prop = spec.props.get(name)
+            if prop is None:
+                if name in spec.constructor_params and values_changed(effective.get(name, MISSING), value):
+                    return True
+                continue
+            if prop.mode is PropMode.CREATE_ONLY_REMOUNT and values_changed(effective.get(name, MISSING), value):
+                return True
+        return False
 
     def direct_patch_props(
         self,
@@ -1619,7 +1651,9 @@ class MountableEngine:
         for child in node.child_nodes:
             self._dispose_node_subtree(child)
         self._forget_mountable_events(mountable)
-        if self._dispose_mountable is not None:
+        if self._deferred_disposals:
+            self._deferred_disposals[-1].append(mountable)
+        elif self._dispose_mountable is not None:
             self._dispose_mountable(mountable)
 
     @contextmanager

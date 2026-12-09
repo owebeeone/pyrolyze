@@ -61,11 +61,10 @@ class ComponentMetadata(Generic[P]):
     """Metadata attached to public component-ref symbols."""
 
     name: str
-    _func: Callable[..., None] | None
+    _func: Callable[..., None]
     param_names: tuple[str, ...] = ()
     packed_kwargs: bool = False
     packed_kwarg_param_names: tuple[str, ...] = ()
-    direct_func: Callable[..., None] | None = None
 
 
 class ComponentRef(Protocol[P]):
@@ -250,13 +249,14 @@ def slotted(func: Callable[P, R] | None, *args: P.args, **kwargs: P.kwargs) -> R
 
 class _AppContextOverrideSpecialForm:
     def __getitem__(self, key_spec: object) -> Callable[..., object]:
+        _ = key_spec
+
         def call(*args: Any, **kwargs: Any) -> object:
             _ = (args, kwargs)
             raise CallFromNonPyrolyzeContext(
                 "app_context_override[...] may only be used inside a transformed @pyrolyze function"
             )
 
-        setattr(call, "_pyrolyze_override_key", key_spec)
         return call
 
 

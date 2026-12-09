@@ -118,7 +118,7 @@ def test_runtime_mode_selection_env_and_lock() -> None:
     )
 
 
-def test_direct_mode_cache_fingerprint_and_compile_diagnostics() -> None:
+def test_direct_mode_unified_fingerprint_and_compile_diagnostics() -> None:
     res_tx = _run_py(
         """
         from pyrolyze.compiler.kernel_loader import active_transformer_fingerprint
@@ -132,9 +132,8 @@ def test_direct_mode_cache_fingerprint_and_compile_diagnostics() -> None:
         """,
         env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
     )
-    assert res_tx.stdout.strip() != res_direct.stdout.strip()
-    assert "mode=direct" in res_direct.stdout.strip()
-    assert "mode=" not in res_tx.stdout.strip()
+    # Unified lowering: single .pyrolyze.pyc cache shared across both runtime modes.
+    assert res_tx.stdout.strip() == res_direct.stdout.strip()
 
     # Unmarked module and unkeyed mutable loop diagnostics still fire in Direct Mode.
     _run_py(
@@ -338,9 +337,10 @@ def test_direct_hooks_conditional_keyed_custom_and_effects() -> None:
         """
         SOURCE = textwrap.dedent('''
             #@pyrolyze
-            from pyrolyze.api import UIElement, call_native, keyed, pyrolyze, use_effect, use_memo, use_state, use_unmount
+            from pyrolyze.api import UIElement, call_native, keyed, pyrolyze, pyrolyze_slotted, use_effect, use_memo, use_state, use_unmount
             from pyrolyze.runtime import SlotRuntimeContext
 
+            @pyrolyze_slotted
             def use_toggle(initial: bool, *, ctx: SlotRuntimeContext = None):
                 on, set_on = use_state(initial, __pyrolyze_ctx=ctx)
                 toggles, set_toggles = use_state(0, __pyrolyze_ctx=ctx)
@@ -351,6 +351,10 @@ def test_direct_hooks_conditional_keyed_custom_and_effects() -> None:
 
             def box(**props):
                 return UIElement(kind="Box", props=props)
+
+            @pyrolyze
+            def CBox(text=""):
+                call_native(box)(text=text)
 
             @pyrolyze
             def app(ctrl):
@@ -371,11 +375,11 @@ def test_direct_hooks_conditional_keyed_custom_and_effects() -> None:
                 use_effect(lambda: ctrl["effects"].append(f"eff:{extra}:{on}:{toggles}") or (lambda: ctrl["cleanups"].append(f"clean:{extra}")), deps=(extra, on, toggles))
                 use_unmount(lambda: ctrl["unmounts"].append(f"unmount:{toggles}"))
 
-                with call_native(box)(text=f"root:{extra}:{on}:{toggles}:{memo_val}"):
+                with CBox(text=f"root:{extra}:{on}:{toggles}:{memo_val}"):
                     for item in keyed(items, lambda x: x):
                         val, set_val = use_state(f"{item}:0")
                         ctrl.setdefault("item_setters", {})[item] = set_val
-                        call_native(box)(text=val)
+                        CBox(text=val)
         ''').lstrip()
         ns = load_transformed_namespace(SOURCE, module_name="direct_hooks_mod")
         engine, disposed = build_fake_engine()
@@ -438,15 +442,19 @@ def test_direct_nested_keyed_duplicate_key_and_provider_propagation() -> None:
                 return UIElement(kind="Box", props=props)
 
             @pyrolyze
+            def CBox(text=""):
+                call_native(box)(text=text)
+
+            @pyrolyze
             def leaf(log):
                 log["leaf_renders"] += 1
                 theme = use_app_context(THEME_KEY)
-                call_native(box)(text=f"theme:{theme}")
+                CBox(text=f"theme:{theme}")
 
             @pyrolyze
             def middle(static_label, log):
                 log["middle_renders"] += 1
-                with call_native(box)(text=static_label):
+                with CBox(text=static_label):
                     leaf(log)
 
             @pyrolyze
@@ -456,13 +464,13 @@ def test_direct_nested_keyed_duplicate_key_and_provider_propagation() -> None:
                 ctrl["set_theme"] = set_theme
                 ctrl["set_teams"] = set_teams
                 with app_context_override[THEME_KEY](theme):
-                    with call_native(box)(text="container"):
+                    with CBox(text="container"):
                         middle("static", log)
                         for tname, members in keyed(teams, lambda t: t[0]):
                             for m in keyed(members, lambda x: x):
                                 mv, set_mv = use_state(f"{tname}:{m}")
                                 ctrl.setdefault("member_setters", {})[(tname, m)] = set_mv
-                                call_native(box)(text=mv)
+                                CBox(text=mv)
         ''').lstrip()
         theme_key = AppContextKey(debug_name="theme", factory=lambda _h: "default")
         ns = load_transformed_namespace(SOURCE, module_name="direct_prov_mod")
@@ -547,9 +555,13 @@ def test_direct_error_isolation_fenced_subs_foreign_call_and_raw_cleanup() -> No
                 return UIElement(kind="Box", props=props)
 
             @pyrolyze
+            def CBox(text=""):
+                call_native(box)(text=text)
+
+            @pyrolyze
             def probe_child(arr_val, log):
                 log["arr_renders"] += 1
-                call_native(box)(text=f"arr:{arr_val.v}")
+                CBox(text=f"arr:{arr_val.v}")
 
             @pyrolyze
             def root_app(ctrl, s1, s2, log):
@@ -569,10 +581,10 @@ def test_direct_error_isolation_fenced_subs_foreign_call_and_raw_cleanup() -> No
                 if should_fail:
                     raise RuntimeError("transient body error")
 
-                with call_native(box)(text=f"val:{val}"):
+                with CBox(text=f"val:{val}"):
                     advertise_mount(HDR_KEY, MountSelector(kind="named", name="header"))
                     with mount(MountKeySelector(key=HDR_KEY)):
-                        call_native(box)(text="in-header")
+                        CBox(text="in-header")
                     probe_child(arr_val, log)
         ''').lstrip()
         ns = load_transformed_namespace(SOURCE, module_name="direct_safety_mod")
@@ -727,6 +739,135 @@ def test_direct_nested_mount_and_flush_reentry_and_deferred_close() -> None:
             posted.pop(0)()
         assert ctx._closed and ctx._retired
         assert root_node.mountable.disposed
+        """,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
+    )
+
+
+def test_direct_slotted_memoization_and_inline_lambda_stability() -> None:
+    _run_py(
+        """
+        SOURCE = textwrap.dedent('''
+            #@pyrolyze
+            from pyrolyze.api import UIElement, call_native, pyrolyze, pyrolyze_slotted, use_state
+
+            def box(**props):
+                return UIElement(kind="Box", props=props)
+
+            @pyrolyze
+            def CBox(text="", on_click=None):
+                call_native(box)(text=text, on_click=on_click)
+
+            @pyrolyze_slotted
+            def expensive_helper(x, log):
+                log["helper_calls"] += 1
+                return f"computed:{x}"
+
+            @pyrolyze
+            def child_button(label, on_click, log):
+                log["child_renders"] += 1
+                CBox(text=label, on_click=on_click)
+
+            @pyrolyze
+            def parent_app(ctrl, clicks, log):
+                unrelated, set_unrelated = use_state(0)
+                key_val, set_key_val = use_state("A")
+                ctrl["set_unrelated"] = set_unrelated
+                ctrl["set_key_val"] = set_key_val
+                derived = expensive_helper(key_val, log)
+                with CBox(text=f"{unrelated}:{derived}"):
+                    child_button("fixed", lambda: clicks.append(key_val), log)
+        ''').lstrip()
+        ns = load_transformed_namespace(SOURCE, module_name="direct_slotted_mod")
+        engine, _ = build_fake_engine()
+        ctx = DirectRenderContext(engine=engine)
+        ctrl = {}
+        clicks = []
+        log = {"helper_calls": 0, "child_renders": 0}
+        root_node = ctx.mount(ns["parent_app"], ctrl, clicks, log)
+        root_w = root_node.mountable
+        assert root_w.text == "0:computed:A"
+        assert log["helper_calls"] == 1 and log["child_renders"] == 1
+
+        # Changing unrelated state skips BOTH expensive_helper AND child_button (inline lambda stays stable!).
+        ctrl["set_unrelated"](1)
+        ctx.run_pending_invalidations()
+        assert root_w.text == "1:computed:A"
+        assert log["helper_calls"] == 1
+        assert log["child_renders"] == 1
+
+        # Changing key_val re-runs helper AND updates child's lambda closure!
+        ctrl["set_key_val"]("B")
+        ctx.run_pending_invalidations()
+        assert root_w.text == "1:computed:B"
+        assert log["helper_calls"] == 2
+        assert log["child_renders"] == 2
+        root_w.children[0].events["on_click"]()
+        assert clicks == ["B"]
+        ctx.unmount()
+        """,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
+    )
+
+
+def test_direct_failed_body_keeps_pending_statement_dirt() -> None:
+    # A body that raises during an update must not lose the dirt of the inputs
+    # that changed before it raised. A later update caused by another input
+    # must still re-run the statements that depend on the earlier change.
+    _run_py(
+        """
+        SOURCE = textwrap.dedent('''
+            #@pyrolyze
+            from pyrolyze.api import UIElement, call_native, pyrolyze, use_state
+
+            def box(**props):
+                return UIElement(kind="Box", props=props)
+
+            @pyrolyze
+            def CBox(text=""):
+                call_native(box)(text=text)
+
+            @pyrolyze
+            def app(ctrl):
+                a, set_a = use_state(0)
+                b, set_b = use_state(0)
+                ctrl["set_a"] = set_a
+                ctrl["set_b"] = set_b
+                if a == 1 and ctrl["boom"]:
+                    raise RuntimeError("transient body error")
+                with CBox(text="root"):
+                    CBox(text=f"a:{a}")
+                    CBox(text=f"b:{b}")
+        ''').lstrip()
+        ns = load_transformed_namespace(SOURCE, module_name="direct_failed_dirt_mod")
+        engine, _ = build_fake_engine()
+        ctx = DirectRenderContext(engine=engine)
+        ctrl = {"boom": True}
+        root_w = ctx.mount(ns["app"], ctrl).mountable
+        assert [child.text for child in root_w.children] == ["a:0", "b:0"]
+
+        # The update that changes a fails, so the old UI stays.
+        ctrl["set_a"](1)
+        try:
+            ctx.run_pending_invalidations()
+        except RuntimeError as exc:
+            assert "transient body error" in str(exc)
+        else:
+            raise AssertionError("expected RuntimeError")
+        assert not ctx._closed and not ctx._retired_on_fault
+        assert [child.text for child in root_w.children] == ["a:0", "b:0"]
+
+        # The cause goes away without invalidating anything. An update to b
+        # must also show the earlier change to a.
+        ctrl["boom"] = False
+        ctrl["set_b"](1)
+        ctx.run_pending_invalidations()
+        assert [child.text for child in root_w.children] == ["a:1", "b:1"], [
+            child.text for child in root_w.children
+        ]
+        ctx.unmount()
         """,
         preamble=FAKE_ENGINE_PREAMBLE,
         env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},

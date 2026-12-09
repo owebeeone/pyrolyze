@@ -9,6 +9,7 @@ Start here:
 - [Components_Containers_And_Function_Semantics.md](Components_Containers_And_Function_Semantics.md)
 - [Mount_And_Mount_Points.md](Mount_And_Mount_Points.md)
 - [Hooks_And_State.md](Hooks_And_State.md)
+- [Runtime_Modes.md](Runtime_Modes.md) – Transactional and Direct Mode, and how to choose
 - [GRIP quickstart](GRIP_Quickstart.md) – use the same view with different data sources
 - [Native_UI_And_UIElement.md](Native_UI_And_UIElement.md)
 - [Testing_Pyrolyze_Code.md](Testing_Pyrolyze_Code.md)

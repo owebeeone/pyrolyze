@@ -26,23 +26,13 @@ def load_ast_kernel(version_info: tuple[int, int] | None = None) -> AstKernel:
 
 
 def active_transformer_fingerprint(version_info: tuple[int, int] | None = None) -> str:
-    from ..runtime.mode import active_runtime_mode
-
     major_minor = version_info or (sys.version_info.major, sys.version_info.minor)
     selected = select_kernel_version(major_minor)
-    mode = active_runtime_mode()
     source_state_token = _transformer_source_state_token(selected)
     transform_hash = _transform_hash_for_selected_kernel(selected, source_state_token)
-    if mode.cache_tag == "transactional":
-        return (
-            f"cache_schema={TRANSFORMER_CACHE_SCHEMA};"
-            f"kernel=v{selected[0]}_{selected[1]};"
-            f"transform_hash={transform_hash}"
-        )
     return (
         f"cache_schema={TRANSFORMER_CACHE_SCHEMA};"
         f"kernel=v{selected[0]}_{selected[1]};"
-        f"mode={mode.cache_tag};"
         f"transform_hash={transform_hash}"
     )
 

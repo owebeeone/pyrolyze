@@ -48,6 +48,27 @@ The `pyrolyze` pytest plugin is registered through the `pytest11` entry point
 and installs the import hook, so `#@pyrolyze` modules imported by tests are
 compiled. Disable it with `pytest -p no:pyrolyze`.
 
+## Testing Direct Mode
+
+The runtime mode is fixed once per process (see
+[Runtime_Modes.md](Runtime_Modes.md)), and the test process normally runs
+Transactional Mode. Run Direct Mode scenarios in their own process:
+
+- start a subprocess with `PYROLYZE_RUNTIME_MODE=direct`, or call
+  `pyrolyze.configure_runtime(pyrolyze.DirectRuntimeMode())` in it before
+  anything mounts;
+- drive the component with `pyrolyze.runtime.DirectRenderContext` and a
+  `MountableEngine`, or with the backend's `mount_root`.
+
+`tests/test_direct_mode.py` follows this pattern: each scenario runs in a
+subprocess with a small fake engine, so the main pytest process stays in
+Transactional Mode.
+
+Compiler and golden tests cover both modes, because both run the same compiled
+code. The runtime context-graph tests (`tests/test_context_graph_*`) exercise
+Transactional Mode only. For behavior both modes should share, run the same
+scenario once per mode.
+
 ## Versioned Python runs
 
 For AST-sensitive work, use the versioned harness:

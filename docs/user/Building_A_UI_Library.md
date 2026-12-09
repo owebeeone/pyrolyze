@@ -26,6 +26,8 @@ A backend package has:
   toolkit-specific pieces (construction, layout hooks, value props).
 - a **native host** (`native_host.py`) that owns the toolkit's application
   object and window and reconciles a `RenderContext`'s committed UI into it.
+  In Direct Mode the host drives a `DirectRenderContext` instead; see
+  [Supporting Direct Mode](#supporting-direct-mode).
 - a **unified adapter** (`unified.py`) implementing
   `pyrolyze.unified.UnifiedNativeLibrary`, registered under the
   `pyrolyze.backends` entry point group (`create_provider`), so
@@ -34,6 +36,31 @@ A backend package has:
 The spec model lives in `src/pyrolyze/backends/model.py`, the mount-state
 helpers in `src/pyrolyze/backends/mounts.py`, and the shared engine in
 `src/pyrolyze/backends/mountable_engine.py`.
+
+### Supporting Direct Mode
+
+In Direct Mode (see [Runtime_Modes.md](Runtime_Modes.md)), the backend's
+`MountableEngine` patches native widgets while components render, instead of
+reconciling a committed UI afterwards. To support it, a backend:
+
+- branches in its `mount_root` on `pyrolyze.runtime.is_direct_mode()` and
+  builds a `pyrolyze.runtime.DirectRenderContext` on its engine, with the
+  host's `AppContextStore`, instead of a `RenderContext`;
+- passes an `on_root_replaced` callback that updates the host's root widget
+  when a top-level widget is replaced, and shows the replacement if the host
+  was already shown;
+- does not reconcile `committed_ui()` after a flush in Direct Mode, because
+  there is none;
+- lets `DirectRenderContext.unmount()` own native teardown, and clears the
+  host's root node before closing the host so the tree is not disposed twice;
+- overrides engine creation hooks such as `direct_create_node` when native
+  construction needs host context. `pyrolyze_tk.engine` does this to pass the
+  Tk master.
+
+The `mount_root` functions in `pyrolyze_qt6`, `pyrolyze_tk` and
+`pyrolyze_dearpygui` are the reference implementations. The semantic v1 kinds
+below go through a different reconciler and are not used by
+`DirectRenderContext`.
 
 ### Semantic v1 kinds
 

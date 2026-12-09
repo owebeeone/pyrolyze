@@ -25,9 +25,9 @@ time by comparing trees, or ahead of time in a compiler.
 
 | Model | How changes are found | Granularity | Examples |
 | --- | --- | --- | --- |
-| **Re-run and compare** | Re-run the component, build a new tree, compare it with the previous tree, apply differences. | Whole component, then per widget | React, Preact, Flutter, Edifice, PyRolyze (Direct Mode, proposed) |
+| **Re-run and compare** | Re-run the component, build a new tree, compare it with the previous tree, apply differences. | Whole component, then per widget | React, Preact, Flutter, Edifice |
 | **Re-run what was read** | Track which state each piece of UI read. Re-run only those pieces and reconcile their results (via input checks, view checks, or hinted tree diffs), skipping unchanged subtrees. | Restart scope, component, or view body | Jetpack Compose, SwiftUI with Observation, Vue (with compiler-hinted VDOM diffing), Angular signals |
-| **Compiled dirty flags** | The compiler marks which variables each part of the output depends on. Changing a variable sets a dirty bit, and only dependent parts update. | Statement or binding | Svelte 3 and 4, PyRolyze (Transactional Mode) |
+| **Compiled dirty flags** | The compiler marks which variables each part of the output depends on. Changing a variable sets a dirty bit, and only dependent parts update. | Statement or binding | Svelte 3 and 4, PyRolyze (Transactional Mode and proposed Direct Mode) |
 | **Signals** | Each value is a signal. Reading it subscribes the code that read it, and a change re-runs only that code. There is no tree comparison. | Single binding | SolidJS, Leptos, Svelte 5, Vue Vapor mode |
 
 ## Edifice
@@ -62,24 +62,27 @@ native reconciliation (see [QtUpdateLatency.md](QtUpdateLatency.md)).
 
 ## PyRolyze Direct Mode
 
-This is a proposal: see [DirectModeDesign.md](DirectModeDesign.md).
+This is a proposal: see [DirectModeDesign.md](DirectModeDesign.md). It now
+runs on the same compiled output as Transactional Mode. The runtime supplies a
+different implementation of the compiled `__pyr_ctx` protocol
+(`pyrolyze/runtime/direct.py`), so both modes share one lowering, one set of
+compiler checks and one bytecode cache.
 
-- **Identity:** unchanged. Revision 5 keys hooks by call site, key path and
-  order within the call.
-- **Updates:** dirty tracking is per component. A state setter, a store or
-  GRIP notification, or a changed context value marks that component dirty,
-  and a flush re-runs the dirty components in depth order. A dirty component
-  re-runs its whole body. Its children are compared by argument value, and a
-  child whose arguments are unchanged is skipped unless it is dirty itself.
-  Native widgets are patched directly. There is no statement-level dirty
-  tracking, slotted helper caching or transaction.
+- **Identity:** unchanged. Hooks are keyed by the compiled slot ID, the key
+  path inside `keyed(...)` loops and the order within the call.
+- **Updates:** the same compiled statement-level dirty tracking as
+  Transactional Mode. A state setter, a store or GRIP notification, or a
+  changed context value marks the slot dirty and schedules its component. When
+  the component re-runs, only statements whose inputs changed are evaluated
+  again. Slotted helpers are cached by input, and a child call is skipped when
+  its inputs are clean, even if an argument is a new lambda.
+- **Commit:** native widgets are patched directly through the backend engine.
+  There is no YIDL transaction and no whole-tree native reconcile.
 
-Direct Mode therefore keeps the **source-position identity** and moves the
-**update model toward Edifice and React**: re-run the component and compare. It
-does not move PyRolyze toward Svelte. Transactional Mode's per-statement dirty
-tracking is already the closest thing PyRolyze has to Svelte's dirty bits. The
-expected speed comes from removing the transaction and the whole-tree native
-reconcile, not from finer-grained updates.
+So Direct Mode keeps **both halves of Transactional Mode's model**:
+source-position identity and compiled dirty flags. What it removes is the
+commit layer. The expected speed comes from dropping the transaction and the
+whole-tree native reconcile, not from a different update model.
 
 ## Regeneration
 
@@ -99,7 +102,7 @@ native UI and effects see the result.
 | Svelte 5 | Signal write | Next microtask, unless `flushSync()` forces it at once | Only effects and bindings that read the signal. Component functions never run again. | DOM changes happen inside those effects |
 | Vue | Reactive write queues the component's update job | Next microtask, de-duplicated and sorted so parents run first | Each queued component's render and virtual DOM comparison | DOM patched during the flush. `nextTick` and post-flush watchers run after. |
 | PyRolyze Transactional | Setter or notification invalidates the slot and its boundary | On the posted flush (`set_flush_poster`), or by calling `run_pending_invalidations` | Queued boundaries in first-in, first-out order. A queued ancestor covers its queued descendants. Inside each boundary, only statements whose inputs are dirty run. | Changes commit through a transaction. Effects run during the flush. Native widgets are reconciled after it. |
-| PyRolyze Direct (proposed) | Setter, notification or context change marks the component dirty | On the posted flush. Requests that arrive mid-flush trigger one more flush. | Dirty components sorted by depth so parents run first. Each re-runs its whole body. Children with unchanged arguments are skipped unless dirty. | Native widgets are patched as each component is reconciled. Effects run after the patching. |
+| PyRolyze Direct (proposed) | Setter, notification or context change marks the slot dirty and schedules its component | On the posted flush. Requests that arrive mid-flush trigger one more flush. | Dirty components sorted by depth so parents run first. Inside each component, only statements whose inputs are dirty run. | Native widgets are patched as each component is reconciled. Effects run once all dirty components have rendered. |
 
 Points worth noting:
 
@@ -112,17 +115,21 @@ Points worth noting:
   throw away a render because nothing native has changed yet. Edifice renders a
   subtree before applying its commands for the same reason. Transactional
   Mode goes further and also restores hook and slot state. Direct Mode, as
-  proposed, patches as it goes, so it has the least room to back out of a
-  failed update.
+  proposed, backs out per component: a body that raises leaves its committed
+  hooks, children and widgets unchanged, and its new subscriptions and context
+  values are undone. Once native patching has started there is no rollback,
+  and a native failure retires the root.
 - **When effects see the UI differs.** Direct Mode runs effects after native
   patching, so an effect sees the updated widgets. Transactional Mode runs
   them before native reconciliation, so on an update an effect still sees the
   previous widget state. The Direct Mode design records this as a deliberate
   difference.
-- **Failures.** Transactional Mode keeps a failed boundary's dirty marks and
-  runs it again on its next invalidation. Its siblings in the same flush still
-  render, and errors are raised together. The Direct Mode design does not yet
-  say what happens to the rest of the flush when a component raises.
+- **Failures.** In both modes, other dirty components in the same flush still
+  render when one component's body raises, and the errors are raised together
+  after the flush. Transactional Mode keeps a failed boundary's dirty marks and
+  runs it again on its next invalidation. The Direct Mode runtime clears the
+  failed component's dirty marks, so it runs again only when something
+  invalidates it again.
 
 ## Summary
 
@@ -136,7 +143,7 @@ Points worth noting:
 | SolidJS, Svelte 5 | Run once, keyed lists | Signals | Direct DOM updates |
 | Vue | `setup()` runs once, template nodes by sibling position, optional keys | Re-run components that read changed state, with compiler-hinted tree comparison | DOM patched during the flush |
 | PyRolyze Transactional | Source position, `keyed(...)` | Compiled per-statement dirty tracking | Transaction, then native reconcile |
-| PyRolyze Direct (proposed) | Source position, `keyed(...)` | Re-run component and compare | Direct native patching |
+| PyRolyze Direct (proposed) | Source position, `keyed(...)` | Compiled per-statement dirty tracking | Direct native patching |
 
 Framework descriptions outside PyRolyze and Edifice are summaries from general
 knowledge and were not checked against each project's current source.

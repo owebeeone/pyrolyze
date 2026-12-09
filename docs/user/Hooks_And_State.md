@@ -66,6 +66,12 @@ and when the slot unmounts.
   changes.
 - `deps=()`: the effect runs once, on mount.
 
+When an effect runs relative to native widgets depends on the runtime mode. In
+Transactional Mode, effects run before the host reconciles native widgets, so
+on an update an effect still sees the previous widgets. In Direct Mode, effects
+run after the widgets are patched, so an effect sees the updated widgets. See
+[Runtime_Modes.md](Runtime_Modes.md).
+
 ## `use_mount` and `use_unmount`
 
 - `use_mount(effect)` is `use_effect(effect, deps=())`.
@@ -135,6 +141,20 @@ the root. Every later render then raises
 `RuntimeError("render completion is not ready for reuse")` with the original
 error as its `__cause__`, and the application needs a new `RenderContext`.
 
+These rules describe Transactional Mode. Direct Mode differs:
+
+- A component body that raises during an update leaves the old UI in place,
+  and the component runs again on its next invalidation. Other components in
+  the same flush still render.
+- A failure while native widgets are being changed retires the root. The
+  original error is raised and later updates are ignored, so the application
+  needs a new root.
+- An effect that raises during an update can currently retire the root as
+  well. This is a known issue. Until it is fixed, catch and report errors
+  inside effects that might fail.
+
+See [Runtime_Modes.md](Runtime_Modes.md).
+
 ## Threading
 
 Render state is not thread-safe. A `RenderContext` renders on one thread, the
@@ -145,12 +165,16 @@ thread that calls `mount()` and runs flushes (the render thread).
   with `RenderContext.set_flush_poster(...)` and applied on the render thread.
   Without a flush poster it is applied directly on the notifying thread.
 - `use_state` setters are not marshalled. Call them on the render thread; from
-  a worker thread, post the call to the host's event loop.
+  a worker thread, post the call to the host's event loop. In Direct Mode, the
+  setter of a `use_state` called directly in a component body posts itself to
+  the render thread when a flush poster is set, but setters created inside
+  custom hooks do not, so posting the call yourself is still the safe rule.
 - To tear a tree down, call `RenderContext.unmount()` on the render thread. It
   retires the whole tree (effect cleanups, `use_unmount` callbacks,
   subscriptions) the same way conditional removal does, then drops pending and
   later updates. It cannot run during a render; a later `mount()` makes the
-  root live again.
+  root live again. A `DirectRenderContext` cannot be mounted again after
+  `unmount()`: create a new one.
 
 ## Testing hooks
 

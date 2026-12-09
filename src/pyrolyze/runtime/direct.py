@@ -1,31 +1,40 @@
 """Direct Mode (non-transactional, fiber-anchored) runtime for PyRolyze.
 
-Implements Revision 5 of ``dev-docs/DirectModeDesign.md``:
-- Explicit local ``_DirectExecutionFrame`` parameter (zero ambient globals)
-- Compiler-assigned ``(site_id, key_path, inner_ordinal)`` hook identity
+Executes the SINGLE existing PyRolyze compiler lowering
+(``__pyr_<name>(__pyr_ctx, __pyr_dirty_state, *args)``) by implementing the
+compiled ``__pyr_ctx`` protocol directly onto lightweight fiber objects backed
+by ``MountableEngine.direct_*`` — with zero YIDL lifecycle or transaction
+wrappers.
+
+Preserves all Revision 5/6 safety & semantic guarantees:
+- Single unified compiler lowering & single ``.pyrolyze.pyc`` cache
+- Exact statement-level dirty skipping, ``@pyrolyze_slotted`` memoization, and
+  stable ``event_handler_binding`` callback identity for unchanged inline lambdas
+- Compiler-assigned ``(slot_id, key_path)`` hook identity (supports conditional
+  hooks, ``keyed(...)`` loops, and custom hooks forwarding ``SlotRuntimeContext``)
 - ``_ContextProvider`` subscriber propagation across skipped intermediate components
-- Pre-mutation component-body error isolation on update
-- Fenced ``_SubscriptionEntry`` delivery on surviving fibers
-- Single-active-operation flush serialization & deferred retirement on close
-- Adapter-owned native creation, prop patching, remount propagation, and
-  single-owner teardown through ``MountableEngine.direct_*``.
+- Pre-mutation component-body error isolation on update (old UI stays live and
+  recovers on the next update)
+- Fenced external-store subscription delivery on surviving fibers
+- Single-active-operation flush serialization & deferred teardown on ``close()``
+- Adapter-owned native creation, prop patching, remount propagation,
+  ``on_root_replaced`` root presentation, and single-owner teardown.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 from threading import get_ident
-from typing import Any, Callable, Iterator, Mapping, cast
+from typing import Any, Callable, Iterable, Mapping
 
 from pyrolyze.api import (
     MISSING,
-    CallFromNonPyrolyzeContext,
     ComponentMetadata,
     PyrolyzeMountAdvertisement,
     PyrolyzeMountAdvertisementRequest,
     SlotSelector,
     UIElement,
-    _resolve_intrinsic_cast_call,
     mount as _mount_fn,
     validate_mount_selectors,
 )
@@ -38,12 +47,49 @@ from pyrolyze.runtime.context import (
     ExternalStoreRef,
     SlotRuntimeContext,
     UseEffectRequest,
+    dirtyof,
+)
+from pyrolyze.runtime.context_state_lcm._support import (
+    build_function_arg_dirty_map,
+    dirtyof_values,
+    pack_function_args,
 )
 from pyrolyze.runtime.slot_call_core import runtime_context_param_name
+from pyrolyze.runtime.slot_expr import Args, LiteralFunctionProvider
 
-_NO_ATTR = object()
 _CTX_PARAM_CACHE_ATTR = "_pyrolyze_direct_ctx_param"
+_CLEAN_DIRTY_CACHE_ATTR = "_pyrolyze_direct_clean_dirty_state"
 _BUILTIN_USE_STATE: Any = None
+_EMPTY_DIRTY_STATE = dirtyof()
+
+
+def _clean_dirty_state_for_fiber(fiber: _ComponentFiber) -> Any:
+    fn = fiber.meta._func
+    cached = getattr(fn, _CLEAN_DIRTY_CACHE_ATTR, None)
+    if cached is not None:
+        return cached
+    skip = 3 if fiber.is_classmethod_owner is not None else 2
+    params = list(inspect.signature(fn).parameters.values())[skip:]
+    names = {p.name: False for p in params if p.name}
+    if fiber.meta.param_names:
+        for name in fiber.meta.param_names:
+            names[name] = False
+    clean = dirtyof_values(names) if names else _EMPTY_DIRTY_STATE
+    setattr(fn, _CLEAN_DIRTY_CACHE_ATTR, clean)
+    return clean
+
+
+def _merge_dirty_states(prev: Any, cur: Any) -> Any:
+    if prev is None:
+        return cur
+    pv = getattr(prev, "values", None)
+    cv = getattr(cur, "values", None)
+    if not isinstance(pv, dict) or not isinstance(cv, dict) or not pv or not cv:
+        return _EMPTY_DIRTY_STATE
+    return dirtyof_values({k: (pv.get(k, True) or cv.get(k, True)) for k in (pv.keys() | cv.keys())})
+
+KeyPath = tuple[tuple[Any, Any], ...]
+SlotKey = tuple[Any, KeyPath]
 
 
 def _get_builtin_use_state() -> Any:
@@ -54,9 +100,18 @@ def _get_builtin_use_state() -> Any:
         _BUILTIN_USE_STATE = use_state
     return _BUILTIN_USE_STATE
 
-KeyPath = tuple[tuple[int, Any], ...]
-HookKey = tuple[int, KeyPath, int]
-SlotLocalKey = tuple[int, KeyPath]
+
+class _NoopCM:
+    __slots__ = ()
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+
+_NOOP_CM = _NoopCM()
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +121,7 @@ SlotLocalKey = tuple[int, KeyPath]
 
 @dataclass(slots=True)
 class _StateHook:
+    slot_key: SlotKey
     value: Any
     fiber: _ComponentFiber
     runtime: DirectRenderContext
@@ -80,15 +136,20 @@ class _StateHook:
             resolved = next_value(self.value) if callable(next_value) else next_value
             if values_changed(self.value, resolved):
                 self.value = resolved
+                self.fiber.dirty_slots.add(self.slot_key)
                 self.runtime._schedule_dirty(self.fiber)
 
         self.setter = _set
 
 
 @dataclass(slots=True)
-class _SubscriptionEntry:
+class _SubscriptionHook:
+    slot_key: SlotKey
     identity: Any
+    get: Callable[[], Any]
     unsubscribe: Callable[[], None]
+    last_value: Any
+    read_providers: frozenset[_ContextProvider] = frozenset()
     active: bool = True
 
     def deactivate_and_unsubscribe(self) -> None:
@@ -96,6 +157,11 @@ class _SubscriptionEntry:
             return
         self.active = False
         self.unsubscribe()
+
+
+@dataclass(slots=True)
+class _CachedCallHook:
+    last_value: Any
 
 
 @dataclass(slots=True)
@@ -119,7 +185,7 @@ class _AttemptResourceLog:
     """Tracks every native node and subscription acquired during one attempt."""
 
     acquired_nodes: list[MountedMountableNode] = field(default_factory=list)
-    acquired_subscriptions: list[_SubscriptionEntry] = field(default_factory=list)
+    acquired_subscriptions: list[_SubscriptionHook] = field(default_factory=list)
     committed_nodes: set[int] = field(default_factory=set)
     committed_subscriptions: set[int] = field(default_factory=set)
 
@@ -129,31 +195,27 @@ class _AttemptResourceLog:
     def mark_node_installed(self, node: MountedMountableNode) -> None:
         self.committed_nodes.add(id(node))
 
-    def record_subscription(self, entry: _SubscriptionEntry) -> None:
+    def record_subscription(self, entry: _SubscriptionHook) -> None:
         self.acquired_subscriptions.append(entry)
 
-    def mark_subscription_committed(self, entry: _SubscriptionEntry) -> None:
+    def mark_subscription_committed(self, entry: _SubscriptionHook) -> None:
         self.committed_subscriptions.add(id(entry))
 
     def rollback_uncommitted(self, engine: MountableEngine) -> None:
-        errors: list[Exception] = []
         for entry in reversed(self.acquired_subscriptions):
             if id(entry) not in self.committed_subscriptions:
                 try:
                     entry.deactivate_and_unsubscribe()
-                except Exception as exc:
-                    errors.append(exc)
+                except Exception:
+                    pass
         for node in reversed(self.acquired_nodes):
             if id(node) not in self.committed_nodes:
                 try:
                     engine.unmount(node)
-                except Exception as exc:
-                    errors.append(exc)
+                except Exception:
+                    pass
         self.acquired_subscriptions.clear()
         self.acquired_nodes.clear()
-        if errors:
-            # Best-effort unwind while preserving the original raising cause.
-            pass
 
 
 # ---------------------------------------------------------------------------
@@ -162,184 +224,224 @@ class _AttemptResourceLog:
 
 
 @dataclass(slots=True)
-class _ComponentEmit:
-    direct_fn: Callable[..., Any]
-    public_name: str
-    args: tuple[Any, ...]
-    kwargs: dict[str, Any]
-    site_id: int
-    key_path: KeyPath
-    mount_selectors: tuple[SlotSelector, ...] | None
-    providers: dict[AppContextKey[Any], _ContextProvider]
-    is_classmethod_owner: Any = None
-
-
-@dataclass(slots=True)
 class _NativeEmit:
+    slot_id: Any
+    key_path: KeyPath
     kind: str
     props: dict[str, Any]
     children: list[_EmitItem]
-    site_id: int
-    key_path: KeyPath
     mount_selectors: tuple[SlotSelector, ...] | None
+    call_site_id: int | str | None = None
+
+
+@dataclass(slots=True)
+class _ComponentEmit:
+    slot_id: Any
+    key_path: KeyPath
+    meta: ComponentMetadata[Any]
+    args: tuple[Any, ...]
+    kwargs: dict[str, Any]
+    dirty_state: Any
+    mount_selectors: tuple[SlotSelector, ...] | None
+    providers: dict[AppContextKey[Any], _ContextProvider]
+    is_classmethod_owner: Any = None
+    slot_children: list[_EmitItem] | None = None
+
+
+@dataclass(slots=True)
+class _GroupEmit:
+    """Transparent structural slot (``mount(...)``, ``app_context_override``, ``keyed_loop``)."""
+
+    slot_id: Any
+    key_path: KeyPath
+    children: list[_EmitItem]
+    mount_selectors: tuple[SlotSelector, ...] | None = None
 
 
 @dataclass(slots=True)
 class _MountAdvertEmit:
+    slot_id: Any
+    key_path: KeyPath
     advertisement: PyrolyzeMountAdvertisement
-    site_id: int
+
+
+@dataclass(slots=True)
+class _RetainEmit:
+    slot_id: Any
     key_path: KeyPath
 
 
-_EmitItem = _ComponentEmit | _NativeEmit | _MountAdvertEmit
+_EmitItem = _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit | _RetainEmit
 
 
 @dataclass(slots=True, eq=False)
 class _NativeFiber:
+    slot_id: Any
+    key_path: KeyPath
     kind: str
     mounted: MountedMountableNode
-    site_id: int
-    key_path: KeyPath
-    occurrence: int
     mount_selectors: tuple[SlotSelector, ...] | None
     parent_native: _NativeFiber | None
     child_fibers: list[_ChildFiber] = field(default_factory=list)
+    child_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = field(default_factory=dict)
+    full_path: tuple[Any, ...] = ()
     has_value_props: bool = False
     subtree_has_value_props: bool = False
 
 
 @dataclass(slots=True, eq=False)
-class _AdvertFiber:
-    advertisement: PyrolyzeMountAdvertisement
-    site_id: int
+class _GroupFiber:
+    slot_id: Any
     key_path: KeyPath
-    occurrence: int
+    mount_selectors: tuple[SlotSelector, ...] | None
+    parent_native: _NativeFiber | None
+    depth: int
+    child_fibers: list[_ChildFiber] = field(default_factory=list)
+    child_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = field(default_factory=dict)
+    full_path: tuple[Any, ...] = ()
+    subtree_has_value_props: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class _AdvertFiber:
+    slot_id: Any
+    key_path: KeyPath
+    advertisement: PyrolyzeMountAdvertisement
 
 
 @dataclass(slots=True, eq=False)
 class _ComponentFiber:
-    direct_fn: Callable[..., Any]
-    public_name: str
+    slot_id: Any
+    key_path: KeyPath
+    meta: ComponentMetadata[Any]
     args: tuple[Any, ...]
     kwargs: dict[str, Any]
-    site_id: int
-    key_path: KeyPath
-    occurrence: int
     depth: int
     mount_selectors: tuple[SlotSelector, ...] | None
     providers: dict[AppContextKey[Any], _ContextProvider]
     parent_native: _NativeFiber | None
     is_classmethod_owner: Any = None
-    hooks: dict[HookKey, Any] = field(default_factory=dict)
-    slot_locals: dict[SlotLocalKey, dict[str, Any]] = field(default_factory=dict)
-    effects: dict[HookKey, _EffectEntry] = field(default_factory=dict)
-    context_providers: dict[SlotLocalKey, _ContextProvider] = field(default_factory=dict)
+    hooks: dict[SlotKey, Any] = field(default_factory=dict)
+    slot_locals: dict[SlotKey, dict[str, Any]] = field(default_factory=dict)
+    effects: dict[SlotKey, _EffectEntry] = field(default_factory=dict)
+    event_handlers: dict[SlotKey, Callable[..., Any]] = field(default_factory=dict)
+    context_providers: dict[tuple[Any, KeyPath, AppContextKey[Any]], _ContextProvider] = field(
+        default_factory=dict
+    )
     subscribed_providers: set[_ContextProvider] = field(default_factory=set)
+    dirty_slots: set[SlotKey] = field(default_factory=set)
+    pending_dirty_state: Any = None
+    hook_enclosing_slots: dict[SlotKey, tuple[Any, ...]] = field(default_factory=dict)
+    keyed_prev_values: dict[SlotKey, dict[Any, Any]] = field(default_factory=dict)
     child_fibers: list[_ChildFiber] = field(default_factory=list)
+    child_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = field(default_factory=dict)
+    full_path: tuple[Any, ...] = ()
     subtree_has_value_props: bool = False
     dirty: bool = True
     unmounted: bool = False
 
 
-_ChildFiber = _ComponentFiber | _NativeFiber | _AdvertFiber
+_ChildFiber = _ComponentFiber | _NativeFiber | _GroupFiber | _AdvertFiber
+_OwnerFiber = _ComponentFiber | _NativeFiber | _GroupFiber
 
 
 # ---------------------------------------------------------------------------
-# Execution Frame & SlotRuntimeContext Adapter
+# Per-render Staging Frame & SlotRuntimeContext Adapter
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
-class _DirectExecutionFrame:
+class _RenderAttemptFrame:
+    """Per-body staged mutations (committed only if the component body returns cleanly)."""
+
     runtime: DirectRenderContext
     fiber: _ComponentFiber
-    emit_stack: list[list[_EmitItem]]
-    key_stack: list[tuple[int, Any]] = field(default_factory=list)
-    mount_stack: list[tuple[SlotSelector, ...] | None] = field(default_factory=list)
-    provider_stack: list[tuple[AppContextKey[Any], _ContextProvider]] = field(default_factory=list)
-    attempt: _AttemptResourceLog = field(default_factory=_AttemptResourceLog)
-    # Per-body staged mutations (committed only after component body returns cleanly)
-    staged_hooks: dict[HookKey, Any] = field(default_factory=dict)
-    staged_slot_locals: dict[SlotLocalKey, dict[str, Any]] = field(default_factory=dict)
-    staged_effects: dict[HookKey, _EffectEntry] = field(default_factory=dict)
-    staged_providers: dict[SlotLocalKey, _ContextProvider] = field(default_factory=dict)
-    staged_provider_updates: list[tuple[_ContextProvider, Any]] = field(default_factory=list)
-    tentative_subscriptions: list[_SubscriptionEntry] = field(default_factory=list)
-    replaced_subscriptions: list[_SubscriptionEntry] = field(default_factory=list)
-    visited_hook_keys: set[HookKey] = field(default_factory=set)
-    visited_slot_local_keys: set[SlotLocalKey] = field(default_factory=set)
-    visited_effect_keys: set[HookKey] = field(default_factory=set)
-    visited_provider_keys: set[SlotLocalKey] = field(default_factory=set)
-    read_providers: set[_ContextProvider] = field(default_factory=set)
+    attempt: _AttemptResourceLog
+    dirty_enclosing_slots: frozenset[Any] = frozenset()
+    staged_hooks: dict[SlotKey, Any] | None = None
+    staged_hook_enclosing: dict[SlotKey, tuple[Any, ...]] | None = None
+    staged_slot_locals: dict[SlotKey, dict[str, Any]] | None = None
+    staged_effects: dict[SlotKey, _EffectEntry] | None = None
+    staged_event_handlers: dict[SlotKey, Callable[..., Any]] | None = None
+    staged_providers: dict[tuple[Any, KeyPath, AppContextKey[Any]], _ContextProvider] | None = None
+    staged_provider_updates: list[tuple[_ContextProvider, Any]] | None = None
+    staged_keyed_prev_values: dict[SlotKey, dict[Any, Any]] | None = None
+    tentative_subscriptions: list[_SubscriptionHook] | None = None
+    replaced_subscriptions: list[_SubscriptionHook] | None = None
+    visited_hook_keys: set[SlotKey] | None = None
+    visited_slot_local_keys: set[SlotKey] | None = None
+    visited_effect_keys: set[SlotKey] | None = None
+    visited_event_handler_keys: set[SlotKey] | None = None
+    visited_provider_keys: set[tuple[Any, KeyPath, AppContextKey[Any]]] | None = None
+    read_providers: set[_ContextProvider] | None = None
     committed: bool = False
 
-    def current_key_path(self) -> KeyPath:
-        return tuple(self.key_stack) if self.key_stack else ()
+    def stage_hook(self, key: SlotKey, value: Any) -> None:
+        if self.staged_hooks is None:
+            self.staged_hooks = {key: value}
+        else:
+            self.staged_hooks[key] = value
 
-    def current_mount_selectors(self) -> tuple[SlotSelector, ...] | None:
-        return self.mount_stack[-1] if self.mount_stack else None
+    def visit_hook(self, key: SlotKey) -> None:
+        if self.visited_hook_keys is None:
+            self.visited_hook_keys = {key}
+        else:
+            self.visited_hook_keys.add(key)
 
-    def current_providers_map(self) -> dict[AppContextKey[Any], _ContextProvider]:
-        if not self.provider_stack:
-            return self.fiber.providers
-        merged = dict(self.fiber.providers)
-        for key, provider in self.provider_stack:
-            merged[key] = provider
-        return merged
+    def add_read_provider(self, prov: _ContextProvider) -> None:
+        if self.read_providers is None:
+            self.read_providers = {prov}
+        else:
+            self.read_providers.add(prov)
 
-    def resolve_provider(self, key: AppContextKey[Any]) -> _ContextProvider | None:
-        for pkey, provider in reversed(self.provider_stack):
-            if pkey is key:
-                return provider
-        return self.fiber.providers.get(key)
-
-    def get_slot_locals_for_read(self, slot_key: SlotLocalKey) -> dict[str, Any]:
-        staged = self.staged_slot_locals.get(slot_key)
-        if staged is not None:
-            return staged
+    def get_slot_locals_for_read(self, slot_key: SlotKey) -> dict[str, Any]:
+        if self.staged_slot_locals is not None:
+            staged = self.staged_slot_locals.get(slot_key)
+            if staged is not None:
+                return staged
         existing = self.fiber.slot_locals.get(slot_key)
         copy_map = dict(existing) if existing is not None else {}
-        self.staged_slot_locals[slot_key] = copy_map
+        if self.staged_slot_locals is None:
+            self.staged_slot_locals = {slot_key: copy_map}
+        else:
+            self.staged_slot_locals[slot_key] = copy_map
         return copy_map
 
 
-@dataclass(slots=True)
 class _DirectSlotProxy:
-    slot_id: Any
-    _runtime_locals: dict[str, Any]
-    invoke_dirty: bool = False
+    __slots__ = ("slot_id", "_runtime_locals", "invoke_dirty")
+
+    def __init__(self, slot_id: Any, locals_map: dict[str, Any] | None) -> None:
+        self.slot_id = slot_id
+        self._runtime_locals = locals_map
+        self.invoke_dirty = False
 
 
 class _DirectSlotContext:
-    """Lightweight ``SlotRuntimeContext`` implementation for Direct Mode."""
+    """Lightweight ``SlotRuntimeContext`` injected into hooks/helpers."""
 
-    __slots__ = ("_frame", "_site_id", "_key_path", "_slot_key", "slot", "_inner_ordinal", "_fiber", "_runtime")
+    __slots__ = ("_frame", "_scope", "_slot_key", "_fiber", "_runtime", "slot")
 
-    def __init__(self, frame: _DirectExecutionFrame, site_id: int) -> None:
-        key_path = frame.current_key_path()
-        slot_key = (site_id, key_path)
+    def __init__(self, frame: _RenderAttemptFrame, scope: _DirectScopeCtx, slot_key: SlotKey) -> None:
         self._frame = frame
-        self._site_id = site_id
-        self._key_path = key_path
+        self._scope = scope
         self._slot_key = slot_key
         self._fiber = frame.fiber
         self._runtime = frame.runtime
-        self._inner_ordinal = 0
-        self.slot = _DirectSlotProxy(slot_id=slot_key, _runtime_locals=None)  # type: ignore[arg-type]
+        self.slot = _DirectSlotProxy(slot_id=slot_key, locals_map=None)
 
     def _ensure_staged_locals(self) -> dict[str, Any]:
         staged = self.slot._runtime_locals
         if staged is None:
-            self._frame.visited_slot_local_keys.add(self._slot_key)
+            if self._frame.visited_slot_local_keys is None:
+                self._frame.visited_slot_local_keys = {self._slot_key}
+            else:
+                self._frame.visited_slot_local_keys.add(self._slot_key)
             staged = self._frame.get_slot_locals_for_read(self._slot_key)
             self.slot._runtime_locals = staged
         return staged
 
     def _live_locals(self) -> dict[str, Any]:
-        # During body execution, mutate only the staged dict so a raising body
-        # leaves fiber.slot_locals intact. After commit, closures (such as
-        # use_state setters built inside custom hooks like use_toggle) read and
-        # write the fiber's committed locals dict.
         if not self._frame.committed:
             return self._ensure_staged_locals()
         live = self._fiber.slot_locals.get(self._slot_key)
@@ -364,6 +466,7 @@ class _DirectSlotContext:
             return
         if self._runtime.post_if_off_render_thread(self.invalidate):
             return
+        self._fiber.dirty_slots.add(self._slot_key)
         self._runtime._schedule_dirty(self._fiber)
 
     def stable_local_id(self, key: str) -> tuple[Any, str]:
@@ -376,24 +479,24 @@ class _DirectSlotContext:
         return self._runtime.app_context_store.has(key)
 
     def get_authored_app_context(self, key: AppContextKey[Any]) -> Any:
-        provider = self._frame.resolve_provider(key)
+        provider = self._scope.providers.get(key)
         if provider is None:
             raise LookupError(f"no authored app context for key {key.debug_name!r}")
-        self._frame.read_providers.add(provider)
+        self._frame.add_read_provider(provider)
         return provider.value
 
     def has_authored_app_context(self, key: AppContextKey[Any]) -> bool:
-        provider = self._frame.resolve_provider(key)
+        provider = self._scope.providers.get(key)
         if provider is not None:
-            self._frame.read_providers.add(provider)
+            self._frame.add_read_provider(provider)
             return True
         return False
 
     def authored_app_context_ref(self, key: AppContextKey[Any]) -> ExternalStoreRef[Any]:
-        provider = self._frame.resolve_provider(key)
+        provider = self._scope.providers.get(key)
         if provider is None:
             raise LookupError(f"no authored app context for key {key.debug_name!r}")
-        self._frame.read_providers.add(provider)
+        self._frame.add_read_provider(provider)
         # Provider subscriber invalidation already marks this fiber dirty on value change.
         return ExternalStoreRef(
             identity=provider,
@@ -406,55 +509,8 @@ class _DirectSlotContext:
 
 
 # ---------------------------------------------------------------------------
-# Context Managers & Transformed Call Helpers
+# Direct __pyr_ctx Protocol (Matches Existing Lowering Verbatim)
 # ---------------------------------------------------------------------------
-
-
-class _DirectNativeContainerContext:
-    __slots__ = ("_frame", "_item")
-
-    def __init__(self, frame: _DirectExecutionFrame, item: _NativeEmit) -> None:
-        self._frame = frame
-        self._item = item
-
-    def __enter__(self) -> _DirectNativeContainerContext:
-        self._frame.emit_stack.append(self._item.children)
-        self._frame.mount_stack.append(None)
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self._frame.mount_stack.pop()
-        self._frame.emit_stack.pop()
-
-
-class _DirectMountContext:
-    __slots__ = ("_frame", "_selectors")
-
-    def __init__(self, frame: _DirectExecutionFrame, selectors: tuple[SlotSelector, ...]) -> None:
-        self._frame = frame
-        self._selectors = selectors
-
-    def __enter__(self) -> _DirectMountContext:
-        self._frame.mount_stack.append(self._selectors)
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self._frame.mount_stack.pop()
-
-
-class _DirectOverrideContext:
-    __slots__ = ("_frame", "_provider")
-
-    def __init__(self, frame: _DirectExecutionFrame, provider: _ContextProvider) -> None:
-        self._frame = frame
-        self._provider = provider
-
-    def __enter__(self) -> _DirectOverrideContext:
-        self._frame.provider_stack.append((self._provider.key, self._provider))
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self._frame.provider_stack.pop()
 
 
 def _build_sparse_widget_props(
@@ -471,301 +527,916 @@ def _build_sparse_widget_props(
     return props
 
 
-def _bind_external_store(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    ref: ExternalStoreRef[Any],
-) -> Any:
-    key_path = frame.current_key_path()
-    hook_key: HookKey = (site_id, key_path, 0)
-    frame.visited_hook_keys.add(hook_key)
-    existing = frame.staged_hooks.get(hook_key)
-    if existing is None:
-        existing = frame.fiber.hooks.get(hook_key)
-    if isinstance(existing, _SubscriptionEntry) and existing.identity is ref.identity and existing.active:
-        frame.staged_hooks[hook_key] = existing
-        return ref.get()
-
-    fiber = frame.fiber
-    runtime = frame.runtime
-
-    def on_change() -> None:
-        if runtime._closed or fiber.unmounted or not entry.active:
-            return
-        if runtime.post_if_off_render_thread(on_change):
-            return
-        if runtime._closed or fiber.unmounted or not entry.active:
-            return
-        if fiber.hooks.get(hook_key) is not entry:
-            return
-        runtime._schedule_dirty(fiber)
-
-    entry = _SubscriptionEntry(identity=ref.identity, unsubscribe=lambda: None, active=True)
-    entry.unsubscribe = ref.subscribe(on_change)
-    frame.tentative_subscriptions.append(entry)
-    frame.attempt.record_subscription(entry)
-    if isinstance(existing, _SubscriptionEntry) and existing.active:
-        frame.replaced_subscriptions.append(existing)
-    frame.staged_hooks[hook_key] = entry
-    return ref.get()
+def _args_any_dirty(dirt_args: Args[Any]) -> bool:
+    for v in dirt_args.args:
+        if v:
+            return True
+    for v in dirt_args.kwds.values():
+        if v:
+            return True
+    return False
 
 
-def _bind_effect_request(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    req: UseEffectRequest,
-) -> None:
-    key_path = frame.current_key_path()
-    hook_key: HookKey = (site_id, key_path, 0)
-    frame.visited_effect_keys.add(hook_key)
-    existing = frame.fiber.effects.get(hook_key)
-    if existing is None:
-        entry = _EffectEntry(effect_fn=req.effect_fn, deps=req.deps, cleanup=None, needs_run=True)
-    else:
-        needs_run = req.deps is None or existing.deps is None or values_changed(existing.deps, req.deps)
-        entry = _EffectEntry(
-            effect_fn=req.effect_fn,
-            deps=req.deps,
-            cleanup=existing.cleanup,
-            needs_run=needs_run,
+class _DirectSlotCallHandle:
+    __slots__ = ("_value", "_dirty")
+
+    def __init__(self, value: Any, dirty: bool) -> None:
+        self._value = value
+        self._dirty = dirty
+
+    def eval(self) -> Any:
+        return self._value
+
+    def dirty(self) -> bool:
+        return self._dirty
+
+
+class _DirectSlotExpr:
+    """Lightweight fluent builder matching the existing lowering's ``slot_expr``."""
+
+    __slots__ = (
+        "_scope",
+        "_eval_fn",
+        "_dirty_fn",
+        "_dm",
+        "_single_var",
+        "_single_handle",
+        "_handles",
+    )
+
+    def __init__(
+        self,
+        scope: _DirectScopeCtx,
+        eval_fn: Callable[..., Any],
+        dirty_fn: Callable[..., Any],
+    ) -> None:
+        self._scope = scope
+        self._eval_fn = eval_fn
+        self._dirty_fn = dirty_fn
+        self._dm: Any = None
+        self._single_var: str | None = None
+        self._single_handle: _DirectSlotCallHandle | None = None
+        self._handles: dict[str, _DirectSlotCallHandle] | None = None
+
+    def _invoke_provider_builder(
+        self,
+        builder: Callable[..., Any],
+        _label: str,
+        *,
+        callable_only: bool = False,
+    ) -> Any:
+        del callable_only
+        if self._handles is not None:
+            return builder(**self._handles)
+        if self._single_handle is not None:
+            return builder(**{self._single_var or "__pyr_v1__": self._single_handle})
+        return builder()
+
+    def slot_call(
+        self,
+        var_name: str,
+        provider: Any,
+        params_fn: Callable[[], Args[Any]],
+        params_dirt_fn: Callable[[], Args[Any]],
+        *,
+        slot_id: Any,
+    ) -> _DirectSlotExpr:
+        scope = self._scope
+        frame = scope.frame
+        fiber = frame.fiber
+        runtime = frame.runtime
+        slot_key: SlotKey = (slot_id, scope.key_path)
+        frame.visit_hook(slot_key)
+        if scope.enclosing_slots:
+            if frame.staged_hook_enclosing is None:
+                frame.staged_hook_enclosing = {slot_key: scope.enclosing_slots}
+            else:
+                frame.staged_hook_enclosing[slot_key] = scope.enclosing_slots
+
+        if isinstance(provider, LiteralFunctionProvider):
+            callee = provider.func
+            fn_dirty = False
+        else:
+            callee = provider.get_func(self)
+            fn_dirty = bool(provider.get_dirty(self))
+
+        existing = None if frame.staged_hooks is None else frame.staged_hooks.get(slot_key)
+        if existing is None:
+            existing = fiber.hooks.get(slot_key)
+
+        # Fast path 1: built-in use_state(initial)
+        if callee is _get_builtin_use_state():
+            if isinstance(existing, _StateHook):
+                is_dirty = slot_key in fiber.dirty_slots
+                handle = _DirectSlotCallHandle((existing.value, existing.setter), is_dirty)
+            else:
+                params = params_fn()
+                if params.kwds or len(params.args) != 1:
+                    # Fallback to general SlotRuntimeContext injection for non-standard kwargs.
+                    handle = self._eval_general_slot_call(
+                        callee, slot_key, params, existing, fn_dirty=True, params_dirty=True
+                    )
+                else:
+                    hook = _StateHook(
+                        slot_key=slot_key,
+                        value=params.args[0],
+                        fiber=fiber,
+                        runtime=runtime,
+                    )
+                    frame.stage_hook(slot_key, hook)
+                    handle = _DirectSlotCallHandle((hook.value, hook.setter), True)
+        # Fast path 2: retained ExternalStoreRef subscription (e.g., use_grip) when params didn't change
+        elif (
+            isinstance(existing, _SubscriptionHook)
+            and existing.active
+            and not fn_dirty
+            and not _args_any_dirty(params_dirt_fn())
+            and ("_provider_dirty",) not in fiber.dirty_slots
+        ):
+            if existing.read_providers:
+                if frame.read_providers is None:
+                    frame.read_providers = set(existing.read_providers)
+                else:
+                    frame.read_providers.update(existing.read_providers)
+            if slot_key in fiber.dirty_slots:
+                new_val = existing.get()
+                is_dirty = values_changed(existing.last_value, new_val)
+                existing.last_value = new_val
+                handle = _DirectSlotCallHandle(new_val, is_dirty)
+            else:
+                handle = _DirectSlotCallHandle(existing.last_value, False)
+        else:
+            params_dirty = fn_dirty or _args_any_dirty(params_dirt_fn())
+            if (
+                isinstance(existing, _CachedCallHook)
+                and not params_dirty
+                and slot_key not in fiber.dirty_slots
+                and slot_key not in fiber.slot_locals
+                and slot_key not in fiber.effects
+            ):
+                handle = _DirectSlotCallHandle(existing.last_value, False)
+            else:
+                params = params_fn()
+                handle = self._eval_general_slot_call(
+                    callee, slot_key, params, existing, fn_dirty=fn_dirty, params_dirty=params_dirty
+                )
+
+        if self._single_handle is None and self._handles is None:
+            self._single_var = var_name
+            self._single_handle = handle
+        else:
+            if self._handles is None:
+                assert self._single_var is not None and self._single_handle is not None
+                self._handles = {self._single_var: self._single_handle}
+                self._single_var = None
+                self._single_handle = None
+            self._handles[var_name] = handle
+        return self
+
+    def _eval_general_slot_call(
+        self,
+        callee: Any,
+        slot_key: SlotKey,
+        params: Args[Any],
+        existing: Any,
+        *,
+        fn_dirty: bool,
+        params_dirty: bool,
+    ) -> _DirectSlotCallHandle:
+        del fn_dirty, params_dirty
+        scope = self._scope
+        frame = scope.frame
+        fiber = frame.fiber
+        runtime = frame.runtime
+
+        before_providers = set(frame.read_providers) if frame.read_providers else None
+        param_name = runtime_context_param_name(
+            callee,
+            cache_attr_name=_CTX_PARAM_CACHE_ATTR,
+            runtime_context_annotation=SlotRuntimeContext,
         )
-    frame.staged_effects[hook_key] = entry
+        if param_name is not None and param_name not in params.kwds:
+            kwds = dict(params.kwds)
+            kwds[param_name] = _DirectSlotContext(frame, scope, slot_key)
+            result = callee(*params.args, **kwds)
+        else:
+            result = callee(*params.args, **params.kwds)
+        if frame.read_providers:
+            call_read_providers = (
+                frozenset(frame.read_providers - before_providers)
+                if before_providers is not None
+                else frozenset(frame.read_providers)
+            )
+        else:
+            call_read_providers = frozenset()
 
+        if isinstance(result, ExternalStoreRef):
+            if (
+                isinstance(existing, _SubscriptionHook)
+                and existing.identity is result.identity
+                and existing.active
+            ):
+                new_val = result.get()
+                is_dirty = values_changed(existing.last_value, new_val)
+                existing.last_value = new_val
+                if call_read_providers:
+                    existing.read_providers = call_read_providers
+                return _DirectSlotCallHandle(new_val, is_dirty)
 
-def _handle_direct_result(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    result: Any,
-) -> Any:
-    if result is None:
-        return None
-    if isinstance(result, ExternalStoreRef):
-        return _bind_external_store(frame, site_id, result)
-    if isinstance(result, UseEffectRequest):
-        _bind_effect_request(frame, site_id, result)
-        return None
-    if isinstance(result, PyrolyzeMountAdvertisementRequest):
-        key_path = frame.current_key_path()
-        advert = PyrolyzeMountAdvertisement(
-            key=result.key,
-            selectors=result.selectors,
-            default=result.default,
-            source_slot_id=(site_id, key_path),
+            def on_change() -> None:
+                if runtime._closed or fiber.unmounted or not entry.active:
+                    return
+                if runtime.post_if_off_render_thread(on_change):
+                    return
+                if runtime._closed or fiber.unmounted or not entry.active:
+                    return
+                if fiber.hooks.get(slot_key) is not entry:
+                    return
+                fiber.dirty_slots.add(slot_key)
+                runtime._schedule_dirty(fiber)
+
+            cur_val = result.get()
+            entry = _SubscriptionHook(
+                slot_key=slot_key,
+                identity=result.identity,
+                get=result.get,
+                unsubscribe=lambda: None,
+                last_value=cur_val,
+                read_providers=call_read_providers,
+                active=True,
+            )
+            entry.unsubscribe = result.subscribe(on_change)
+            if frame.tentative_subscriptions is None:
+                frame.tentative_subscriptions = [entry]
+            else:
+                frame.tentative_subscriptions.append(entry)
+            frame.attempt.record_subscription(entry)
+            if isinstance(existing, _SubscriptionHook) and existing.active:
+                if frame.replaced_subscriptions is None:
+                    frame.replaced_subscriptions = [existing]
+                else:
+                    frame.replaced_subscriptions.append(existing)
+            frame.stage_hook(slot_key, entry)
+            return _DirectSlotCallHandle(cur_val, True)
+
+        if isinstance(result, UseEffectRequest):
+            if frame.visited_effect_keys is None:
+                frame.visited_effect_keys = {slot_key}
+            else:
+                frame.visited_effect_keys.add(slot_key)
+            old_eff = fiber.effects.get(slot_key)
+            if old_eff is None:
+                eff_entry = _EffectEntry(
+                    effect_fn=result.effect_fn, deps=result.deps, cleanup=None, needs_run=True
+                )
+            else:
+                needs_run = (
+                    result.deps is None
+                    or old_eff.deps is None
+                    or values_changed(old_eff.deps, result.deps)
+                )
+                eff_entry = _EffectEntry(
+                    effect_fn=result.effect_fn,
+                    deps=result.deps,
+                    cleanup=old_eff.cleanup,
+                    needs_run=needs_run,
+                )
+            if frame.staged_effects is None:
+                frame.staged_effects = {slot_key: eff_entry}
+            else:
+                frame.staged_effects[slot_key] = eff_entry
+            return _DirectSlotCallHandle(None, False)
+
+        if isinstance(result, PyrolyzeMountAdvertisementRequest):
+            advert = PyrolyzeMountAdvertisement(
+                key=result.key,
+                selectors=result.selectors,
+                default=result.default,
+                source_slot_id=slot_key,
+            )
+            scope.emit_target.append(
+                _MountAdvertEmit(slot_id=slot_key[0], key_path=scope.key_path, advertisement=advert)
+            )
+            return _DirectSlotCallHandle(advert, True)
+
+        is_dirty = (
+            not isinstance(existing, _CachedCallHook)
+            or values_changed(existing.last_value, result)
+            or slot_key in fiber.dirty_slots
         )
-        frame.emit_stack[-1].append(
-            _MountAdvertEmit(advertisement=advert, site_id=site_id, key_path=key_path)
-        )
-        return advert
-    return result
+        frame.stage_hook(slot_key, _CachedCallHook(last_value=result))
+        return _DirectSlotCallHandle(result, is_dirty)
+
+    def apply_dirt_sink(self, dm: Any) -> _DirectSlotExpr:
+        self._dm = dm
+        return self
+
+    def evaluate(self, *target_names: str) -> Any:
+        if self._single_handle is not None:
+            val = self._eval_fn(self._single_handle)
+            is_dirty = bool(self._dirty_fn(self._single_handle))
+        elif self._handles is not None:
+            val = self._eval_fn(**self._handles)
+            is_dirty = bool(self._dirty_fn(**self._handles))
+        else:
+            val = self._eval_fn()
+            is_dirty = bool(self._dirty_fn())
+        if self._dm is not None and target_names:
+            bind = self._dm.bind
+            for name in target_names:
+                setattr(bind, name, is_dirty)
+        return val
 
 
-def direct_call(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    callee: Any,
-    *args: Any,
-    **kwargs: Any,
-) -> Any:
-    """Universal Direct Mode call helper emitted by ``direct_lower.py``."""
-    # Unwrap component(...) / slotted(...) intrinsic casts if present.
-    if getattr(callee, "_pyrolyze_intrinsic_cast", False):
-        callee, args, kwargs = _resolve_intrinsic_cast_call(callee, args, kwargs)
-        if callee is None:
+class _DirectScopeCtx:
+    """Implements the compiled ``__pyr_ctx`` interface onto a ``_RenderAttemptFrame``."""
+
+    __slots__ = (
+        "frame",
+        "emit_target",
+        "key_path",
+        "mount_selectors",
+        "providers",
+        "existing_owner",
+        "depth",
+        "enclosing_slots",
+    )
+
+    def __init__(
+        self,
+        frame: _RenderAttemptFrame,
+        emit_target: list[_EmitItem],
+        key_path: KeyPath,
+        mount_selectors: tuple[SlotSelector, ...] | None,
+        providers: dict[AppContextKey[Any], _ContextProvider],
+        existing_owner: _OwnerFiber | None,
+        depth: int,
+        enclosing_slots: tuple[Any, ...] = (),
+    ) -> None:
+        self.frame = frame
+        self.emit_target = emit_target
+        self.key_path = key_path
+        self.mount_selectors = mount_selectors
+        self.providers = providers
+        self.existing_owner = existing_owner
+        self.depth = depth
+        self.enclosing_slots = enclosing_slots
+
+    def _mark_body_entered(self) -> None:
+        pass
+
+    def pass_scope(self) -> Any:
+        return _NOOP_CM
+
+    def slot_expr(
+        self,
+        expr_slot_id: Any,
+        eval_fn: Callable[..., Any],
+        dirty_fn: Callable[..., Any],
+    ) -> _DirectSlotExpr:
+        del expr_slot_id
+        self._mark_body_entered()
+        return _DirectSlotExpr(self, eval_fn, dirty_fn)
+
+    def slot_needs_execution(self, slot_id: Any) -> bool:
+        self._mark_body_entered()
+        if slot_id in self.frame.dirty_enclosing_slots:
+            return True
+        if self.existing_owner is None:
+            return True
+        ch = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+        if ch is None:
+            return True
+        if isinstance(ch, _ComponentFiber):
+            return ch.dirty
+        return False
+
+    def retain_slot(self, slot_id: Any) -> None:
+        self._mark_body_entered()
+        self.emit_target.append(_RetainEmit(slot_id=slot_id, key_path=self.key_path))
+
+    def event_handler_binding(
+        self,
+        slot_id: Any,
+        *,
+        dirty: bool,
+        callback: Callable[..., Any],
+    ) -> Callable[..., Any]:
+        self._mark_body_entered()
+        frame = self.frame
+        slot_key: SlotKey = (slot_id, self.key_path)
+        if frame.visited_event_handler_keys is None:
+            frame.visited_event_handler_keys = {slot_key}
+        else:
+            frame.visited_event_handler_keys.add(slot_key)
+        existing = None if frame.staged_event_handlers is None else frame.staged_event_handlers.get(slot_key)
+        if existing is None:
+            existing = frame.fiber.event_handlers.get(slot_key)
+        if existing is not None and not dirty:
+            return existing
+        if frame.staged_event_handlers is None:
+            frame.staged_event_handlers = {slot_key: callback}
+        else:
+            frame.staged_event_handlers[slot_key] = callback
+        return callback
+
+    def call_native(
+        self,
+        factory: Callable[..., Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        self._mark_body_entered()
+        call_site_id = kwargs.pop("__pyr_call_site_id", None)
+        result = factory(*args, **kwargs)
+        if result is None:
             return None
-
-    # Fast path 1: built-in use_state(initial) directly in a component body.
-    if callee is _get_builtin_use_state() and not kwargs and len(args) == 1:
-        key_path = frame.current_key_path()
-        hook_key: HookKey = (site_id, key_path, 0)
-        frame.visited_hook_keys.add(hook_key)
-        existing = frame.staged_hooks.get(hook_key)
-        if existing is None:
-            existing = frame.fiber.hooks.get(hook_key)
-        if existing is None:
-            existing = _StateHook(value=args[0], fiber=frame.fiber, runtime=frame.runtime)
-        frame.staged_hooks[hook_key] = existing
-        return existing.value, existing.setter
-
-    # Fast path 2: generated catalog widget (e.g., Qt.CQLabel("hello")).
-    raw_fn = getattr(callee, "__func__", callee)
-    widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
-    if widget_desc is not None:
-        props = _build_sparse_widget_props(widget_desc, args, kwargs)
-        frame.emit_stack[-1].append(
+        if not isinstance(result, UIElement):
+            raise TypeError(
+                f"call_native factory must return UIElement or None; got {type(result).__name__}"
+            )
+        slot_id = ("native_call", call_site_id)
+        self.emit_target.append(
             _NativeEmit(
+                slot_id=slot_id,
+                key_path=self.key_path,
+                kind=result.kind,
+                props={k: v for k, v in result.props.items() if v is not MISSING},
+                children=[],
+                mount_selectors=self.mount_selectors,
+                call_site_id=call_site_id,
+            )
+        )
+        return None
+
+    def component_call(
+        self,
+        slot_id: Any,
+        callee: Any,
+        *args: Any,
+        dirty_state: Any = None,
+        _pyr_param_names: tuple[str, ...] | None = None,
+        _pyr_args_dirty: tuple[Any, ...] | None = None,
+        _pyr_kwargs_dirty: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self._mark_body_entered()
+        raw_fn = getattr(callee, "__func__", callee)
+        widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
+        if widget_desc is not None:
+            props = _build_sparse_widget_props(widget_desc, args, kwargs)
+            self.emit_target.append(
+                _NativeEmit(
+                    slot_id=slot_id,
+                    key_path=self.key_path,
+                    kind=widget_desc.kind,
+                    props=props,
+                    children=[],
+                    mount_selectors=self.mount_selectors,
+                )
+            )
+            return
+
+        meta = getattr(callee, "_pyrolyze_meta", None)
+        if isinstance(meta, ComponentMetadata):
+            resolved_dirty = _resolve_call_dirty_state(
+                meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
+            )
+            self.emit_target.append(
+                _ComponentEmit(
+                    slot_id=slot_id,
+                    key_path=self.key_path,
+                    meta=meta,
+                    args=args,
+                    kwargs=kwargs,
+                    dirty_state=resolved_dirty,
+                    mount_selectors=self.mount_selectors,
+                    providers=self.providers,
+                    is_classmethod_owner=getattr(callee, "__self__", None),
+                )
+            )
+            return
+        raise RuntimeError(f"unsupported component_call target {callee!r}")
+
+    def container_call(
+        self,
+        slot_id: Any,
+        callee: Any,
+        *args: Any,
+        dirty_state: Any = None,
+        _pyr_param_names: tuple[str, ...] | None = None,
+        _pyr_args_dirty: tuple[Any, ...] | None = None,
+        _pyr_kwargs_dirty: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> _ScopeWrapperCM:
+        self._mark_body_entered()
+        # 1. mount(*selectors)
+        if callee is _mount_fn:
+            if kwargs:
+                raise TypeError("mount() does not accept keyword arguments")
+            selectors = validate_mount_selectors(*args)
+            group = _GroupEmit(
+                slot_id=slot_id,
+                key_path=self.key_path,
+                children=[],
+                mount_selectors=selectors,
+            )
+            self.emit_target.append(group)
+            existing_grp: _GroupFiber | None = None
+            if self.existing_owner is not None:
+                found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+                if isinstance(found, _GroupFiber):
+                    existing_grp = found
+            return _ScopeWrapperCM(
+                _DirectScopeCtx(
+                    self.frame,
+                    group.children,
+                    self.key_path,
+                    None,  # selectors live on group itself
+                    self.providers,
+                    existing_grp,
+                    self.depth,
+                    (*self.enclosing_slots, slot_id),
+                )
+            )
+
+        # 2. Generated catalog container widget (e.g., Qt.CQWidget, Qt.CQVBoxLayout)
+        raw_fn = getattr(callee, "__func__", callee)
+        widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
+        if widget_desc is not None:
+            props = _build_sparse_widget_props(widget_desc, args, kwargs)
+            item = _NativeEmit(
+                slot_id=slot_id,
+                key_path=self.key_path,
                 kind=widget_desc.kind,
                 props=props,
                 children=[],
-                site_id=site_id,
-                key_path=frame.current_key_path(),
-                mount_selectors=frame.current_mount_selectors(),
+                mount_selectors=self.mount_selectors,
+            )
+            self.emit_target.append(item)
+            existing_nf: _NativeFiber | None = None
+            if self.existing_owner is not None:
+                found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+                if (
+                    isinstance(found, _NativeFiber)
+                    and not self.frame.runtime.engine.direct_would_remount(
+                        found.mounted, widget_desc.kind, props
+                    )
+                ):
+                    existing_nf = found
+            return _ScopeWrapperCM(
+                _DirectScopeCtx(
+                    self.frame,
+                    item.children,
+                    self.key_path,
+                    None,  # mount selectors consumed by container itself
+                    self.providers,
+                    existing_nf,
+                    self.depth,
+                    (*self.enclosing_slots, slot_id),
+                )
+            )
+
+        # 3. Authored @pyrolyze container component (e.g., CBox calling call_native)
+        meta = getattr(callee, "_pyrolyze_meta", None)
+        if isinstance(meta, ComponentMetadata):
+            resolved_dirty = _resolve_call_dirty_state(
+                meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
+            )
+            slot_children: list[_EmitItem] = []
+            self.emit_target.append(
+                _ComponentEmit(
+                    slot_id=slot_id,
+                    key_path=self.key_path,
+                    meta=meta,
+                    args=args,
+                    kwargs=kwargs,
+                    dirty_state=resolved_dirty,
+                    mount_selectors=self.mount_selectors,
+                    providers=self.providers,
+                    is_classmethod_owner=getattr(callee, "__self__", None),
+                    slot_children=slot_children,
+                )
+            )
+            existing_child_owner: _OwnerFiber | None = None
+            if self.existing_owner is not None:
+                found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+                if isinstance(found, _ComponentFiber) and len(found.child_fibers) == 1:
+                    inner = found.child_fibers[0]
+                    if isinstance(inner, _NativeFiber):
+                        existing_child_owner = inner
+            return _ScopeWrapperCM(
+                _DirectScopeCtx(
+                    self.frame,
+                    slot_children,
+                    self.key_path,
+                    None,
+                    self.providers,
+                    existing_child_owner,
+                    self.depth,
+                    (*self.enclosing_slots, slot_id),
+                )
+            )
+        raise RuntimeError(f"unsupported container_call target {callee!r}")
+
+    def open_app_context_override(
+        self,
+        slot_id: Any,
+        keys: tuple[Any, ...],
+        *values: Any,
+    ) -> _ScopeWrapperCM:
+        self._mark_body_entered()
+        if len(keys) != len(values):
+            raise TypeError(
+                f"app_context_override expected {len(keys)} values; received {len(values)}"
+            )
+        frame = self.frame
+        fiber = frame.fiber
+        next_providers = dict(self.providers)
+        for key, next_val in zip(keys, values, strict=True):
+            prov_key = (slot_id, self.key_path, key)
+            if frame.visited_provider_keys is None:
+                frame.visited_provider_keys = {prov_key}
+            else:
+                frame.visited_provider_keys.add(prov_key)
+            existing = fiber.context_providers.get(prov_key)
+            if existing is not None and existing.key is key:
+                provider = existing
+                if values_changed(provider.value, next_val):
+                    if frame.staged_provider_updates is None:
+                        frame.staged_provider_updates = [(provider, next_val)]
+                    else:
+                        frame.staged_provider_updates.append((provider, next_val))
+                    provider.value = next_val
+            else:
+                provider = _ContextProvider(key=key, value=next_val)
+            if frame.staged_providers is None:
+                frame.staged_providers = {prov_key: provider}
+            else:
+                frame.staged_providers[prov_key] = provider
+            next_providers[key] = provider
+
+        group = _GroupEmit(
+            slot_id=slot_id,
+            key_path=self.key_path,
+            children=[],
+            mount_selectors=None,
+        )
+        self.emit_target.append(group)
+        existing_grp: _GroupFiber | None = None
+        if self.existing_owner is not None:
+            found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+            if isinstance(found, _GroupFiber):
+                existing_grp = found
+        return _ScopeWrapperCM(
+            _DirectScopeCtx(
+                frame,
+                group.children,
+                self.key_path,
+                self.mount_selectors,
+                next_providers,
+                existing_grp,
+                self.depth,
+                (*self.enclosing_slots, slot_id),
             )
         )
-        return None
 
-    # Fast path 3: compiled @pyrolyze child component.
-    meta = getattr(callee, "_pyrolyze_meta", None)
-    if isinstance(meta, ComponentMetadata):
-        direct_fn = meta.direct_func
-        if direct_fn is None:
-            raise RuntimeError(
-                f"component {meta.name!r} was not compiled for DirectRuntimeMode"
-            )
-        cm_owner = getattr(callee, "__self__", None)
-        frame.emit_stack[-1].append(
-            _ComponentEmit(
-                direct_fn=direct_fn,
-                public_name=meta.name,
-                args=args,
-                kwargs=kwargs,
-                site_id=site_id,
-                key_path=frame.current_key_path(),
-                mount_selectors=frame.current_mount_selectors(),
-                providers=frame.current_providers_map(),
-                is_classmethod_owner=cm_owner,
-            )
+    def keyed_loop(
+        self,
+        slot_id: Any,
+        items: Iterable[Any],
+        *,
+        key_fn: Callable[[Any], Any],
+    ) -> list[_DirectKeyedIterCtx]:
+        self._mark_body_entered()
+        frame = self.frame
+        loop_key: SlotKey = (slot_id, self.key_path)
+        prev_vals = frame.fiber.keyed_prev_values.get(loop_key)
+        next_vals: dict[Any, Any] = {}
+
+        loop_group = _GroupEmit(
+            slot_id=slot_id,
+            key_path=self.key_path,
+            children=[],
+            mount_selectors=None,
         )
-        return None
+        self.emit_target.append(loop_group)
+        existing_loop_grp: _GroupFiber | None = None
+        if self.existing_owner is not None:
+            found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+            if isinstance(found, _GroupFiber):
+                existing_loop_grp = found
 
-    # General path: check annotation-based SlotRuntimeContext injection (cached per callable).
-    param_name = runtime_context_param_name(
-        callee,
-        cache_attr_name=_CTX_PARAM_CACHE_ATTR,
-        runtime_context_annotation=SlotRuntimeContext,
-    )
-    if param_name is not None and param_name not in kwargs:
-        call_kwargs = dict(kwargs)
-        call_kwargs[param_name] = _DirectSlotContext(frame, site_id)
-        result = callee(*args, **call_kwargs)
-    else:
-        result = callee(*args, **kwargs)
-    return _handle_direct_result(frame, site_id, result)
-
-
-def direct_with(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    callee: Any,
-    *args: Any,
-    **kwargs: Any,
-) -> Any:
-    """Universal Direct Mode ``with`` header helper emitted by ``direct_lower.py``."""
-    # 1. mount(*selectors)
-    if callee is _mount_fn:
-        if kwargs:
-            raise TypeError("mount() does not accept keyword arguments")
-        selectors = validate_mount_selectors(*args)
-        return _DirectMountContext(frame, selectors)
-
-    # 2. app_context_override[KEY](value)
-    override_key = getattr(callee, "_pyrolyze_override_key", _NO_ATTR)
-    if override_key is not _NO_ATTR:
-        if len(args) != 1 or kwargs:
-            raise TypeError("app_context_override[key](value) expects exactly one value")
-        next_val = args[0]
-        prov_key: SlotLocalKey = (site_id, frame.current_key_path())
-        frame.visited_provider_keys.add(prov_key)
-        existing = frame.fiber.context_providers.get(prov_key)
-        if existing is not None and existing.key is override_key:
-            provider = existing
-            if values_changed(provider.value, next_val):
-                # Stage update until fiber body completes (or expose new value to body reads).
-                frame.staged_provider_updates.append((provider, next_val))
-                provider.value = next_val
+        out: list[_DirectKeyedIterCtx] = []
+        seen: set[Any] = set()
+        for item in items:
+            k = key_fn(item)
+            if k in seen:
+                raise DuplicateKeyError(f"duplicate key {k!r} in keyed loop")
+            seen.add(k)
+            next_vals[k] = item
+            if prev_vals is None or k not in prev_vals:
+                val_dirty = _keyed_item_dirty(None, item, has_prev=False)
+            else:
+                val_dirty = _keyed_item_dirty(prev_vals[k], item, has_prev=True)
+            iter_key_path = (*self.key_path, (slot_id, k))
+            existing_iter_grp: _GroupFiber | None = None
+            if existing_loop_grp is not None:
+                found_iter = existing_loop_grp.child_by_key.get((slot_id, iter_key_path))
+                if isinstance(found_iter, _GroupFiber):
+                    existing_iter_grp = found_iter
+            out.append(
+                _DirectKeyedIterCtx(
+                    frame=frame,
+                    loop_emit_target=loop_group.children,
+                    loop_slot_id=slot_id,
+                    key_path=iter_key_path,
+                    mount_selectors=self.mount_selectors,
+                    providers=self.providers,
+                    existing_owner=existing_iter_grp,
+                    depth=self.depth,
+                    enclosing_slots=(*self.enclosing_slots, slot_id),
+                    item_value=item,
+                    item_dirty=val_dirty,
+                )
+            )
+        if frame.staged_keyed_prev_values is None:
+            frame.staged_keyed_prev_values = {loop_key: next_vals}
         else:
-            provider = _ContextProvider(key=override_key, value=next_val)
-        frame.staged_providers[prov_key] = provider
-        return _DirectOverrideContext(frame, provider)
+            frame.staged_keyed_prev_values[loop_key] = next_vals
+        return out
 
-    # 3. Generated catalog container widget (e.g., with Qt.CQVBoxLayout(...):)
-    raw_fn = getattr(callee, "__func__", callee)
-    widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
-    if widget_desc is not None:
-        props = _build_sparse_widget_props(widget_desc, args, kwargs)
-        item = _NativeEmit(
-            kind=widget_desc.kind,
-            props=props,
+
+class _DirectKeyedIterCtx(_DirectScopeCtx):
+    __slots__ = (
+        "_loop_emit_target",
+        "_loop_slot_id",
+        "_item_value",
+        "_item_dirty",
+        "_iter_group",
+        "_skipped_candidate",
+        "_body_entered",
+    )
+
+    def __init__(
+        self,
+        *,
+        frame: _RenderAttemptFrame,
+        loop_emit_target: list[_EmitItem],
+        loop_slot_id: Any,
+        key_path: KeyPath,
+        mount_selectors: tuple[SlotSelector, ...] | None,
+        providers: dict[AppContextKey[Any], _ContextProvider],
+        existing_owner: _GroupFiber | None,
+        depth: int,
+        enclosing_slots: tuple[Any, ...],
+        item_value: Any,
+        item_dirty: bool,
+    ) -> None:
+        iter_group = _GroupEmit(
+            slot_id=loop_slot_id,
+            key_path=key_path,
             children=[],
-            site_id=site_id,
-            key_path=frame.current_key_path(),
-            mount_selectors=frame.current_mount_selectors(),
+            mount_selectors=None,
         )
-        frame.emit_stack[-1].append(item)
-        return _DirectNativeContainerContext(frame, item)
+        super().__init__(
+            frame,
+            iter_group.children,
+            key_path,
+            mount_selectors,
+            providers,
+            existing_owner,
+            depth,
+            enclosing_slots,
+        )
+        self._loop_emit_target = loop_emit_target
+        self._loop_slot_id = loop_slot_id
+        self._item_value = item_value
+        self._item_dirty = item_dirty
+        self._iter_group = iter_group
+        self._skipped_candidate = False
+        self._body_entered = False
 
-    # 4. Plain Python context manager (e.g., contextlib.suppress(...))
-    return callee(*args, **kwargs)
+    def _mark_body_entered(self) -> None:
+        self._body_entered = True
+
+    def pass_scope(self) -> _KeyedIterPassCM:
+        return _KeyedIterPassCM(self)
+
+    def current_value(self) -> tuple[bool, Any]:
+        return self._item_dirty, self._item_value
+
+    def visit_self_and_dirty(self) -> bool:
+        self._skipped_candidate = True
+        if _any_dirty_tree(self._item_dirty) or self.existing_owner is None:
+            return True
+        # Check if any hook/slot directly inside this keyed iteration was invalidated.
+        prefix = self.key_path
+        plen = len(prefix)
+        for sk in self.frame.fiber.dirty_slots:
+            if isinstance(sk, tuple) and len(sk) == 2:
+                kp = sk[1]
+                if isinstance(kp, tuple) and len(kp) >= plen and kp[:plen] == prefix:
+                    return True
+        return False
+
+    def _finish_iter(self) -> None:
+        if self._skipped_candidate and not self._body_entered and self.existing_owner is not None:
+            # The lowered loop took ``continue`` without running the iteration body:
+            # retain the existing iteration group and preserve its hooks!
+            self._preserve_iter_hooks()
+            self._loop_emit_target.append(
+                _RetainEmit(slot_id=self._loop_slot_id, key_path=self.key_path)
+            )
+        else:
+            self._loop_emit_target.append(self._iter_group)
+
+    def _preserve_iter_hooks(self) -> None:
+        prefix = self.key_path
+        plen = len(prefix)
+        frame = self.frame
+        fiber = frame.fiber
+        if fiber.hooks:
+            for hk in fiber.hooks:
+                if len(hk[1]) >= plen and hk[1][:plen] == prefix:
+                    frame.visit_hook(hk)
+        if fiber.slot_locals:
+            for slk in fiber.slot_locals:
+                if len(slk[1]) >= plen and slk[1][:plen] == prefix:
+                    if frame.visited_slot_local_keys is None:
+                        frame.visited_slot_local_keys = {slk}
+                    else:
+                        frame.visited_slot_local_keys.add(slk)
+        if fiber.effects:
+            for ek in fiber.effects:
+                if len(ek[1]) >= plen and ek[1][:plen] == prefix:
+                    if frame.visited_effect_keys is None:
+                        frame.visited_effect_keys = {ek}
+                    else:
+                        frame.visited_effect_keys.add(ek)
+        if fiber.event_handlers:
+            for ehk in fiber.event_handlers:
+                if len(ehk[1]) >= plen and ehk[1][:plen] == prefix:
+                    if frame.visited_event_handler_keys is None:
+                        frame.visited_event_handler_keys = {ehk}
+                    else:
+                        frame.visited_event_handler_keys.add(ehk)
+        if fiber.context_providers:
+            for pk in fiber.context_providers:
+                if len(pk[1]) >= plen and pk[1][:plen] == prefix:
+                    if frame.visited_provider_keys is None:
+                        frame.visited_provider_keys = {pk}
+                    else:
+                        frame.visited_provider_keys.add(pk)
 
 
-def direct_call_native(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    factory: Callable[..., UIElement | None],
-    *args: Any,
-    **kwargs: Any,
-) -> None:
-    """Direct Mode lowering for ``call_native(factory)(*args, **kwargs)``."""
-    el = factory(*args, **kwargs)
-    if el is None:
+class _KeyedIterPassCM:
+    __slots__ = ("_iter_ctx",)
+
+    def __init__(self, iter_ctx: _DirectKeyedIterCtx) -> None:
+        self._iter_ctx = iter_ctx
+
+    def __enter__(self) -> None:
         return None
-    if not isinstance(el, UIElement):
-        raise TypeError(f"call_native() factory must return UIElement or None; got {type(el).__name__}")
-    frame.emit_stack[-1].append(
-        _NativeEmit(
-            kind=el.kind,
-            props={k: v for k, v in el.props.items() if v is not MISSING},
-            children=[],
-            site_id=site_id,
-            key_path=frame.current_key_path(),
-            mount_selectors=frame.current_mount_selectors(),
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if exc_type is None:
+            self._iter_ctx._finish_iter()
+        return None
+
+
+class _ScopeWrapperCM:
+    __slots__ = ("_child_scope",)
+
+    def __init__(self, child_scope: _DirectScopeCtx) -> None:
+        self._child_scope = child_scope
+
+    def __enter__(self) -> _DirectScopeCtx:
+        return self._child_scope
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+
+def _resolve_call_dirty_state(
+    meta: ComponentMetadata[Any],
+    dirty_state: Any,
+    param_names: tuple[str, ...] | None,
+    args_dirty: tuple[Any, ...] | None,
+    kwargs_dirty: dict[str, Any] | None,
+) -> Any:
+    if dirty_state is not None and getattr(dirty_state, "values", None):
+        return dirty_state
+    effective_param_names = param_names or meta.param_names
+    if effective_param_names and (args_dirty or kwargs_dirty):
+        return dirtyof_values(
+            build_function_arg_dirty_map(
+                effective_param_names,
+                args_dirty or (),
+                kwargs_dirty or {},
+            )
         )
-    )
-    return None
-
-
-def direct_native_container(
-    frame: _DirectExecutionFrame,
-    site_id: int,
-    factory: Callable[..., UIElement | None],
-    *args: Any,
-    **kwargs: Any,
-) -> _DirectNativeContainerContext:
-    """Direct Mode lowering for ``with call_native(factory)(*args, **kwargs):``."""
-    el = factory(*args, **kwargs)
-    if not isinstance(el, UIElement):
-        raise TypeError(
-            f"with call_native() factory must return UIElement; got {type(el).__name__}"
-        )
-    item = _NativeEmit(
-        kind=el.kind,
-        props={k: v for k, v in el.props.items() if v is not MISSING},
-        children=[],
-        site_id=site_id,
-        key_path=frame.current_key_path(),
-        mount_selectors=frame.current_mount_selectors(),
-    )
-    frame.emit_stack[-1].append(item)
-    return _DirectNativeContainerContext(frame, item)
-
-
-def direct_keyed(
-    frame: _DirectExecutionFrame,
-    loop_site: int,
-    items: Any,
-    key_fn: Callable[[Any], Any],
-) -> Iterator[Any]:
-    """Direct Mode keyed loop with per-loop duplicate key rejection."""
-    seen: set[Any] = set()
-    for item in items:
-        key_val = key_fn(item)
-        if key_val in seen:
-            raise DuplicateKeyError(f"duplicate key {key_val!r} in keyed loop")
-        seen.add(key_val)
-        frame.key_stack.append((loop_site, key_val))
-        try:
-            yield item
-        finally:
-            frame.key_stack.pop()
+    return dirty_state if dirty_state is not None else _EMPTY_DIRTY_STATE
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +1445,7 @@ def direct_keyed(
 
 
 class DirectRenderContext:
-    """Single-root Direct Mode render context backed by ``MountableEngine``."""
+    """Single-root Direct Mode render context executing the unified lowering."""
 
     def __init__(
         self,
@@ -827,31 +1498,36 @@ class DirectRenderContext:
 
     def mount(self, component: Any, *args: Any, **kwargs: Any) -> MountedMountableNode:
         meta = getattr(component, "_pyrolyze_meta", None)
-        if not isinstance(meta, ComponentMetadata) or meta.direct_func is None:
+        if not isinstance(meta, ComponentMetadata) or meta._func is None:
             raise RuntimeError(
                 f"component {getattr(component, '__name__', repr(component))} "
-                "was not compiled for DirectRuntimeMode"
+                "was not compiled by PyRolyze"
             )
         cm_owner = getattr(component, "__self__", None)
         self._render_thread_id = get_ident()
         self._active_operation_depth += 1
         attempt = _AttemptResourceLog()
         root = _ComponentFiber(
-            direct_fn=meta.direct_func,
-            public_name=meta.name,
+            slot_id=0,
+            key_path=(),
+            meta=meta,
             args=args,
             kwargs=kwargs,
-            site_id=0,
-            key_path=(),
-            occurrence=0,
             depth=0,
             mount_selectors=None,
             providers={},
             parent_native=None,
             is_classmethod_owner=cm_owner,
+            full_path=("root",),
         )
         try:
-            self._render_component_fiber(root, attempt=attempt, is_initial=True)
+            self._render_component_fiber(
+                root,
+                dirty_state=_EMPTY_DIRTY_STATE,
+                attempt=attempt,
+                is_initial=True,
+                slot_children=None,
+            )
             collected = self._collect_native_entries(root.child_fibers, None)
             native_nodes = [
                 item for item, _ in collected if isinstance(item, MountedMountableNode)
@@ -890,23 +1566,28 @@ class DirectRenderContext:
         attempt = _AttemptResourceLog()
         body_errors: list[Exception] = []
         try:
-            # Drain dirty fibers in ascending depth order; provider updates may
-            # enqueue deeper subscribers into self._dirty_fibers mid-flush.
-            while self._dirty_fibers:
-                if len(self._dirty_fibers) == 1:
-                    batch = [self._dirty_fibers.pop()]
-                else:
-                    batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
-                    self._dirty_fibers.clear()
-                for fiber in batch:
-                    if self._closed or self._retired_on_fault:
-                        break
-                    if fiber.unmounted or not fiber.dirty:
-                        continue
-                    try:
-                        self._render_component_fiber(fiber, attempt=attempt, is_initial=False)
-                    except _BodyExecutionError as wrapped:
-                        body_errors.append(wrapped.original)
+            with self.engine.direct_defer_disposals():
+                while self._dirty_fibers:
+                    if len(self._dirty_fibers) == 1:
+                        batch = [self._dirty_fibers.pop()]
+                    else:
+                        batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
+                        self._dirty_fibers.clear()
+                    for fiber in batch:
+                        if self._closed or self._retired_on_fault:
+                            break
+                        if fiber.unmounted or not fiber.dirty:
+                            continue
+                        try:
+                            self._render_component_fiber(
+                                fiber,
+                                dirty_state=_clean_dirty_state_for_fiber(fiber),
+                                attempt=attempt,
+                                is_initial=False,
+                                slot_children=None,
+                            )
+                        except _BodyExecutionError as wrapped:
+                            body_errors.append(wrapped.original)
             effect_errors = self._run_pending_effects(collect_errors=True)
             all_errors = [*body_errors, *effect_errors]
             if len(all_errors) == 1:
@@ -915,7 +1596,6 @@ class DirectRenderContext:
                 raise ExceptionGroup("direct flush failures", all_errors)
         except Exception as err:
             if not body_errors and not self._retired_on_fault and not isinstance(err, ExceptionGroup):
-                # Unexpected failure during native mutation/attachment/remount -> retire root cleanly.
                 self._fault_retire(attempt)
             raise
         finally:
@@ -946,7 +1626,6 @@ class DirectRenderContext:
         if self._retired:
             return
         if self._active_operation_depth > 0:
-            # Deferred until outermost mount/flush unwinds.
             return
         self._retired = True
         errors: list[Exception] = []
@@ -975,100 +1654,200 @@ class DirectRenderContext:
         self,
         fiber: _ComponentFiber,
         *,
+        dirty_state: Any,
         attempt: _AttemptResourceLog,
         is_initial: bool,
+        slot_children: list[_EmitItem] | None,
     ) -> bool:
         """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed."""
         emitted: list[_EmitItem] = []
-        frame = _DirectExecutionFrame(
+        dirty_enclosing: set[Any] = set()
+        if fiber.dirty_slots and fiber.hook_enclosing_slots:
+            for sk in fiber.dirty_slots:
+                enc = fiber.hook_enclosing_slots.get(sk)
+                if enc:
+                    dirty_enclosing.update(enc)
+        frame = _RenderAttemptFrame(
             runtime=self,
             fiber=fiber,
-            emit_stack=[emitted],
             attempt=attempt,
+            dirty_enclosing_slots=frozenset(dirty_enclosing) if dirty_enclosing else frozenset(),
         )
-        # Keep previous provider values so we can restore if body raises.
-        prev_provider_values: dict[int, tuple[_ContextProvider, Any]] = {
-            id(p): (p, p.value) for p in fiber.context_providers.values()
-        }
+        scope = _DirectScopeCtx(
+            frame=frame,
+            emit_target=emitted,
+            key_path=(),
+            mount_selectors=None,
+            providers=fiber.providers,
+            existing_owner=None if is_initial else fiber,
+            depth=fiber.depth,
+        )
+        prev_provider_values = (
+            {id(p): (p, p.value) for p in fiber.context_providers.values()}
+            if fiber.context_providers
+            else None
+        )
+        effective_dirty_state = _merge_dirty_states(fiber.pending_dirty_state, dirty_state)
         try:
-            if fiber.is_classmethod_owner is not None:
-                fiber.direct_fn(fiber.is_classmethod_owner, frame, *fiber.args, **fiber.kwargs)
+            meta = fiber.meta
+            if meta.packed_kwargs:
+                packed = pack_function_args(
+                    meta.packed_kwarg_param_names, fiber.args, fiber.kwargs
+                )
+                if fiber.is_classmethod_owner is not None:
+                    meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, **packed)
+                else:
+                    meta._func(scope, effective_dirty_state, **packed)
+            elif fiber.is_classmethod_owner is not None:
+                meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
             else:
-                fiber.direct_fn(frame, *fiber.args, **fiber.kwargs)
+                meta._func(scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
         except Exception as exc:
-            # Unwind ONLY tentative resources acquired inside this failed body call.
-            for sub in frame.tentative_subscriptions:
-                sub.deactivate_and_unsubscribe()
-                attempt.mark_subscription_committed(sub)
-            for prov, old_val in prev_provider_values.values():
-                prov.value = old_val
+            if frame.tentative_subscriptions:
+                for sub in frame.tentative_subscriptions:
+                    sub.deactivate_and_unsubscribe()
+                    attempt.mark_subscription_committed(sub)
+            if prev_provider_values:
+                for prov, old_val in prev_provider_values.values():
+                    prov.value = old_val
             if is_initial:
                 raise
-            # Update failure before mutating hooks/children/widgets: keep old UI live.
             fiber.dirty = False
+            fiber.pending_dirty_state = effective_dirty_state
             raise _BodyExecutionError(exc) from exc
 
-        # Body succeeded: commit staged hooks, slot locals, effects, and provider subscriptions.
+        # If this fiber was invoked as an authored container (``with CBox(...):``),
+        # attach the caller's slot_children onto the emitted root _NativeEmit.
+        if slot_children is not None and len(emitted) == 1 and isinstance(emitted[0], _NativeEmit):
+            emitted[0].children = slot_children
+
+        # Body succeeded: commit staged hooks, slot locals, effects, handlers, and providers.
         fiber.dirty = False
-        for old_sub in frame.replaced_subscriptions:
-            old_sub.deactivate_and_unsubscribe()
-        for new_sub in frame.tentative_subscriptions:
-            attempt.mark_subscription_committed(new_sub)
+        fiber.dirty_slots.clear()
+        fiber.pending_dirty_state = None
+        if frame.replaced_subscriptions:
+            for old_sub in frame.replaced_subscriptions:
+                old_sub.deactivate_and_unsubscribe()
+        if frame.tentative_subscriptions:
+            for new_sub in frame.tentative_subscriptions:
+                attempt.mark_subscription_committed(new_sub)
 
-        # Retire unvisited hook keys (e.g., removed conditional/keyed-loop hooks).
-        for hk in list(fiber.hooks):
-            if hk not in frame.visited_hook_keys:
-                old_val = fiber.hooks.pop(hk)
-                if isinstance(old_val, _SubscriptionEntry):
-                    old_val.deactivate_and_unsubscribe()
-        fiber.hooks.update(frame.staged_hooks)
+        if fiber.hooks:
+            visited_hk = frame.visited_hook_keys
+            if visited_hk is None:
+                for old_val in fiber.hooks.values():
+                    if isinstance(old_val, _SubscriptionHook):
+                        old_val.deactivate_and_unsubscribe()
+                fiber.hooks.clear()
+                fiber.hook_enclosing_slots.clear()
+            elif len(visited_hk) != len(fiber.hooks) or not visited_hk.issuperset(fiber.hooks):
+                for hk in list(fiber.hooks):
+                    if hk not in visited_hk:
+                        old_val = fiber.hooks.pop(hk)
+                        fiber.hook_enclosing_slots.pop(hk, None)
+                        if isinstance(old_val, _SubscriptionHook):
+                            old_val.deactivate_and_unsubscribe()
+        if frame.staged_hooks:
+            fiber.hooks.update(frame.staged_hooks)
+        if frame.staged_hook_enclosing:
+            fiber.hook_enclosing_slots.update(frame.staged_hook_enclosing)
 
-        for slk in list(fiber.slot_locals):
-            if slk not in frame.visited_slot_local_keys:
-                fiber.slot_locals.pop(slk, None)
-        fiber.slot_locals.update(frame.staged_slot_locals)
+        if fiber.slot_locals:
+            visited_slk = frame.visited_slot_local_keys
+            if visited_slk is None:
+                fiber.slot_locals.clear()
+            else:
+                for slk in list(fiber.slot_locals):
+                    if slk not in visited_slk:
+                        fiber.slot_locals.pop(slk, None)
+        if frame.staged_slot_locals:
+            fiber.slot_locals.update(frame.staged_slot_locals)
         frame.committed = True
 
-        # Retire unvisited effects; stage remaining effects for post-patch execution.
-        for ek in list(fiber.effects):
-            if ek not in frame.visited_effect_keys:
-                old_eff = fiber.effects.pop(ek)
-                if old_eff.cleanup is not None:
-                    old_eff.cleanup()
-        fiber.effects.update(frame.staged_effects)
-        if any(e.needs_run for e in fiber.effects.values()):
-            self._pending_effect_fibers.append(fiber)
+        if fiber.event_handlers:
+            visited_ehk = frame.visited_event_handler_keys
+            if visited_ehk is None:
+                fiber.event_handlers.clear()
+            else:
+                for ehk in list(fiber.event_handlers):
+                    if ehk not in visited_ehk:
+                        fiber.event_handlers.pop(ehk, None)
+        if frame.staged_event_handlers:
+            fiber.event_handlers.update(frame.staged_event_handlers)
 
-        # Sync context-provider subscriptions read by this fiber.
-        for old_prov in list(fiber.subscribed_providers):
-            if old_prov not in frame.read_providers:
-                old_prov.subscribers.discard(fiber)
-                fiber.subscribed_providers.discard(old_prov)
-        for new_prov in frame.read_providers:
-            new_prov.subscribers.add(fiber)
-            fiber.subscribed_providers.add(new_prov)
+        if frame.staged_keyed_prev_values:
+            fiber.keyed_prev_values.update(frame.staged_keyed_prev_values)
 
-        # Commit context providers owned by this fiber & notify subscribers on value change.
-        for pk in list(fiber.context_providers):
-            if pk not in frame.visited_provider_keys:
-                removed_prov = fiber.context_providers.pop(pk)
-                removed_prov.active = False
-                for sub in list(removed_prov.subscribers):
+        if fiber.effects:
+            visited_ek = frame.visited_effect_keys
+            if visited_ek is None:
+                for old_eff in fiber.effects.values():
+                    if old_eff.cleanup is not None:
+                        old_eff.cleanup()
+                fiber.effects.clear()
+            else:
+                for ek in list(fiber.effects):
+                    if ek not in visited_ek:
+                        old_eff = fiber.effects.pop(ek)
+                        if old_eff.cleanup is not None:
+                            old_eff.cleanup()
+        if frame.staged_effects:
+            fiber.effects.update(frame.staged_effects)
+            if any(e.needs_run for e in fiber.effects.values()):
+                self._pending_effect_fibers.append(fiber)
+
+        if fiber.subscribed_providers or frame.read_providers:
+            read_provs = frame.read_providers
+            if read_provs is None:
+                for old_prov in list(fiber.subscribed_providers):
+                    old_prov.subscribers.discard(fiber)
+                fiber.subscribed_providers.clear()
+            else:
+                for old_prov in list(fiber.subscribed_providers):
+                    if old_prov not in read_provs:
+                        old_prov.subscribers.discard(fiber)
+                        fiber.subscribed_providers.discard(old_prov)
+                for new_prov in read_provs:
+                    if new_prov not in fiber.subscribed_providers:
+                        new_prov.subscribers.add(fiber)
+                        fiber.subscribed_providers.add(new_prov)
+
+        if fiber.context_providers:
+            visited_pk = frame.visited_provider_keys
+            for pk in list(fiber.context_providers):
+                if visited_pk is None or pk not in visited_pk:
+                    removed_prov = fiber.context_providers.pop(pk)
+                    removed_prov.active = False
+                    for sub in list(removed_prov.subscribers):
+                        if not sub.unmounted:
+                            sub.dirty = True
+                            sub.dirty_slots.add(("_provider_dirty",))
+                            self._dirty_fibers.add(sub)
+                    removed_prov.subscribers.clear()
+        if frame.staged_providers:
+            fiber.context_providers.update(frame.staged_providers)
+        if frame.staged_provider_updates:
+            for updated_prov, _new_val in frame.staged_provider_updates:
+                for sub in list(updated_prov.subscribers):
                     if not sub.unmounted:
                         sub.dirty = True
+                        sub.dirty_slots.add(("_provider_dirty",))
                         self._dirty_fibers.add(sub)
-                removed_prov.subscribers.clear()
-        fiber.context_providers.update(frame.staged_providers)
-        for updated_prov, _new_val in frame.staged_provider_updates:
-            for sub in list(updated_prov.subscribers):
-                if not sub.unmounted:
-                    sub.dirty = True
-                    self._dirty_fibers.add(sub)
 
-        prev_root_snapshot = (
-            self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
-            if not is_initial and fiber.parent_native is not None
+        # Ultra-fast leaf path: single direct _NativeFiber child (e.g., row -> CQLabel)
+        # avoids collecting/comparing two native entry lists on every prop-only update!
+        single_leaf_nf = (
+            fiber.child_fibers[0]
+            if not is_initial
+            and fiber.parent_native is not None
+            and len(fiber.child_fibers) == 1
+            and isinstance(fiber.child_fibers[0], _NativeFiber)
             else None
+        )
+        prev_root_snapshot = (
+            None
+            if single_leaf_nf is not None or is_initial or fiber.parent_native is None
+            else self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
         )
         structure_changed = self._reconcile_children(
             fiber,
@@ -1079,6 +1858,11 @@ class DirectRenderContext:
         )
         fiber.subtree_has_value_props = _any_child_has_value_props(fiber.child_fibers)
         if not is_initial and fiber.parent_native is not None:
+            if single_leaf_nf is not None:
+                if structure_changed or len(fiber.child_fibers) != 1 or fiber.child_fibers[0] is not single_leaf_nf:
+                    self._sync_native_parent(fiber.parent_native)
+                    return True
+                return False
             next_root_snapshot = self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
             if structure_changed or _entries_differ(prev_root_snapshot, next_root_snapshot):
                 self._sync_native_parent(fiber.parent_native)
@@ -1102,7 +1886,7 @@ class DirectRenderContext:
 
     def _reconcile_children(
         self,
-        owner: _ComponentFiber | _NativeFiber,
+        owner: _OwnerFiber,
         emitted: list[_EmitItem],
         *,
         parent_native: _NativeFiber | None,
@@ -1110,75 +1894,111 @@ class DirectRenderContext:
         is_initial: bool,
     ) -> bool:
         old_children = owner.child_fibers
-        next_depth = owner.depth + 1 if isinstance(owner, _ComponentFiber) else 1
+        next_depth = owner.depth + 1 if isinstance(owner, _ComponentFiber) else (
+            owner.depth if isinstance(owner, _GroupFiber) else 1
+        )
 
-        # Ultra-fast path: single-child match (leaf component -> QLabel, etc.).
+        # Ultra-fast path: single-child match (e.g., leaf row -> CQLabel).
         if len(emitted) == 1 and len(old_children) == 1:
             item = emitted[0]
             existing = old_children[0]
+            if isinstance(item, _RetainEmit):
+                self._reassert_fiber_value_props(existing)
+                return False
             if (
                 isinstance(item, _NativeEmit)
                 and isinstance(existing, _NativeFiber)
-                and existing.site_id == item.site_id
+                and existing.slot_id == item.slot_id
                 and existing.key_path == item.key_path
             ):
                 remounted = self._update_native_fiber(existing, item, attempt=attempt)
                 sel_changed = existing.mount_selectors != item.mount_selectors
                 existing.mount_selectors = item.mount_selectors
-                return remounted or sel_changed
+                changed = remounted or sel_changed
+                if changed and isinstance(owner, _NativeFiber):
+                    self._sync_native_parent(owner)
+                return changed
             if (
                 isinstance(item, _ComponentEmit)
                 and isinstance(existing, _ComponentFiber)
-                and existing.direct_fn is item.direct_fn
-                and existing.site_id == item.site_id
+                and existing.meta._func is item.meta._func
+                and existing.slot_id == item.slot_id
                 and existing.key_path == item.key_path
             ):
                 sel_changed = existing.mount_selectors != item.mount_selectors
                 existing.mount_selectors = item.mount_selectors
                 existing.providers = item.providers
                 child_struct = self._update_component_fiber(existing, item, attempt=attempt)
-                return child_struct or sel_changed
+                changed = child_struct or sel_changed
+                if changed and isinstance(owner, _NativeFiber):
+                    self._sync_native_parent(owner)
+                return changed
+            if (
+                isinstance(item, _GroupEmit)
+                and isinstance(existing, _GroupFiber)
+                and existing.slot_id == item.slot_id
+                and existing.key_path == item.key_path
+            ):
+                sel_changed = existing.mount_selectors != item.mount_selectors
+                existing.mount_selectors = item.mount_selectors
+                grp_struct = self._reconcile_children(
+                    existing,
+                    item.children,
+                    parent_native=parent_native,
+                    attempt=attempt,
+                    is_initial=False,
+                )
+                existing.subtree_has_value_props = _any_child_has_value_props(existing.child_fibers)
+                changed = grp_struct or sel_changed
+                if changed and isinstance(owner, _NativeFiber):
+                    self._sync_native_parent(owner)
+                return changed
 
         # Initial mount fast path (no previous children).
         if not old_children:
             new_children: list[_ChildFiber] = []
-            occ_counts: dict[tuple[Any, int, KeyPath], int] = {}
+            by_key: dict[tuple[Any, KeyPath], _ChildFiber] = {}
             for item in emitted:
-                occ_key = (_emit_discriminator(item), item.site_id, item.key_path)
-                occ = occ_counts.get(occ_key, 0)
-                occ_counts[occ_key] = occ + 1
-                new_children.append(
-                    self._mount_emitted_item(
-                        item,
-                        occurrence=occ,
-                        depth=next_depth,
-                        parent_native=parent_native,
-                        attempt=attempt,
-                        is_initial=is_initial,
-                    )
+                if isinstance(item, _RetainEmit):
+                    continue
+                ch = self._mount_emitted_item(
+                    item,
+                    depth=next_depth,
+                    owner_path=owner.full_path,
+                    parent_native=parent_native,
+                    attempt=attempt,
+                    is_initial=is_initial,
                 )
+                new_children.append(ch)
+                by_key[(ch.slot_id, ch.key_path)] = ch
             owner.child_fibers = new_children
+            owner.child_by_key = by_key
             if isinstance(owner, _NativeFiber) and new_children:
                 self._sync_native_parent(owner)
             return bool(new_children)
 
-        # General keyed + site_id + occurrence matching.
-        old_map: dict[tuple[Any, int, KeyPath, int], _ChildFiber] = {}
-        for ch in old_children:
-            old_map[(_fiber_discriminator(ch), ch.site_id, ch.key_path, ch.occurrence)] = ch
-
-        occ_counts = {}
+        # General keyed + slot_id matching.
+        old_map = owner.child_by_key
         reused: set[int] = set()
         next_children: list[_ChildFiber] = []
+        next_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = {}
         structure_changed = len(emitted) != len(old_children)
 
         for idx, item in enumerate(emitted):
-            disc = _emit_discriminator(item)
-            occ_key = (disc, item.site_id, item.key_path)
-            occ = occ_counts.get(occ_key, 0)
-            occ_counts[occ_key] = occ + 1
-            matched = old_map.get((disc, item.site_id, item.key_path, occ))
-            if matched is not None and id(matched) not in reused:
+            key = (item.slot_id, item.key_path)
+            matched = old_map.get(key)
+            if isinstance(item, _RetainEmit):
+                if matched is None:
+                    continue
+                reused.add(id(matched))
+                if not structure_changed and old_children[idx] is not matched:
+                    structure_changed = True
+                self._reassert_fiber_value_props(matched)
+                next_children.append(matched)
+                next_by_key[key] = matched
+                continue
+
+            if matched is not None and id(matched) not in reused and _compatible_fiber(matched, item):
                 reused.add(id(matched))
                 if not structure_changed and old_children[idx] is not matched:
                     structure_changed = True
@@ -1197,86 +2017,120 @@ class DirectRenderContext:
                         matched.mount_selectors = item.mount_selectors
                     if self._update_native_fiber(matched, item, attempt=attempt):
                         structure_changed = True
+                elif isinstance(item, _GroupEmit):
+                    assert isinstance(matched, _GroupFiber)
+                    if matched.mount_selectors != item.mount_selectors:
+                        structure_changed = True
+                        matched.mount_selectors = item.mount_selectors
+                    if self._reconcile_children(
+                        matched,
+                        item.children,
+                        parent_native=parent_native,
+                        attempt=attempt,
+                        is_initial=False,
+                    ):
+                        structure_changed = True
+                    matched.subtree_has_value_props = _any_child_has_value_props(matched.child_fibers)
                 else:
                     assert isinstance(item, _MountAdvertEmit) and isinstance(matched, _AdvertFiber)
                     if matched.advertisement != item.advertisement:
                         structure_changed = True
                         matched.advertisement = item.advertisement
                 next_children.append(matched)
+                next_by_key[key] = matched
             else:
                 structure_changed = True
-                next_children.append(
-                    self._mount_emitted_item(
-                        item,
-                        occurrence=occ,
-                        depth=next_depth,
-                        parent_native=parent_native,
-                        attempt=attempt,
-                        is_initial=False,
-                    )
+                ch = self._mount_emitted_item(
+                    item,
+                    depth=next_depth,
+                    owner_path=owner.full_path,
+                    parent_native=parent_native,
+                    attempt=attempt,
+                    is_initial=False,
                 )
+                next_children.append(ch)
+                next_by_key[key] = ch
 
-        # Unmount removed children (parent-first subscriptions/effects + native unmount).
-        removed = [ch for ch in old_children if id(ch) not in reused]
-        for ch in removed:
-            structure_changed = True
-            self._unmount_child_fiber(ch)
+        for ch in old_children:
+            if id(ch) not in reused:
+                structure_changed = True
+                self._unmount_child_fiber(ch)
 
         owner.child_fibers = next_children
+        owner.child_by_key = next_by_key
         if isinstance(owner, _NativeFiber) and structure_changed:
             self._sync_native_parent(owner)
         return structure_changed
 
     def _mount_emitted_item(
         self,
-        item: _EmitItem,
+        item: _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit,
         *,
-        occurrence: int,
         depth: int,
+        owner_path: tuple[Any, ...],
         parent_native: _NativeFiber | None,
         attempt: _AttemptResourceLog,
         is_initial: bool,
     ) -> _ChildFiber:
+        child_path = (owner_path, item.slot_id, item.key_path)
         if isinstance(item, _ComponentEmit):
             cf = _ComponentFiber(
-                direct_fn=item.direct_fn,
-                public_name=item.public_name,
+                slot_id=item.slot_id,
+                key_path=item.key_path,
+                meta=item.meta,
                 args=item.args,
                 kwargs=item.kwargs,
-                site_id=item.site_id,
-                key_path=item.key_path,
-                occurrence=occurrence,
                 depth=depth,
                 mount_selectors=item.mount_selectors,
                 providers=item.providers,
                 parent_native=parent_native,
                 is_classmethod_owner=item.is_classmethod_owner,
+                full_path=child_path,
             )
-            self._render_component_fiber(cf, attempt=attempt, is_initial=True)
+            self._render_component_fiber(
+                cf,
+                dirty_state=_EMPTY_DIRTY_STATE,
+                attempt=attempt,
+                is_initial=True,
+                slot_children=item.slot_children,
+            )
             return cf
+
+        if isinstance(item, _GroupEmit):
+            gf = _GroupFiber(
+                slot_id=item.slot_id,
+                key_path=item.key_path,
+                mount_selectors=item.mount_selectors,
+                parent_native=parent_native,
+                depth=depth,
+                full_path=child_path,
+            )
+            if item.children:
+                self._reconcile_children(
+                    gf,
+                    item.children,
+                    parent_native=parent_native,
+                    attempt=attempt,
+                    is_initial=is_initial,
+                )
+                gf.subtree_has_value_props = _any_child_has_value_props(gf.child_fibers)
+            return gf
+
         if isinstance(item, _MountAdvertEmit):
             return _AdvertFiber(
-                advertisement=item.advertisement,
-                site_id=item.site_id,
+                slot_id=item.slot_id,
                 key_path=item.key_path,
-                occurrence=occurrence,
+                advertisement=item.advertisement,
             )
-        # Native widget creation via MountableEngine adapter seam.
-        slot_id = (item.site_id, item.key_path, occurrence)
+
+        slot_id = child_path
         parent_obj = None if parent_native is None else parent_native.mounted.mountable
-        mp = None
-        if parent_native is not None and item.mount_selectors is None:
-            try:
-                mp = self.engine._default_mount_point_for_child(
-                    parent_native.mounted.spec, self.engine._spec_for(item.kind)
-                )
-            except Exception:
-                mp = None
+        mp = self._resolve_mount_point_for_create(parent_native, item.kind, item.mount_selectors)
         mounted = self.engine.direct_create_node(
             item.kind,
             item.props,
             slot_id=slot_id,
-            call_site_id=item.site_id,
+            call_site_id=item.call_site_id,
             parent=parent_obj,
             mount_point=mp,
             fire_on_mount=False,
@@ -1284,13 +2138,13 @@ class DirectRenderContext:
         attempt.record_node(mounted)
         has_vp = self._node_has_value_props(mounted)
         nf = _NativeFiber(
+            slot_id=item.slot_id,
+            key_path=item.key_path,
             kind=item.kind,
             mounted=mounted,
-            site_id=item.site_id,
-            key_path=item.key_path,
-            occurrence=occurrence,
             mount_selectors=item.mount_selectors,
             parent_native=parent_native,
+            full_path=child_path,
             has_value_props=has_vp,
             subtree_has_value_props=has_vp,
         )
@@ -1316,14 +2170,30 @@ class DirectRenderContext:
     ) -> bool:
         if (
             not fiber.dirty
+            and fiber.pending_dirty_state is None
+            and not fiber.dirty_slots
+            and item.slot_children is None
             and values_equal(fiber.args, item.args)
             and values_equal(fiber.kwargs, item.kwargs)
         ):
             self._reassert_fiber_value_props(fiber)
             return False
+        prev_args = fiber.args
+        prev_kwargs = fiber.kwargs
         fiber.args = item.args
         fiber.kwargs = item.kwargs
-        return self._render_component_fiber(fiber, attempt=attempt, is_initial=False)
+        try:
+            return self._render_component_fiber(
+                fiber,
+                dirty_state=item.dirty_state if item.dirty_state is not None else _EMPTY_DIRTY_STATE,
+                attempt=attempt,
+                is_initial=False,
+                slot_children=item.slot_children,
+            )
+        except _BodyExecutionError:
+            fiber.args = prev_args
+            fiber.kwargs = prev_kwargs
+            raise
 
     def _update_native_fiber(
         self,
@@ -1334,25 +2204,18 @@ class DirectRenderContext:
     ) -> bool:
         needs_remount = self.engine.direct_patch_props(nf.mounted, item.kind, item.props)
         if needs_remount:
-            # Remount in place with deferred disposal; sync parent or root presentation!
             nf.kind = item.kind
             parent_nf = nf.parent_native
             parent_obj = None if parent_nf is None else parent_nf.mounted.mountable
-            mp = None
-            if parent_nf is not None and nf.mount_selectors is None:
-                try:
-                    mp = self.engine._default_mount_point_for_child(
-                        parent_nf.mounted.spec, self.engine._spec_for(item.kind)
-                    )
-                except Exception:
-                    mp = None
+            eff_sel = item.mount_selectors if item.mount_selectors is not None else nf.mount_selectors
+            mp = self._resolve_mount_point_for_create(parent_nf, item.kind, eff_sel)
 
             def after_swap(replaced_node: MountedMountableNode) -> None:
                 if item.children or nf.child_fibers:
-                    # Old children were disposed by _replace_node_mountable; remount children cleanly.
                     for ch in nf.child_fibers:
                         self._unmount_fiber_subscriptions_and_effects(ch)
                     nf.child_fibers = []
+                    nf.child_by_key = {}
                     self._reconcile_children(
                         nf, item.children, parent_native=nf, attempt=attempt, is_initial=False
                     )
@@ -1386,6 +2249,29 @@ class DirectRenderContext:
             )
         nf.subtree_has_value_props = nf.has_value_props or _any_child_has_value_props(nf.child_fibers)
         return False
+
+    def _resolve_mount_point_for_create(
+        self,
+        parent_native: _NativeFiber | None,
+        kind: str,
+        selectors: tuple[SlotSelector, ...] | None,
+    ) -> Any:
+        if parent_native is None:
+            return None
+        try:
+            if selectors is None:
+                return self.engine._default_mount_point_for_child(
+                    parent_native.mounted.spec,
+                    self.engine._spec_for(kind),
+                )
+            mp, _ = self.engine._resolve_child_mount(
+                parent_native.mounted.spec,
+                UIElement(kind=kind, props={}),
+                selectors,
+            )
+            return mp
+        except Exception:
+            return None
 
     def _collect_native_entries(
         self,
@@ -1433,7 +2319,7 @@ class DirectRenderContext:
                 self.engine.reassert_value_props(fiber.mounted.mountable)
             for ch in fiber.child_fibers:
                 self._reassert_fiber_value_props(ch)
-        elif isinstance(fiber, _ComponentFiber):
+        elif isinstance(fiber, (_ComponentFiber, _GroupFiber)):
             if not fiber.subtree_has_value_props:
                 return
             for ch in fiber.child_fibers:
@@ -1443,7 +2329,7 @@ class DirectRenderContext:
         self._unmount_fiber_subscriptions_and_effects(ch)
         if isinstance(ch, _NativeFiber):
             self.engine.unmount(ch.mounted)
-        elif isinstance(ch, _ComponentFiber):
+        elif isinstance(ch, (_ComponentFiber, _GroupFiber)):
             for item, _ in self._collect_native_entries(ch.child_fibers, None):
                 if isinstance(item, MountedMountableNode):
                     self.engine.unmount(item)
@@ -1471,14 +2357,16 @@ class DirectRenderContext:
                         eff.cleanup = None
             node.effects.clear()
             for val in node.hooks.values():
-                if isinstance(val, _SubscriptionEntry):
+                if isinstance(val, _SubscriptionHook):
                     try:
                         val.deactivate_and_unsubscribe()
                     except Exception as exc:
                         errors.append(exc)
             node.hooks.clear()
             node.slot_locals.clear()
-        elif isinstance(node, _NativeFiber):
+            node.event_handlers.clear()
+            node.keyed_prev_values.clear()
+        elif isinstance(node, (_NativeFiber, _GroupFiber)):
             for ch in node.child_fibers:
                 errors.extend(self._unmount_fiber_subscriptions_and_effects(ch))
         return errors
@@ -1523,27 +2411,39 @@ class _BodyExecutionError(Exception):
         self.original = original
 
 
-def _any_child_has_value_props(children: list[_ChildFiber]) -> bool:
-    for ch in children:
-        if isinstance(ch, (_NativeFiber, _ComponentFiber)) and ch.subtree_has_value_props:
-            return True
+def _keyed_item_dirty(prev: Any, cur: Any, *, has_prev: bool) -> Any:
+    if isinstance(cur, tuple):
+        if has_prev and isinstance(prev, tuple) and len(prev) == len(cur):
+            return tuple(_keyed_item_dirty(p, c, has_prev=True) for p, c in zip(prev, cur, strict=True))
+        return tuple(_keyed_item_dirty(None, c, has_prev=False) for c in cur)
+    if not has_prev:
+        return True
+    return values_changed(prev, cur)
+
+
+def _any_dirty_tree(dirt: Any) -> bool:
+    if isinstance(dirt, tuple):
+        return any(_any_dirty_tree(x) for x in dirt)
+    return bool(dirt)
+
+
+def _compatible_fiber(existing: _ChildFiber, item: _EmitItem) -> bool:
+    if isinstance(item, _ComponentEmit):
+        return isinstance(existing, _ComponentFiber) and existing.meta._func is item.meta._func
+    if isinstance(item, _NativeEmit):
+        return isinstance(existing, _NativeFiber)
+    if isinstance(item, _GroupEmit):
+        return isinstance(existing, _GroupFiber)
+    if isinstance(item, _MountAdvertEmit):
+        return isinstance(existing, _AdvertFiber)
     return False
 
 
-def _emit_discriminator(item: _EmitItem) -> Any:
-    if isinstance(item, _ComponentEmit):
-        return item.direct_fn
-    if isinstance(item, _NativeEmit):
-        return ("native", item.kind)
-    return ("advert", item.advertisement.key)
-
-
-def _fiber_discriminator(ch: _ChildFiber) -> Any:
-    if isinstance(ch, _ComponentFiber):
-        return ch.direct_fn
-    if isinstance(ch, _NativeFiber):
-        return ("native", ch.kind)
-    return ("advert", ch.advertisement.key)
+def _any_child_has_value_props(children: list[_ChildFiber]) -> bool:
+    for ch in children:
+        if isinstance(ch, (_NativeFiber, _ComponentFiber, _GroupFiber)) and ch.subtree_has_value_props:
+            return True
+    return False
 
 
 def _entries_differ(
@@ -1563,11 +2463,4 @@ def _entries_differ(
     return False
 
 
-__all__ = [
-    "DirectRenderContext",
-    "direct_call",
-    "direct_call_native",
-    "direct_keyed",
-    "direct_native_container",
-    "direct_with",
-]
+__all__ = ["DirectRenderContext"]

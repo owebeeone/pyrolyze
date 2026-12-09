@@ -14,6 +14,10 @@ re-exports:
 - `CompileArtifact`, `CompileMetadata`, `CompileWarning`, `HookRecord`,
   `TransformFlags`
 - `PyRolyzeCompileError`
+- Runtime mode selection: `configure_runtime`, `active_runtime_mode`,
+  `DirectRuntimeMode`, `TransactionalRuntimeMode`,
+  `PYROLYZE_RUNTIME_MODE_ENV` (see
+  [../user/Runtime_Modes.md](../user/Runtime_Modes.md))
 
 ## Source-facing API (`pyrolyze.api`)
 
@@ -133,6 +137,16 @@ in `pyrolyze.runtime.*` submodules and is internal.
 - Render root: `RenderContext` — `mount(callback)`, `run_pending_invalidations()`,
   `set_flush_poster(post)`, `committed_ui()`, `unmount()` (retire the whole
   tree now), `close_app_contexts()`
+- Direct Mode render root: `DirectRenderContext(engine=..., app_context_store=...,
+  on_root_replaced=...)` — `mount(component, *args, **kwargs)` (returns the
+  mounted root node), `root_mounted`, `run_pending_invalidations()`,
+  `set_flush_poster(post)`, `unmount()`, `close_app_contexts()`. It has no
+  `committed_ui()`.
+- Runtime mode: `configure_runtime`, `active_runtime_mode`, `is_direct_mode`,
+  `DirectRuntimeMode`, `TransactionalRuntimeMode`, `PYROLYZE_RUNTIME_MODE_ENV`.
+  `pyrolyze.api` and the `pyrolyze` package also re-export the mode names. The
+  `PYROLYZE_RUNTIME_MODE` environment variable selects the mode; see
+  [../user/Runtime_Modes.md](../user/Runtime_Modes.md).
 - Names lowered modules import: `LiteralFunctionProvider`, `SlotId`,
   `SlotIdPath`, `ModuleId`, `ModuleRegistry`, `module_registry`, `dirtyof`,
   `dm_from_dirty_state`, `slot_params`, `slot_params_dirt`
@@ -151,7 +165,8 @@ in `pyrolyze.runtime.*` submodules and is internal.
   `reset_trace`, `trace_enabled`
 
 The effect-failure policy and threading contract for `RenderContext` are in
-[../user/Hooks_And_State.md](../user/Hooks_And_State.md).
+[../user/Hooks_And_State.md](../user/Hooks_And_State.md). The differences for
+`DirectRenderContext` are in [../user/Runtime_Modes.md](../user/Runtime_Modes.md).
 
 ## Provisional: `pyrolyze.testing`
 
