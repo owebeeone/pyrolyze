@@ -23,6 +23,11 @@ filed in [DirectModeDesign-ReviewVerdict.md](DirectModeDesign-ReviewVerdict.md),
 Status: revised design proposal (not implemented in production; awaiting
 re-review).
 
+[Reactive UI models](ReactiveUiModels.md) is background for this work. It
+compares how React, Edifice, Compose, SwiftUI, Svelte and signal-based
+frameworks track identity and apply updates, and where Transactional and Direct
+Mode sit among them.
+
 ## Native Backend Repository Split
 
 The [implementation plan](NativeBackendRepositorySplitPlan.md) describes the

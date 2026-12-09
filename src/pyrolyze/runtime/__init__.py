@@ -29,7 +29,16 @@ from .context import (
     dirtyof,
     module_registry,
 )
+from .direct import DirectRenderContext
 from .dirt import dm_from_dirty_state
+from .mode import (
+    DirectRuntimeMode,
+    PYROLYZE_RUNTIME_MODE_ENV,
+    TransactionalRuntimeMode,
+    active_runtime_mode,
+    configure_runtime,
+    is_direct_mode,
+)
 from .pyro_call import (
     PyrolyzeComponentWrap,
     PyrolyzeSlottedWrap,
@@ -65,10 +74,17 @@ __all__ = [
     "slot_params",
     "slot_params_dirt",
     # Render root and identity.
+    "DirectRenderContext",
+    "DirectRuntimeMode",
     "ModuleId",
     "ModuleRegistry",
+    "PYROLYZE_RUNTIME_MODE_ENV",
     "RenderContext",
     "SlotIdPath",
+    "TransactionalRuntimeMode",
+    "active_runtime_mode",
+    "configure_runtime",
+    "is_direct_mode",
     # Hook runtime context and slot-call carriers.
     "ContainerCallRuntimeContext",
     "ExternalStoreRef",

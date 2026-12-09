@@ -24,6 +24,15 @@ class DefinitionEntry(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class DirectWidgetDescriptor:
+    """Sparse direct-mode emission metadata for one generated catalog widget."""
+
+    kind: str
+    spec: UiWidgetSpec
+    pos_param_names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _GroupFailure:
     message: str
 
@@ -127,6 +136,21 @@ class LazyLibraryCatalog(Mapping[str, UiWidgetSpec]):
                 bound = descriptor.__get__(None, self._owner)
                 if getattr(bound, "_pyrolyze_meta", None) is None:
                     raise ValueError(f"uncompiled component for {kind}")
+                sig_params = list(inspect.signature(descriptor.__func__).parameters.values())
+                pos_names = tuple(
+                    p.name
+                    for p in sig_params[1:]
+                    if p.kind
+                    in (
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    )
+                )
+                setattr(
+                    descriptor.__func__,
+                    "_pyrolyze_direct_widget",
+                    DirectWidgetDescriptor(kind=kind, spec=spec, pos_param_names=pos_names),
+                )
                 candidate_specs[kind] = spec
                 candidate_callables[entry.public_name] = bound
             if module_name in self._failures:

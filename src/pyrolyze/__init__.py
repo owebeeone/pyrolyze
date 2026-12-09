@@ -4,7 +4,14 @@ from .bootstrap_compiler_import_hook import apply as _bootstrap_compiler_import_
 
 _bootstrap_compiler_import_hook()
 
-from .api import pyrolyze
+from .api import (
+    DirectRuntimeMode,
+    PYROLYZE_RUNTIME_MODE_ENV,
+    TransactionalRuntimeMode,
+    active_runtime_mode,
+    configure_runtime,
+    pyrolyze,
+)
 from .compiler import (
     CompileArtifact,
     CompileMetadata,
@@ -20,10 +27,15 @@ __all__ = [
     "CompileArtifact",
     "CompileMetadata",
     "CompileWarning",
+    "DirectRuntimeMode",
     "HookRecord",
+    "PYROLYZE_RUNTIME_MODE_ENV",
     "PyRolyzeCompileError",
+    "TransactionalRuntimeMode",
     "TransformFlags",
+    "active_runtime_mode",
     "compile_source",
     "compile_source_with_env",
+    "configure_runtime",
     "pyrolyze",
 ]

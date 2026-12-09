@@ -21,6 +21,7 @@ from pyrolyze.api import (
     UIElement,
 )
 from pyrolyze.backends.mounts import MountedRef, apply_mount_states
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.context_state_lcm.event_handler_slot_context import final_handler_callback
 from pyrolyze.backends.model import (
     AccessorKind,
@@ -212,6 +213,253 @@ class MountableEngine:
         with self._collecting_handler_errors():
             self._unmount_node_subtree(node)
             self._dispose_node_subtree(node)
+
+    # ----------------------------------------------------------------- Direct seam
+
+    @contextmanager
+    def _operation_scope(self) -> Iterator[None]:
+        """Backend-overridable scope wrapping Direct Mode native operations."""
+        yield
+
+    @contextmanager
+    def _node_scope(self, slot_id: Any | None) -> Iterator[None]:
+        """Backend-overridable per-node scope for Direct Mode node creation."""
+        _ = slot_id
+        yield
+
+    def direct_create_node(
+        self,
+        kind: str,
+        props: Mapping[str, Any],
+        *,
+        slot_id: Any | None = None,
+        call_site_id: int | str | None = None,
+        parent: object | None = None,
+        mount_point: MountPointSpec | None = None,
+        fire_on_mount: bool = True,
+    ) -> MountedMountableNode:
+        """Create one native node via adapter-owned hooks without mounting children."""
+        with self._operation_scope(), self._collecting_handler_errors():
+            spec = self._spec_for(kind)
+            element = UIElement(kind=kind, props=dict(props), slot_id=slot_id, call_site_id=call_site_id)
+            if parent is not None and mount_point is not None:
+                element = self._with_implicit_parent_constructor_props(
+                    element, parent=parent, mount_point=mount_point
+                )
+            effective_props = self._initial_effective_props(spec, element)
+            key = MountableNodeKey(slot_id=slot_id, call_site_id=call_site_id, kind=kind)
+            hold = self._mount_handler_hold
+            self._mount_handler_hold = None
+            with self._node_scope(slot_id):
+                mountable = self._create_mountable(spec, effective_props)
+            node = MountedMountableNode(
+                key=key,
+                element=element,
+                spec=spec,
+                mountable=mountable,
+                effective_props=dict(effective_props),
+                child_nodes=[],
+                mount_states={},
+                _child_attachments=(),
+            )
+            self._event_nodes[id(mountable)] = node
+            if hold is not None:
+                hold.pending = _PendingMountHandler(
+                    spec=spec, effective_props=dict(effective_props), mountable=mountable
+                )
+            elif fire_on_mount:
+                self._call_on_mount(spec, effective_props, mountable)
+            return node
+
+    def direct_fire_on_mount(self, node: MountedMountableNode) -> None:
+        """Fire ``on_mount`` for a node created with ``fire_on_mount=False``."""
+        with self._operation_scope(), self._collecting_handler_errors():
+            self._call_on_mount(node.spec, node.effective_props, node.mountable)
+
+    def direct_patch_props(
+        self,
+        node: MountedMountableNode,
+        kind: str,
+        next_props: Mapping[str, Any],
+    ) -> bool:
+        """Patch sparse props on ``node`` via adapter-owned hooks.
+
+        Returns ``True`` when the update requires remounting (widget kind changed
+        or a constructor/``CREATE_ONLY_REMOUNT`` prop changed) without mutating
+        the old native object.
+        """
+        with self._operation_scope(), self._collecting_handler_errors():
+            spec = self._spec_for(kind)
+            if spec.kind != node.spec.kind:
+                return True
+            next_effective = dict(node.effective_props)
+            changed_props: dict[str, Any] = {}
+            remount_required = False
+            lifecycle_names = _lifecycle_prop_names(spec)
+            for name, value in next_props.items():
+                if value is MISSING:
+                    continue
+                if name in lifecycle_names:
+                    next_effective[name] = value
+                    continue
+                if name in spec.events:
+                    if values_changed(next_effective.get(name, MISSING), value):
+                        next_effective[name] = value
+                        changed_props[name] = value
+                    continue
+                prop = spec.props.get(name)
+                if prop is None:
+                    if name not in spec.constructor_params:
+                        raise ValueError(
+                            f"unsupported prop {name!r} for mountable kind {spec.kind!r}"
+                        )
+                    if not values_changed(next_effective.get(name, MISSING), value):
+                        continue
+                    next_effective[name] = value
+                    changed_props[name] = value
+                    remount_required = True
+                    continue
+                if prop.mode is PropMode.READONLY:
+                    raise ValueError(f"readonly prop {name!r} may not be updated")
+                if prop.mode is PropMode.CREATE_ONLY:
+                    continue
+                if not values_changed(next_effective.get(name, MISSING), value) and not self._live_value_differs(
+                    node.mountable, spec, prop, value
+                ):
+                    continue
+                next_effective[name] = value
+                changed_props[name] = value
+                if prop.mode is PropMode.CREATE_ONLY_REMOUNT:
+                    remount_required = True
+
+            if remount_required:
+                for name in lifecycle_names:
+                    if name in next_effective:
+                        node.effective_props[name] = next_effective[name]
+                return True
+
+            if changed_props:
+                self._apply_changed_props(node.mountable, spec, changed_props)
+                self._apply_changed_methods(node.mountable, spec, next_effective, changed_props)
+                if any(name in spec.events for name in changed_props):
+                    self._apply_mount_events(node.mountable, spec, next_effective)
+            node.effective_props = next_effective
+            node.element = UIElement(
+                kind=kind,
+                props=dict(next_props),
+                slot_id=node.key.slot_id,
+                call_site_id=node.key.call_site_id,
+            )
+            return False
+
+    def direct_remount_node(
+        self,
+        node: MountedMountableNode,
+        kind: str,
+        next_props: Mapping[str, Any],
+        *,
+        parent: object | None = None,
+        mount_point: MountPointSpec | None = None,
+        after_swap: Callable[[MountedMountableNode], None] | None = None,
+    ) -> MountedMountableNode:
+        """Replace ``node``'s native object in place with deferred disposal of the old object."""
+        with self._operation_scope(), self._collecting_handler_errors():
+            self._deferred_disposals.append([])
+            try:
+                self._unmount_node_subtree(node)
+                hold = _MountHandlerHold()
+                self._mount_handler_hold = hold
+                remount_props: Mapping[str, Any] = next_props
+                if kind == node.spec.kind:
+                    merged = dict(node.effective_props)
+                    for k, v in next_props.items():
+                        if v is not MISSING:
+                            merged[k] = v
+                    remount_props = merged
+                try:
+                    replacement = self.direct_create_node(
+                        kind,
+                        remount_props,
+                        slot_id=node.key.slot_id,
+                        call_site_id=node.key.call_site_id,
+                        parent=parent,
+                        mount_point=mount_point,
+                        fire_on_mount=False,
+                    )
+                finally:
+                    self._mount_handler_hold = None
+                self._replace_node_mountable(node, replacement)
+                if after_swap is not None:
+                    after_swap(node)
+                pending = hold.pending
+                if pending is not None:
+                    self._call_on_mount(pending.spec, pending.effective_props, pending.mountable)
+                return node
+            finally:
+                self._dispose_deferred(self._deferred_disposals.pop())
+
+    def direct_sync_children(
+        self,
+        parent_node: MountedMountableNode,
+        entries: list[tuple[MountedMountableNode | PyrolyzeMountAdvertisement, tuple[SlotSelector, ...] | None]],
+    ) -> None:
+        """Synchronize ``parent_node``'s native child attachments via adapter-owned hooks."""
+        with self._operation_scope(), self._collecting_handler_errors():
+            parent = parent_node.mountable
+            parent_spec = parent_node.spec
+            if not entries and not parent_node.mount_states and not parent_node.child_nodes:
+                return
+            has_adverts = any(isinstance(item, PyrolyzeMountAdvertisement) for item, _ in entries)
+            if has_adverts:
+                # Reuse MountableEngine's exact mount-advertisement DAG router.
+                node_by_el_id: dict[int, MountedMountableNode] = {}
+                mount_inputs: list[object] = []
+                for item, selectors in entries:
+                    if isinstance(item, PyrolyzeMountAdvertisement):
+                        mount_inputs.append(_NaturalMountAdvertisementAnchor(advertisement=item))
+                    else:
+                        el = item.element
+                        node_by_el_id[id(el)] = item
+                        mount_inputs.append(_NaturalMountInput(element=el, selectors=selectors))
+                routed = self._build_mount_advert_dag(parent_spec, mount_inputs)
+                ordered_nodes: list[MountedMountableNode] = []
+                attachments_list: list[tuple[object, Any, MountPointSpec, frozendict[str, Any]]] = []
+                for routed_input in routed:
+                    child_node = node_by_el_id[id(routed_input.element)]
+                    mp, vals = self._resolve_child_mount(
+                        parent_spec, routed_input.element, routed_input.selectors
+                    )
+                    frozen_vals = frozendict(vals) if vals else _EMPTY_FROZENDICT
+                    ordered_nodes.append(child_node)
+                    attachments_list.append((child_node.mountable, child_node.key.slot_id, mp, frozen_vals))
+            else:
+                ordered_nodes = []
+                attachments_list = []
+                for item, selectors in entries:
+                    assert isinstance(item, MountedMountableNode)
+                    if selectors is None:
+                        mp = self._default_mount_point_for_child(parent_spec, item.spec)
+                        frozen_vals = _EMPTY_FROZENDICT
+                    else:
+                        mp, vals = self._resolve_child_mount(parent_spec, item.element, selectors)
+                        frozen_vals = frozendict(vals) if vals else _EMPTY_FROZENDICT
+                    ordered_nodes.append(item)
+                    attachments_list.append((item.mountable, item.key.slot_id, mp, frozen_vals))
+
+            child_attachments = tuple(attachments_list)
+            old_mount_states = parent_node.mount_states
+            old_attachments = parent_node._child_attachments
+            if (
+                bool(old_mount_states) == bool(child_attachments)
+                and _same_child_attachments(old_attachments, child_attachments)
+            ):
+                parent_node.child_nodes = ordered_nodes
+                return
+            mount_states = self._build_mount_states_from_attachments(child_attachments)
+            self._apply_child_mount_states(parent, ordered_nodes, mount_states, old_mount_states)
+            parent_node.child_nodes = ordered_nodes
+            parent_node.mount_states = mount_states
+            parent_node._child_attachments = child_attachments
 
     def _update_node(
         self,
@@ -511,9 +759,15 @@ class MountableEngine:
             *[value for value in constructor_args if value is not MISSING],
             **constructor_kwargs,
         )
-        self._apply_mount_props(mountable, spec, effective_props)
-        self._apply_mount_methods(mountable, spec, effective_props)
-        self._apply_mount_events(mountable, spec, effective_props)
+        try:
+            self._apply_mount_props(mountable, spec, effective_props)
+            self._apply_mount_methods(mountable, spec, effective_props)
+            self._apply_mount_events(mountable, spec, effective_props)
+        except BaseException:
+            self._forget_mountable_events(mountable)
+            if self._dispose_mountable is not None:
+                self._dispose_mountable(mountable)
+            raise
         return mountable
 
     def _mountable_type_for(self, spec: UiWidgetSpec) -> type[object]:
@@ -560,6 +814,8 @@ class MountableEngine:
                 MethodMode.CREATE_ONLY_REMOUNT,
                 MethodMode.CREATE_UPDATE,
             }:
+                continue
+            if method.source_props and not any(p in effective_props for p in method.source_props):
                 continue
             resolved = self._resolve_method_args(mountable, spec, effective_props, method)
             if resolved is None:

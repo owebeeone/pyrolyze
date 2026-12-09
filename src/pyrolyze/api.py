@@ -61,10 +61,11 @@ class ComponentMetadata(Generic[P]):
     """Metadata attached to public component-ref symbols."""
 
     name: str
-    _func: Callable[..., None]
+    _func: Callable[..., None] | None
     param_names: tuple[str, ...] = ()
     packed_kwargs: bool = False
     packed_kwarg_param_names: tuple[str, ...] = ()
+    direct_func: Callable[..., None] | None = None
 
 
 class ComponentRef(Protocol[P]):
@@ -249,14 +250,13 @@ def slotted(func: Callable[P, R] | None, *args: P.args, **kwargs: P.kwargs) -> R
 
 class _AppContextOverrideSpecialForm:
     def __getitem__(self, key_spec: object) -> Callable[..., object]:
-        _ = key_spec
-
         def call(*args: Any, **kwargs: Any) -> object:
             _ = (args, kwargs)
             raise CallFromNonPyrolyzeContext(
                 "app_context_override[...] may only be used inside a transformed @pyrolyze function"
             )
 
+        setattr(call, "_pyrolyze_override_key", key_spec)
         return call
 
 
@@ -414,29 +414,41 @@ type SlotCallable[**P, T] = Annotated[Callable[P, T], PyrolyzeSlottedParam()]
 
 
 from .hooks import use_app_context, use_effect, use_grip, use_memo, use_mount, use_state, use_unmount
+from .runtime.mode import (
+    DirectRuntimeMode,
+    PYROLYZE_RUNTIME_MODE_ENV,
+    TransactionalRuntimeMode,
+    active_runtime_mode,
+    configure_runtime,
+)
 
 
 __all__ = [
     "CallFromNonPyrolyzeContext",
     "ComponentMetadata",
     "ComponentRef",
+    "DirectRuntimeMode",
     "KeyedIterable",
     "MISSING",
     "MissingType",
     "MountDirective",
     "MountKeySelector",
     "MountSelector",
+    "PYROLYZE_RUNTIME_MODE_ENV",
     "PyrolyzeHandler",
     "PyrolyzeMountAdvertisement",
     "PyrolyzeMountAdvertisementRequest",
     "PyrolyzeNotCompiledError",
     "SlotCallable",
     "SlotSelector",
+    "TransactionalRuntimeMode",
     "UIElement",
+    "active_runtime_mode",
     "advertise_mount",
     "app_context_override",
     "call_native",
     "component",
+    "configure_runtime",
     "default",
     "keyed",
     "mount",
