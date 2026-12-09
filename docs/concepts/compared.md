@@ -74,10 +74,7 @@ Here is what PyRolyze does when a value changes:
   component, each `with` block, and each keyed loop body. It also records
   which names each slot depends on. A slot whose inputs have not changed is
   not run again, so a child component that gets the same arguments as last
-  time is skipped. One exception today: in Transactional Mode, a child of the
-  top-level component (the one you pass to `mount_root`) that receives that
-  component's arguments runs again whenever the top-level component runs.
-  Direct Mode skips it.
+  time is skipped.
 - **Plain Python statements run again.** Assignments, `if` tests and calls to
   ordinary helper functions in the component body run every time the
   component runs.
@@ -173,9 +170,7 @@ What you see in the terminal:
 Look at the last row. `panel` builds a brand-new `lambda` each time it runs,
 yet `toolbar` is skipped: a new lambda does not count as a changed input by
 itself. In React you would reach for `useCallback` and
-`memo` to get this; in PyRolyze you do not need to. (The top-level exception
-above is about arguments, not lambdas: it does not apply here, because
-`toolbar` is a child of `panel`, not of `app`.)
+`memo` to get this; in PyRolyze you do not need to.
 
 ## The closest relative: Jetpack Compose
 
@@ -202,9 +197,7 @@ state change re-runs the component and compares old and new props.
 
 PyRolyze has two runtimes, described in [Runtime modes](../user/Runtime_Modes.md).
 Both recognise state the same way, and the example above prints the same
-lines in either. One difference in skipping is the top-level exception
-described earlier: in Transactional Mode, children of the top-level component
-that receive its arguments run again whenever it runs. Otherwise the modes
+lines in either. The modes
 differ in how changes reach the native widgets, and so in what an effect sees.
 In Transactional Mode, all the changes from one update are collected first
 and then applied to the widgets together; this is called a **transaction**.
@@ -224,9 +217,7 @@ and then applied to the widgets together; this is called a **transaction**.
   when the branch is not taken and then comes back. If the value must survive,
   keep it in GRIP, or in a hook outside the `if`.
 - **Pass lambdas freely.** A new lambda does not by itself make a child
-  component run again. There is no `useCallback` to remember. The one
-  exception is the top-level case above, and it applies to any argument, not
-  just lambdas.
+  component run again. There is no `useCallback` to remember.
 - **Keep the component body cheap.** Assignments and plain helper calls run
   every time the component runs. Put slow work in your model or a GRIP
   [function tap](../guide/state.md#derived-values), or mark a pure helper
