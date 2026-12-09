@@ -21,23 +21,11 @@ package such as pyrolyze-qt6 or pyrolyze-tk to render native widgets.
 
 Documentation: https://owebeeone.github.io/pyrolyze/
 
-What's new in 0.1.2:
-- Direct Mode (opt-in, provisional): a second runtime that patches native
-  widgets as each component renders, without a transaction. Transactional Mode
-  stays the default. Select it with PYROLYZE_RUNTIME_MODE=direct or
-  pyrolyze.configure_runtime(pyrolyze.DirectRuntimeMode()). New public names:
-  configure_runtime, active_runtime_mode, DirectRuntimeMode,
-  TransactionalRuntimeMode, PYROLYZE_RUNTIME_MODE_ENV, DirectRenderContext and
-  is_direct_mode. Direct Mode needs pyrolyze-qt6 0.1.2 or pyrolyze-tk 0.1.1.
-- Your own @pyrolyze component can be a "with" container when its body makes
-  exactly one widget; the with-block's contents go inside it, after anything
-  the component placed there.
-- Transactional-path changes: undeclared or MISSING value props are no longer
-  reasserted, a mount method no longer runs when none of its props are set,
-  and a widget left half-built by a failed create is disposed.
-- New user documentation site with a getting-started guide, a task-oriented
-  guide (GRIP recommended for all state) and an explanation of how the
-  reactive model works.
+What's new in 0.1.3:
+- Backend descriptors can carry author documentation. UiPropSpec and
+  MountParamSpec gain an optional last field, doc (default None), for a
+  backend generator to turn into docstrings. It has no runtime effect, and
+  existing descriptors and generated libraries are unchanged.
 
 The GitHub Release starts .github/workflows/publish.yml, which reruns the
 release checks and uploads through PyPI trusted publishing.

@@ -87,6 +87,9 @@ class UiPropSpec:
     getter_kind: AccessorKind | None = None
     getter_name: str | None = None
     affects_identity: bool = False
+    # Author-facing note on the prop, for generated documentation. ``None``
+    # means no note. It has no runtime effect.
+    doc: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +138,9 @@ class MountParamSpec:
     annotation: TypeRef | None
     keyed: bool = False
     default_repr: str | None = None
+    # Author-facing note on the mount parameter, for generated documentation.
+    # ``None`` means no note. It has no runtime effect.
+    doc: str | None = None
 
 
 class OmittedMountArgument:
