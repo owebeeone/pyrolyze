@@ -2305,7 +2305,10 @@ class DirectRenderContext:
     def _node_has_value_props(self, node: MountedMountableNode) -> bool:
         spec = node.spec
         mountable = node.mountable
+        declared = node.element.props
         for name in node.effective_props:
+            if declared.get(name, MISSING) is MISSING:
+                continue
             prop = spec.props.get(name)
             if prop is not None and self.engine._is_value_prop(mountable, spec, prop):
                 return True

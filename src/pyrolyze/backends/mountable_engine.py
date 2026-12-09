@@ -949,8 +949,11 @@ class MountableEngine:
             return
         spec = node.spec
         method_backed_source_props = _method_backed_source_props(spec)
+        declared_props = node.element.props
         pending: list[tuple[UiPropSpec, Any]] = []
         for name, value in node.effective_props.items():
+            if declared_props.get(name, MISSING) is MISSING:
+                continue
             if name in method_backed_source_props:
                 continue
             prop = spec.props.get(name)
