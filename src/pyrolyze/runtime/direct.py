@@ -23,7 +23,7 @@ Preserves all Revision 5/6 safety & semantic guarantees:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import inspect
 from threading import get_ident
 from typing import Any, Callable, Iterable, Mapping
@@ -61,6 +61,13 @@ _CTX_PARAM_CACHE_ATTR = "_pyrolyze_direct_ctx_param"
 _CLEAN_DIRTY_CACHE_ATTR = "_pyrolyze_direct_clean_dirty_state"
 _BUILTIN_USE_STATE: Any = None
 _EMPTY_DIRTY_STATE = dirtyof()
+# Key, inside each slot-locals map, of the token naming the slot instance that
+# owns the map. Copies made for later renders of the same instance keep it; a
+# slot retired and later re-created starts a new token.
+_LOCALS_LINEAGE: Any = object()
+# Dirty-slot marker added when a provider a fiber read changed or went away. It
+# turns off the retained-subscription fast path for the fiber's next render.
+_PROVIDER_DIRTY: Any = ("_provider_dirty",)
 
 
 def _clean_dirty_state_for_fiber(fiber: _ComponentFiber) -> Any:
@@ -170,6 +177,11 @@ class _EffectEntry:
     deps: tuple[Any, ...] | None
     cleanup: Callable[[], None] | None = None
     needs_run: bool = True
+    # Deps of the last run (meaningful once ``has_run``). A fiber can render
+    # several times in one flush and effects run once after it, so whether an
+    # effect is due is decided against its last run, not its last render.
+    ran_deps: Any = None
+    has_run: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -182,40 +194,50 @@ class _ContextProvider:
 
 @dataclass(slots=True)
 class _AttemptResourceLog:
-    """Tracks every native node and subscription acquired during one attempt."""
+    """Errors collected during one operation (a mount or a flush), by origin.
 
-    acquired_nodes: list[MountedMountableNode] = field(default_factory=list)
-    acquired_subscriptions: list[_SubscriptionHook] = field(default_factory=list)
-    committed_nodes: set[int] = field(default_factory=set)
-    committed_subscriptions: set[int] = field(default_factory=set)
+    Resources are owned structurally rather than logged: a native node or
+    component fiber is committed when its owner publishes it into
+    ``child_fibers``. Until then the code that created it releases it when the
+    pass unwinds (``_reconcile_children`` and ``_mount_emitted_item``), so a
+    failed pass leaves nothing behind for the log to roll back.
 
-    def record_node(self, node: MountedMountableNode) -> None:
-        self.acquired_nodes.append(node)
+    - ``body_errors``: component bodies that raised. The component keeps its
+      old UI and the root stays usable.
+    - ``effect_errors``: effects, effect cleanups, unsubscribes, store reads
+      and widget lifecycle handlers. The root stays usable.
+    - ``teardown_errors``: errors raised while releasing resources after a
+      failure. Reported with the failure that caused the release.
 
-    def mark_node_installed(self, node: MountedMountableNode) -> None:
-        self.committed_nodes.add(id(node))
+    A native fault is not collected here: it propagates as ``_NativeFault`` and
+    retires the root.
+    """
 
-    def record_subscription(self, entry: _SubscriptionHook) -> None:
-        self.acquired_subscriptions.append(entry)
+    body_errors: list[Exception] = field(default_factory=list)
+    effect_errors: list[Exception] = field(default_factory=list)
+    teardown_errors: list[Exception] = field(default_factory=list)
 
-    def mark_subscription_committed(self, entry: _SubscriptionHook) -> None:
-        self.committed_subscriptions.add(id(entry))
 
-    def rollback_uncommitted(self, engine: MountableEngine) -> None:
-        for entry in reversed(self.acquired_subscriptions):
-            if id(entry) not in self.committed_subscriptions:
-                try:
-                    entry.deactivate_and_unsubscribe()
-                except Exception:
-                    pass
-        for node in reversed(self.acquired_nodes):
-            if id(node) not in self.committed_nodes:
-                try:
-                    engine.unmount(node)
-                except Exception:
-                    pass
-        self.acquired_subscriptions.clear()
-        self.acquired_nodes.clear()
+class _NativeFault(Exception):
+    """An error raised by a native operation; native state is uncertain.
+
+    Raised for any error from a ``MountableEngine`` ``direct_*`` call,
+    ``engine.unmount``, child synchronisation, value reassertion or the host's
+    ``on_root_replaced`` callback. Only a native fault retires a root.
+    """
+
+    __slots__ = ("original",)
+
+    def __init__(self, original: Exception) -> None:
+        super().__init__(str(original))
+        self.original = original
+
+
+def _raise_collected(errors: list[Exception], message: str) -> None:
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup(message, errors)
 
 
 # ---------------------------------------------------------------------------
@@ -282,6 +304,8 @@ class _NativeFiber:
     mounted: MountedMountableNode
     mount_selectors: tuple[SlotSelector, ...] | None
     parent_native: _NativeFiber | None
+    # Component depth carried through native owners, so flush order is parent first.
+    depth: int
     child_fibers: list[_ChildFiber] = field(default_factory=list)
     child_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = field(default_factory=dict)
     full_path: tuple[Any, ...] = ()
@@ -357,6 +381,9 @@ class _RenderAttemptFrame:
     runtime: DirectRenderContext
     fiber: _ComponentFiber
     attempt: _AttemptResourceLog
+    # The fiber's dirty slots at body entry. Invalidations that arrive while the
+    # body runs go to ``fiber.dirty_slots`` and survive the commit.
+    dirty_slots: set[SlotKey] = field(default_factory=set)
     dirty_enclosing_slots: frozenset[Any] = frozenset()
     staged_hooks: dict[SlotKey, Any] | None = None
     staged_hook_enclosing: dict[SlotKey, tuple[Any, ...]] | None = None
@@ -374,7 +401,22 @@ class _RenderAttemptFrame:
     visited_event_handler_keys: set[SlotKey] | None = None
     visited_provider_keys: set[tuple[Any, KeyPath, AppContextKey[Any]]] | None = None
     read_providers: set[_ContextProvider] | None = None
+    # New values (and read providers) of retained subscriptions. Committed with
+    # the body, so a body that raises leaves ``last_value`` as last rendered and
+    # its retry still sees the change as dirty.
+    staged_subscription_values: list[tuple[_SubscriptionHook, Any, frozenset[_ContextProvider] | None]] | None = None
     committed: bool = False
+
+    def stage_subscription_value(
+        self,
+        entry: _SubscriptionHook,
+        value: Any,
+        read_providers: frozenset[_ContextProvider] | None,
+    ) -> None:
+        if self.staged_subscription_values is None:
+            self.staged_subscription_values = [(entry, value, read_providers)]
+        else:
+            self.staged_subscription_values.append((entry, value, read_providers))
 
     def stage_hook(self, key: SlotKey, value: Any) -> None:
         if self.staged_hooks is None:
@@ -400,7 +442,8 @@ class _RenderAttemptFrame:
             if staged is not None:
                 return staged
         existing = self.fiber.slot_locals.get(slot_key)
-        copy_map = dict(existing) if existing is not None else {}
+        # A copy keeps its source's lineage; a fresh map starts a new one.
+        copy_map = dict(existing) if existing is not None else {_LOCALS_LINEAGE: object()}
         if self.staged_slot_locals is None:
             self.staged_slot_locals = {slot_key: copy_map}
         else:
@@ -420,7 +463,7 @@ class _DirectSlotProxy:
 class _DirectSlotContext:
     """Lightweight ``SlotRuntimeContext`` injected into hooks/helpers."""
 
-    __slots__ = ("_frame", "_scope", "_slot_key", "_fiber", "_runtime", "slot")
+    __slots__ = ("_frame", "_scope", "_slot_key", "_fiber", "_runtime", "slot", "_lineage")
 
     def __init__(self, frame: _RenderAttemptFrame, scope: _DirectScopeCtx, slot_key: SlotKey) -> None:
         self._frame = frame
@@ -429,6 +472,10 @@ class _DirectSlotContext:
         self._fiber = frame.fiber
         self._runtime = frame.runtime
         self.slot = _DirectSlotProxy(slot_id=slot_key, locals_map=None)
+        existing = frame.fiber.slot_locals.get(slot_key)
+        # The slot instance this context belongs to. Bound when the context
+        # first touches its locals if the slot has none yet.
+        self._lineage: object | None = None if existing is None else existing.get(_LOCALS_LINEAGE)
 
     def _ensure_staged_locals(self) -> dict[str, Any]:
         staged = self.slot._runtime_locals
@@ -439,11 +486,30 @@ class _DirectSlotContext:
                 self._frame.visited_slot_local_keys.add(self._slot_key)
             staged = self._frame.get_slot_locals_for_read(self._slot_key)
             self.slot._runtime_locals = staged
+            self._lineage = staged.get(_LOCALS_LINEAGE)
         return staged
+
+    def _slot_retired(self) -> bool:
+        """True once the slot instance this context was created for has been retired.
+
+        A retired conditional or loop slot that is later re-created at the same
+        key is a new instance; late callbacks from the old one must not touch it.
+        """
+        if not self._frame.committed or self._lineage is None:
+            return False
+        live = self._fiber.slot_locals.get(self._slot_key)
+        return live is None or live.get(_LOCALS_LINEAGE) is not self._lineage
 
     def _live_locals(self) -> dict[str, Any]:
         if not self._frame.committed:
             return self._ensure_staged_locals()
+        if self._slot_retired():
+            # Reads see the retired instance's last values; writes go nowhere live.
+            stale = self.slot._runtime_locals
+            if stale is None:
+                stale = {}
+                self.slot._runtime_locals = stale
+            return stale
         live = self._fiber.slot_locals.get(self._slot_key)
         if live is not None:
             return live
@@ -465,6 +531,8 @@ class _DirectSlotContext:
         if self._runtime._closed or self._fiber.unmounted:
             return
         if self._runtime.post_if_off_render_thread(self.invalidate):
+            return
+        if self._runtime._closed or self._fiber.unmounted or self._slot_retired():
             return
         self._fiber.dirty_slots.add(self._slot_key)
         self._runtime._schedule_dirty(self._fiber)
@@ -624,10 +692,11 @@ class _DirectSlotExpr:
         if existing is None:
             existing = fiber.hooks.get(slot_key)
 
+        dirty_slots = frame.dirty_slots
         # Fast path 1: built-in use_state(initial)
         if callee is _get_builtin_use_state():
             if isinstance(existing, _StateHook):
-                is_dirty = slot_key in fiber.dirty_slots
+                is_dirty = slot_key in dirty_slots
                 handle = _DirectSlotCallHandle((existing.value, existing.setter), is_dirty)
             else:
                 params = params_fn()
@@ -651,17 +720,17 @@ class _DirectSlotExpr:
             and existing.active
             and not fn_dirty
             and not _args_any_dirty(params_dirt_fn())
-            and ("_provider_dirty",) not in fiber.dirty_slots
+            and _PROVIDER_DIRTY not in dirty_slots
         ):
             if existing.read_providers:
                 if frame.read_providers is None:
                     frame.read_providers = set(existing.read_providers)
                 else:
                     frame.read_providers.update(existing.read_providers)
-            if slot_key in fiber.dirty_slots:
+            if slot_key in dirty_slots:
                 new_val = existing.get()
                 is_dirty = values_changed(existing.last_value, new_val)
-                existing.last_value = new_val
+                frame.stage_subscription_value(existing, new_val, None)
                 handle = _DirectSlotCallHandle(new_val, is_dirty)
             else:
                 handle = _DirectSlotCallHandle(existing.last_value, False)
@@ -670,7 +739,7 @@ class _DirectSlotExpr:
             if (
                 isinstance(existing, _CachedCallHook)
                 and not params_dirty
-                and slot_key not in fiber.dirty_slots
+                and slot_key not in dirty_slots
                 and slot_key not in fiber.slot_locals
                 and slot_key not in fiber.effects
             ):
@@ -709,26 +778,32 @@ class _DirectSlotExpr:
         fiber = frame.fiber
         runtime = frame.runtime
 
-        before_providers = set(frame.read_providers) if frame.read_providers else None
         param_name = runtime_context_param_name(
             callee,
             cache_attr_name=_CTX_PARAM_CACHE_ATTR,
             runtime_context_annotation=SlotRuntimeContext,
         )
-        if param_name is not None and param_name not in params.kwds:
-            kwds = dict(params.kwds)
-            kwds[param_name] = _DirectSlotContext(frame, scope, slot_key)
-            result = callee(*params.args, **kwds)
-        else:
-            result = callee(*params.args, **params.kwds)
-        if frame.read_providers:
-            call_read_providers = (
-                frozenset(frame.read_providers - before_providers)
-                if before_providers is not None
-                else frozenset(frame.read_providers)
-            )
-        else:
-            call_read_providers = frozenset()
+        # Record the providers this call reads on its own, even when an earlier
+        # slot of the same body already read them: provider changes mark the
+        # reading slots dirty by these sets.
+        outer_reads = frame.read_providers
+        frame.read_providers = None
+        try:
+            if param_name is not None and param_name not in params.kwds:
+                kwds = dict(params.kwds)
+                kwds[param_name] = _DirectSlotContext(frame, scope, slot_key)
+                result = callee(*params.args, **kwds)
+            else:
+                result = callee(*params.args, **params.kwds)
+        finally:
+            call_reads = frame.read_providers
+            if outer_reads is None:
+                frame.read_providers = call_reads
+            else:
+                if call_reads:
+                    outer_reads.update(call_reads)
+                frame.read_providers = outer_reads
+        call_read_providers = frozenset(call_reads) if call_reads else frozenset()
 
         if isinstance(result, ExternalStoreRef):
             if (
@@ -738,9 +813,7 @@ class _DirectSlotExpr:
             ):
                 new_val = result.get()
                 is_dirty = values_changed(existing.last_value, new_val)
-                existing.last_value = new_val
-                if call_read_providers:
-                    existing.read_providers = call_read_providers
+                frame.stage_subscription_value(existing, new_val, call_read_providers or None)
                 return _DirectSlotCallHandle(new_val, is_dirty)
 
             def on_change() -> None:
@@ -755,6 +828,8 @@ class _DirectSlotExpr:
                 fiber.dirty_slots.add(slot_key)
                 runtime._schedule_dirty(fiber)
 
+            # A delivery during subscribe() is fenced out (the entry is not yet
+            # committed); the commit re-reads the store and reschedules if needed.
             cur_val = result.get()
             entry = _SubscriptionHook(
                 slot_key=slot_key,
@@ -770,7 +845,6 @@ class _DirectSlotExpr:
                 frame.tentative_subscriptions = [entry]
             else:
                 frame.tentative_subscriptions.append(entry)
-            frame.attempt.record_subscription(entry)
             if isinstance(existing, _SubscriptionHook) and existing.active:
                 if frame.replaced_subscriptions is None:
                     frame.replaced_subscriptions = [existing]
@@ -790,16 +864,21 @@ class _DirectSlotExpr:
                     effect_fn=result.effect_fn, deps=result.deps, cleanup=None, needs_run=True
                 )
             else:
+                # Compare with the deps of the last run: an earlier render in
+                # this flush may have scheduled work that has not run yet.
                 needs_run = (
                     result.deps is None
-                    or old_eff.deps is None
-                    or values_changed(old_eff.deps, result.deps)
+                    or not old_eff.has_run
+                    or old_eff.ran_deps is None
+                    or values_changed(old_eff.ran_deps, result.deps)
                 )
                 eff_entry = _EffectEntry(
                     effect_fn=result.effect_fn,
                     deps=result.deps,
                     cleanup=old_eff.cleanup,
                     needs_run=needs_run,
+                    ran_deps=old_eff.ran_deps,
+                    has_run=old_eff.has_run,
                 )
             if frame.staged_effects is None:
                 frame.staged_effects = {slot_key: eff_entry}
@@ -822,7 +901,7 @@ class _DirectSlotExpr:
         is_dirty = (
             not isinstance(existing, _CachedCallHook)
             or values_changed(existing.last_value, result)
-            or slot_key in fiber.dirty_slots
+            or slot_key in frame.dirty_slots
         )
         frame.stage_hook(slot_key, _CachedCallHook(last_value=result))
         return _DirectSlotCallHandle(result, is_dirty)
@@ -1333,7 +1412,7 @@ class _DirectKeyedIterCtx(_DirectScopeCtx):
         # Check if any hook/slot directly inside this keyed iteration was invalidated.
         prefix = self.key_path
         plen = len(prefix)
-        for sk in self.frame.fiber.dirty_slots:
+        for sk in self.frame.dirty_slots:
             if isinstance(sk, tuple) and len(sk) == 2:
                 kp = sk[1]
                 if isinstance(kp, tuple) and len(kp) >= plen and kp[:plen] == prefix:
@@ -1445,7 +1524,21 @@ def _resolve_call_dirty_state(
 
 
 class DirectRenderContext:
-    """Single-root Direct Mode render context executing the unified lowering."""
+    """Single-root Direct Mode render context executing the unified lowering.
+
+    Failure semantics (DirectModeDesign §4.7):
+
+    - A component body that raises during an update keeps its hooks, children
+      and widgets. Each child component is its own isolation boundary, so the
+      rest of the flush still renders. The error is raised after the flush.
+    - Effects, effect cleanups, unsubscribes and widget lifecycle handlers that
+      raise never retire the root. Their errors are raised after the flush.
+    - An error from a native operation (a native fault) retires the root: the
+      tree is torn down, the host is told through ``on_retired``, and every
+      error collected by the flush is raised.
+    - A failed ``mount()`` releases everything it acquired and closes the
+      context.
+    """
 
     def __init__(
         self,
@@ -1453,10 +1546,12 @@ class DirectRenderContext:
         engine: MountableEngine,
         app_context_store: AppContextStore | None = None,
         on_root_replaced: Callable[[MountedMountableNode], None] | None = None,
+        on_retired: Callable[[], None] | None = None,
     ) -> None:
         self.engine = engine
         self.app_context_store = app_context_store or AppContextStore()
         self._on_root_replaced = on_root_replaced
+        self._on_retired = on_retired
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._render_thread_id: int | None = get_ident()
         self._root_fiber: _ComponentFiber | None = None
@@ -1468,20 +1563,66 @@ class DirectRenderContext:
         self._closed = False
         self._retired = False
         self._retired_on_fault = False
+        self._mounting_root = False
         self._pending_effect_fibers: list[_ComponentFiber] = []
+        self._posted_callback_threads: set[int] = set()
+        # Native nodes created with their ``on_mount`` held (it fires after
+        # their children) that have not fired it yet. Releasing one skips its
+        # ``on_unmount``, keeping the two paired per native object.
+        self._unfired_nodes: dict[int, MountedMountableNode] = {}
 
     @property
     def root_mounted(self) -> MountedMountableNode | None:
         return self._root_mounted
 
+    @property
+    def retired(self) -> bool:
+        """True once the tree is torn down: after ``unmount()``, a failed mount or a native fault."""
+        return self._retired
+
+    @property
+    def retired_on_fault(self) -> bool:
+        """True when a native fault retired the root."""
+        return self._retired_on_fault
+
     def set_flush_poster(self, post: Callable[[Callable[[], None]], None]) -> None:
         self._flush_poster = post
 
+    def set_on_retired(self, callback: Callable[[], None] | None) -> None:
+        """Set the callback run after a native fault retires the root.
+
+        Hosts use it to run their close path: close app contexts, drop the root
+        node and close the window. It runs on the render thread, inside the
+        failing flush, after the tree has been torn down.
+        """
+        self._on_retired = callback
+
     def post_if_off_render_thread(self, callback: Callable[[], None]) -> bool:
+        """Post ``callback`` to the render thread when called from another thread.
+
+        Returns False, and posts nothing, on the render thread and inside a
+        posted callback: a poster that runs callbacks synchronously on the
+        posting thread must not make a posted callback post itself again.
+        """
         post = self._flush_poster
-        if post is None or self._render_thread_id is None or self._render_thread_id == get_ident():
+        if post is None or self._render_thread_id is None:
             return False
-        post(callback)
+        thread_id = get_ident()
+        posted_threads = self._posted_callback_threads
+        if thread_id == self._render_thread_id or thread_id in posted_threads:
+            return False
+
+        def run_posted() -> None:
+            runner = get_ident()
+            nested = runner in posted_threads
+            posted_threads.add(runner)
+            try:
+                callback()
+            finally:
+                if not nested:
+                    posted_threads.discard(runner)
+
+        post(run_posted)
         return True
 
     def _schedule_dirty(self, fiber: _ComponentFiber) -> None:
@@ -1503,9 +1644,16 @@ class DirectRenderContext:
                 f"component {getattr(component, '__name__', repr(component))} "
                 "was not compiled by PyRolyze"
             )
+        if self._closed or self._retired:
+            raise RuntimeError(
+                "DirectRenderContext is closed; create a new DirectRenderContext to mount again"
+            )
+        if self._root_fiber is not None or self._mounting_root:
+            raise RuntimeError("DirectRenderContext is already mounted; it holds a single root")
         cm_owner = getattr(component, "__self__", None)
         self._render_thread_id = get_ident()
         self._active_operation_depth += 1
+        self._mounting_root = True
         attempt = _AttemptResourceLog()
         root = _ComponentFiber(
             slot_id=0,
@@ -1520,39 +1668,80 @@ class DirectRenderContext:
             is_classmethod_owner=cm_owner,
             full_path=("root",),
         )
+        failures: list[Exception] = []
+        lifecycle_errors: list[Exception] = []
         try:
-            self._render_component_fiber(
-                root,
-                dirty_state=_EMPTY_DIRTY_STATE,
-                attempt=attempt,
-                is_initial=True,
-                slot_children=None,
-            )
-            collected = self._collect_native_entries(root.child_fibers, None)
-            native_nodes = [
-                item for item, _ in collected if isinstance(item, MountedMountableNode)
-            ]
-            if len(native_nodes) != 1:
-                raise ValueError(
-                    f"DirectRenderContext requires exactly one root native widget; received {len(native_nodes)}"
-                )
-            self._root_fiber = root
-            self._root_mounted = native_nodes[0]
-            self._run_pending_effects()
+            try:
+                with self.engine.direct_collect_lifecycle_errors(lifecycle_errors):
+                    self._render_component_fiber(
+                        root,
+                        dirty_state=_EMPTY_DIRTY_STATE,
+                        attempt=attempt,
+                        is_initial=True,
+                        slot_children=None,
+                    )
+                    native_nodes = self._root_native_nodes(root)
+                    if len(native_nodes) != 1:
+                        raise ValueError(
+                            "DirectRenderContext requires exactly one root native widget; "
+                            f"received {len(native_nodes)}"
+                        )
+            except _NativeFault as fault:
+                failures.append(fault.original)
+            except Exception as exc:
+                failures.append(exc)
+            except BaseException:
+                self._discard_failed_mount(root, attempt)
+                raise
+            failures.extend(lifecycle_errors)
+            failures.extend(attempt.effect_errors)
+            if not failures:
+                self._mounting_root = False
+                self._root_fiber = root
+                self._root_mounted = native_nodes[0]
+                # A mount-time effect failure fails the mount.
+                failures.extend(self._run_pending_effects(collect_errors=True))
+            if failures:
+                self._discard_failed_mount(root, attempt)
+                _raise_collected([*failures, *attempt.teardown_errors], "direct mount failures")
+            assert self._root_mounted is not None
             return self._root_mounted
-        except BaseException:
-            attempt.rollback_uncommitted(self.engine)
-            self._unmount_fiber_subscriptions_and_effects(root)
-            raise
         finally:
+            self._mounting_root = False
             self._active_operation_depth -= 1
-            if self._closed and self._active_operation_depth == 0:
+            self._finish_operation()
+
+    def _discard_failed_mount(self, root: _ComponentFiber, attempt: _AttemptResourceLog) -> None:
+        """Release everything a failed ``mount()`` acquired and close the context."""
+        self._closed = True
+        self._retired = True
+        self._rearm_flush = False
+        self._root_fiber = None
+        self._root_mounted = None
+        self._dirty_fibers.clear()
+        self._pending_effect_fibers.clear()
+        attempt.teardown_errors.extend(self._release_fiber(root))
+        self._unfired_nodes.clear()
+
+    def _root_native_nodes(self, root: _ComponentFiber) -> list[MountedMountableNode]:
+        return [
+            item
+            for item, _ in self._collect_native_entries(root.child_fibers, None)
+            if isinstance(item, MountedMountableNode)
+        ]
+
+    def _finish_operation(self) -> None:
+        """Run deferred teardown or re-post a flush once the outermost operation ends."""
+        if self._active_operation_depth != 0:
+            return
+        if self._closed:
+            if not self._retired:
                 self.unmount()
-            elif self._rearm_flush and self._active_operation_depth == 0 and not self._closed:
-                self._rearm_flush = False
-                if self._flush_poster is not None and not self._flush_posted and self._dirty_fibers:
-                    self._flush_posted = True
-                    self._flush_poster(self.run_pending_invalidations)
+        elif self._rearm_flush:
+            self._rearm_flush = False
+            if self._flush_poster is not None and not self._flush_posted and self._dirty_fibers:
+                self._flush_posted = True
+                self._flush_poster(self.run_pending_invalidations)
 
     def run_pending_invalidations(self) -> None:
         self._flush_posted = False
@@ -1561,62 +1750,103 @@ class DirectRenderContext:
         if self._active_operation_depth > 0:
             self._rearm_flush = True
             return
+        # Work re-armed by a pass (an effect that sets state, for example) runs
+        # in the next pass of this loop instead of going back through the
+        # flush poster, so a poster that runs flushes synchronously (DearPyGui
+        # on its render thread) never nests one flush inside another.
+        while not (self._closed or self._retired_on_fault) and self._dirty_fibers:
+            self._rearm_flush = False
+            self._flush_pass()
+
+    def _flush_pass(self) -> None:
         self._render_thread_id = get_ident()
         self._active_operation_depth += 1
         attempt = _AttemptResourceLog()
-        body_errors: list[Exception] = []
+        fault: Exception | None = None
+        unexpected: Exception | None = None
+        lifecycle_errors: list[Exception] = []
         try:
-            with self.engine.direct_defer_disposals():
-                while self._dirty_fibers:
-                    if len(self._dirty_fibers) == 1:
-                        batch = [self._dirty_fibers.pop()]
-                    else:
-                        batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
-                        self._dirty_fibers.clear()
-                    for fiber in batch:
-                        if self._closed or self._retired_on_fault:
-                            break
-                        if fiber.unmounted or not fiber.dirty:
-                            continue
+            try:
+                with self.engine.direct_defer_disposals():
+                    with self.engine.direct_collect_lifecycle_errors(lifecycle_errors):
                         try:
-                            self._render_component_fiber(
-                                fiber,
-                                dirty_state=_clean_dirty_state_for_fiber(fiber),
-                                attempt=attempt,
-                                is_initial=False,
-                                slot_children=None,
-                            )
-                        except _BodyExecutionError as wrapped:
-                            body_errors.append(wrapped.original)
-            effect_errors = self._run_pending_effects(collect_errors=True)
-            all_errors = [*body_errors, *effect_errors]
-            if len(all_errors) == 1:
-                raise all_errors[0]
-            if all_errors:
-                raise ExceptionGroup("direct flush failures", all_errors)
-        except Exception as err:
-            if not body_errors and not self._retired_on_fault and not isinstance(err, ExceptionGroup):
+                            self._render_dirty_fibers(attempt)
+                        except _NativeFault:
+                            raise
+                        except Exception as exc:
+                            # Not from a native operation: report it, but do
+                            # not retire the root.
+                            unexpected = exc
+            except _NativeFault as exc:
+                fault = exc.original
+            except Exception as exc:
+                # Raised by the deferred native disposal itself.
+                fault = exc
+            attempt.effect_errors.extend(lifecycle_errors)
+            if fault is not None:
                 self._fault_retire(attempt)
-            raise
-        finally:
+            else:
+                attempt.effect_errors.extend(self._run_pending_effects(collect_errors=True))
+            errors: list[Exception] = [*attempt.body_errors]
+            if fault is not None:
+                errors.append(fault)
+            if unexpected is not None:
+                errors.append(unexpected)
+            errors.extend(attempt.effect_errors)
+            errors.extend(attempt.teardown_errors)
+            _raise_collected(errors, "direct flush failures")
+        except BaseException:
+            # The loop in ``run_pending_invalidations`` stops here, so hand any
+            # re-armed work to the poster.
             self._active_operation_depth -= 1
-            if self._closed and self._active_operation_depth == 0:
-                self.unmount()
-            elif self._rearm_flush and self._active_operation_depth == 0 and not self._closed:
-                self._rearm_flush = False
-                if self._flush_poster is not None and not self._flush_posted and self._dirty_fibers:
-                    self._flush_posted = True
-                    self._flush_poster(self.run_pending_invalidations)
+            self._finish_operation()
+            raise
+        self._active_operation_depth -= 1
+        if self._closed and not self._retired:
+            self.unmount()
+
+    def _render_dirty_fibers(self, attempt: _AttemptResourceLog) -> None:
+        while self._dirty_fibers:
+            if len(self._dirty_fibers) == 1:
+                batch = [self._dirty_fibers.pop()]
+            else:
+                batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
+                self._dirty_fibers.clear()
+            for fiber in batch:
+                if self._closed:
+                    return
+                if fiber.unmounted or not fiber.dirty:
+                    continue
+                try:
+                    self._render_component_fiber(
+                        fiber,
+                        dirty_state=_clean_dirty_state_for_fiber(fiber),
+                        attempt=attempt,
+                        is_initial=False,
+                        slot_children=None,
+                    )
+                except _BodyExecutionError as wrapped:
+                    attempt.body_errors.append(wrapped.original)
 
     def _fault_retire(self, attempt: _AttemptResourceLog) -> None:
+        """Retire the root after a native fault and tell the host.
+
+        Called by the flush once its render pass has unwound, so the teardown
+        runs even though the flush is still the active operation.
+        """
         self._retired_on_fault = True
         self._closed = True
+        self._rearm_flush = False
         self._dirty_fibers.clear()
-        attempt.rollback_uncommitted(self.engine)
-        try:
-            self.unmount()
-        except Exception:
-            pass
+        self._pending_effect_fibers.clear()
+        if not self._retired:
+            attempt.teardown_errors.extend(self._teardown())
+        callback = self._on_retired
+        if callback is not None:
+            try:
+                callback()
+            except Exception as exc:
+                attempt.teardown_errors.append(exc)
 
     def unmount(self) -> None:
         """Sole owner of Direct Mode fiber, effect, subscription, and native teardown."""
@@ -1627,23 +1857,17 @@ class DirectRenderContext:
             return
         if self._active_operation_depth > 0:
             return
+        _raise_collected(self._teardown(), "direct unmount errors")
+
+    def _teardown(self) -> list[Exception]:
         self._retired = True
-        errors: list[Exception] = []
+        self._pending_effect_fibers.clear()
         root = self._root_fiber
-        root_mounted = self._root_mounted
         self._root_fiber = None
         self._root_mounted = None
-        if root is not None:
-            errors.extend(self._unmount_fiber_subscriptions_and_effects(root))
-        if root_mounted is not None:
-            try:
-                self.engine.unmount(root_mounted)
-            except Exception as exc:
-                errors.append(exc)
-        if len(errors) == 1:
-            raise errors[0]
-        if errors:
-            raise ExceptionGroup("direct unmount errors", errors)
+        errors = [] if root is None else self._release_fiber(root)
+        self._unfired_nodes.clear()
+        return errors
 
     def close_app_contexts(self) -> None:
         self.app_context_store.close_all()
@@ -1659,11 +1883,21 @@ class DirectRenderContext:
         is_initial: bool,
         slot_children: list[_EmitItem] | None,
     ) -> bool:
-        """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed."""
+        """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed.
+
+        A body that raises leaves the fiber's committed state untouched. It
+        raises the original exception while the root is being mounted, and
+        ``_BodyExecutionError`` otherwise.
+        """
         emitted: list[_EmitItem] = []
+        # Take the dirt this render consumes. Invalidations made while the body
+        # runs (a setter called during render, a store that notifies at once)
+        # collect in a fresh set and keep the fiber scheduled after the commit.
+        entry_dirty_slots = fiber.dirty_slots
+        fiber.dirty_slots = set()
         dirty_enclosing: set[Any] = set()
-        if fiber.dirty_slots and fiber.hook_enclosing_slots:
-            for sk in fiber.dirty_slots:
+        if entry_dirty_slots and fiber.hook_enclosing_slots:
+            for sk in entry_dirty_slots:
                 enc = fiber.hook_enclosing_slots.get(sk)
                 if enc:
                     dirty_enclosing.update(enc)
@@ -1671,6 +1905,7 @@ class DirectRenderContext:
             runtime=self,
             fiber=fiber,
             attempt=attempt,
+            dirty_slots=entry_dirty_slots,
             dirty_enclosing_slots=frozenset(dirty_enclosing) if dirty_enclosing else frozenset(),
         )
         scope = _DirectScopeCtx(
@@ -1702,42 +1937,55 @@ class DirectRenderContext:
                 meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
             else:
                 meta._func(scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
+            if slot_children is not None and not (
+                len(emitted) == 1 and isinstance(emitted[0], _NativeEmit)
+            ):
+                # Same diagnostic as Transactional Mode: the caller's children
+                # have no single native root to attach to.
+                raise RuntimeError("native container helpers must emit exactly one root UIElement")
         except Exception as exc:
             if frame.tentative_subscriptions:
                 for sub in frame.tentative_subscriptions:
-                    sub.deactivate_and_unsubscribe()
-                    attempt.mark_subscription_committed(sub)
+                    _call_collecting(sub.deactivate_and_unsubscribe, attempt.effect_errors)
             if prev_provider_values:
                 for prov, old_val in prev_provider_values.values():
                     prov.value = old_val
-            if is_initial:
+            # Keep the dirt this render consumed, and any that arrived while it ran.
+            entry_dirty_slots |= fiber.dirty_slots
+            fiber.dirty_slots = entry_dirty_slots
+            if self._mounting_root:
                 raise
-            fiber.dirty = False
-            fiber.pending_dirty_state = effective_dirty_state
+            if not is_initial:
+                # Stay dirty so the parent re-runs this call on its next render;
+                # do not retry within this flush.
+                fiber.dirty = True
+                fiber.pending_dirty_state = effective_dirty_state
+                self._dirty_fibers.discard(fiber)
             raise _BodyExecutionError(exc) from exc
 
         # If this fiber was invoked as an authored container (``with CBox(...):``),
         # attach the caller's slot_children onto the emitted root _NativeEmit.
-        if slot_children is not None and len(emitted) == 1 and isinstance(emitted[0], _NativeEmit):
-            emitted[0].children = slot_children
+        if slot_children is not None:
+            emitted[0].children = slot_children  # type: ignore[union-attr]
 
         # Body succeeded: commit staged hooks, slot locals, effects, handlers, and providers.
-        fiber.dirty = False
-        fiber.dirty_slots.clear()
         fiber.pending_dirty_state = None
+        if frame.staged_subscription_values:
+            for sub_entry, sub_value, sub_providers in frame.staged_subscription_values:
+                sub_entry.last_value = sub_value
+                if sub_providers:
+                    sub_entry.read_providers = sub_providers
+        effect_errors = attempt.effect_errors
         if frame.replaced_subscriptions:
             for old_sub in frame.replaced_subscriptions:
-                old_sub.deactivate_and_unsubscribe()
-        if frame.tentative_subscriptions:
-            for new_sub in frame.tentative_subscriptions:
-                attempt.mark_subscription_committed(new_sub)
+                _call_collecting(old_sub.deactivate_and_unsubscribe, effect_errors)
 
         if fiber.hooks:
             visited_hk = frame.visited_hook_keys
             if visited_hk is None:
                 for old_val in fiber.hooks.values():
                     if isinstance(old_val, _SubscriptionHook):
-                        old_val.deactivate_and_unsubscribe()
+                        _call_collecting(old_val.deactivate_and_unsubscribe, effect_errors)
                 fiber.hooks.clear()
                 fiber.hook_enclosing_slots.clear()
             elif len(visited_hk) != len(fiber.hooks) or not visited_hk.issuperset(fiber.hooks):
@@ -1746,11 +1994,26 @@ class DirectRenderContext:
                         old_val = fiber.hooks.pop(hk)
                         fiber.hook_enclosing_slots.pop(hk, None)
                         if isinstance(old_val, _SubscriptionHook):
-                            old_val.deactivate_and_unsubscribe()
+                            _call_collecting(old_val.deactivate_and_unsubscribe, effect_errors)
         if frame.staged_hooks:
             fiber.hooks.update(frame.staged_hooks)
         if frame.staged_hook_enclosing:
             fiber.hook_enclosing_slots.update(frame.staged_hook_enclosing)
+
+        if frame.tentative_subscriptions:
+            # A store that notified while being subscribed was fenced out: the
+            # entry was not committed yet. Re-read it now and render again if
+            # the value moved.
+            for new_sub in frame.tentative_subscriptions:
+                if not new_sub.active or fiber.hooks.get(new_sub.slot_key) is not new_sub:
+                    continue
+                try:
+                    current = new_sub.get()
+                except Exception as exc:
+                    effect_errors.append(exc)
+                    continue
+                if values_changed(new_sub.last_value, current):
+                    fiber.dirty_slots.add(new_sub.slot_key)
 
         if fiber.slot_locals:
             visited_slk = frame.visited_slot_local_keys
@@ -1779,18 +2042,17 @@ class DirectRenderContext:
             fiber.keyed_prev_values.update(frame.staged_keyed_prev_values)
 
         if fiber.effects:
+            # Retire removed effects. Each entry is removed and its cleanup
+            # cleared before the cleanup runs, so a raising cleanup runs once
+            # and is reported as an effect error.
             visited_ek = frame.visited_effect_keys
-            if visited_ek is None:
-                for old_eff in fiber.effects.values():
-                    if old_eff.cleanup is not None:
-                        old_eff.cleanup()
-                fiber.effects.clear()
-            else:
-                for ek in list(fiber.effects):
-                    if ek not in visited_ek:
-                        old_eff = fiber.effects.pop(ek)
-                        if old_eff.cleanup is not None:
-                            old_eff.cleanup()
+            for ek in list(fiber.effects):
+                if visited_ek is None or ek not in visited_ek:
+                    old_eff = fiber.effects.pop(ek)
+                    cleanup = old_eff.cleanup
+                    old_eff.cleanup = None
+                    if cleanup is not None:
+                        _call_collecting(cleanup, effect_errors)
         if frame.staged_effects:
             fiber.effects.update(frame.staged_effects)
             if any(e.needs_run for e in fiber.effects.values()):
@@ -1818,21 +2080,19 @@ class DirectRenderContext:
                 if visited_pk is None or pk not in visited_pk:
                     removed_prov = fiber.context_providers.pop(pk)
                     removed_prov.active = False
-                    for sub in list(removed_prov.subscribers):
-                        if not sub.unmounted:
-                            sub.dirty = True
-                            sub.dirty_slots.add(("_provider_dirty",))
-                            self._dirty_fibers.add(sub)
+                    self._mark_provider_subscribers(removed_prov)
                     removed_prov.subscribers.clear()
         if frame.staged_providers:
             fiber.context_providers.update(frame.staged_providers)
         if frame.staged_provider_updates:
             for updated_prov, _new_val in frame.staged_provider_updates:
-                for sub in list(updated_prov.subscribers):
-                    if not sub.unmounted:
-                        sub.dirty = True
-                        sub.dirty_slots.add(("_provider_dirty",))
-                        self._dirty_fibers.add(sub)
+                self._mark_provider_subscribers(updated_prov)
+
+        if fiber.dirty_slots:
+            # New dirt arrived during the body or the commit: render again.
+            self._schedule_dirty(fiber)
+        else:
+            fiber.dirty = False
 
         # Ultra-fast leaf path: single direct _NativeFiber child (e.g., row -> CQLabel)
         # avoids collecting/comparing two native entry lists on every prop-only update!
@@ -1868,21 +2128,42 @@ class DirectRenderContext:
                 self._sync_native_parent(fiber.parent_native)
                 return True
         elif not is_initial and fiber.parent_native is None and self._root_fiber is not None:
-            collected = self._collect_native_entries(self._root_fiber.child_fibers, None)
-            native_nodes = [
-                item for item, _ in collected if isinstance(item, MountedMountableNode)
-            ]
+            native_nodes = self._root_native_nodes(self._root_fiber)
             if len(native_nodes) != 1:
-                raise ValueError(
-                    f"DirectRenderContext requires exactly one root native widget; received {len(native_nodes)}"
+                raise _NativeFault(
+                    ValueError(
+                        "DirectRenderContext requires exactly one root native widget; "
+                        f"received {len(native_nodes)}"
+                    )
                 )
             next_root = native_nodes[0]
             if next_root is not self._root_mounted:
                 self._root_mounted = next_root
                 if self._on_root_replaced is not None:
-                    self._on_root_replaced(next_root)
+                    try:
+                        self._on_root_replaced(next_root)
+                    except Exception as exc:
+                        raise _NativeFault(exc) from exc
                 return True
         return structure_changed
+
+    def _mark_provider_subscribers(self, prov: _ContextProvider) -> None:
+        """Mark every fiber that read ``prov`` dirty after it changed or went away.
+
+        Besides the fiber-wide marker, the hook slots that read ``prov`` are
+        marked, so container scopes enclosing those reads re-run instead of
+        being retained.
+        """
+        for sub in list(prov.subscribers):
+            if sub.unmounted:
+                continue
+            slots = sub.dirty_slots
+            slots.add(_PROVIDER_DIRTY)
+            for hook_key, hook in sub.hooks.items():
+                if isinstance(hook, _SubscriptionHook) and prov in hook.read_providers:
+                    slots.add(hook_key)
+            sub.dirty = True
+            self._dirty_fibers.add(sub)
 
     def _reconcile_children(
         self,
@@ -1893,10 +2174,18 @@ class DirectRenderContext:
         attempt: _AttemptResourceLog,
         is_initial: bool,
     ) -> bool:
+        """Reconcile ``owner``'s children against ``emitted``.
+
+        Each child component is an isolation boundary: a matched child whose
+        body raises keeps its old UI, and a new child whose first render
+        raises is released and skipped. Both are recorded as body errors and
+        the remaining siblings still reconcile. Children created by this call
+        are committed when they are published into ``owner.child_fibers``; if
+        anything else escapes before that, they are released before it
+        propagates.
+        """
         old_children = owner.child_fibers
-        next_depth = owner.depth + 1 if isinstance(owner, _ComponentFiber) else (
-            owner.depth if isinstance(owner, _GroupFiber) else 1
-        )
+        next_depth = owner.depth + 1 if isinstance(owner, _ComponentFiber) else owner.depth
 
         # Ultra-fast path: single-child match (e.g., leaf row -> CQLabel).
         if len(emitted) == 1 and len(old_children) == 1:
@@ -1928,7 +2217,7 @@ class DirectRenderContext:
                 sel_changed = existing.mount_selectors != item.mount_selectors
                 existing.mount_selectors = item.mount_selectors
                 existing.providers = item.providers
-                child_struct = self._update_component_fiber(existing, item, attempt=attempt)
+                child_struct = self._update_child_component(existing, item, attempt=attempt)
                 changed = child_struct or sel_changed
                 if changed and isinstance(owner, _NativeFiber):
                     self._sync_native_parent(owner)
@@ -1958,19 +2247,25 @@ class DirectRenderContext:
         if not old_children:
             new_children: list[_ChildFiber] = []
             by_key: dict[tuple[Any, KeyPath], _ChildFiber] = {}
-            for item in emitted:
-                if isinstance(item, _RetainEmit):
-                    continue
-                ch = self._mount_emitted_item(
-                    item,
-                    depth=next_depth,
-                    owner_path=owner.full_path,
-                    parent_native=parent_native,
-                    attempt=attempt,
-                    is_initial=is_initial,
-                )
-                new_children.append(ch)
-                by_key[(ch.slot_id, ch.key_path)] = ch
+            try:
+                for item in emitted:
+                    if isinstance(item, _RetainEmit):
+                        continue
+                    ch = self._mount_child(
+                        item,
+                        depth=next_depth,
+                        owner_path=owner.full_path,
+                        parent_native=parent_native,
+                        attempt=attempt,
+                        is_initial=is_initial,
+                    )
+                    if ch is None:
+                        continue
+                    new_children.append(ch)
+                    by_key[(ch.slot_id, ch.key_path)] = ch
+            except BaseException:
+                self._discard_children(new_children, attempt)
+                raise
             owner.child_fibers = new_children
             owner.child_by_key = by_key
             if isinstance(owner, _NativeFiber) and new_children:
@@ -1982,85 +2277,138 @@ class DirectRenderContext:
         reused: set[int] = set()
         next_children: list[_ChildFiber] = []
         next_by_key: dict[tuple[Any, KeyPath], _ChildFiber] = {}
+        created: list[_ChildFiber] = []
         structure_changed = len(emitted) != len(old_children)
 
-        for idx, item in enumerate(emitted):
-            key = (item.slot_id, item.key_path)
-            matched = old_map.get(key)
-            if isinstance(item, _RetainEmit):
-                if matched is None:
+        try:
+            for idx, item in enumerate(emitted):
+                key = (item.slot_id, item.key_path)
+                matched = old_map.get(key)
+                if isinstance(item, _RetainEmit):
+                    if matched is None:
+                        continue
+                    reused.add(id(matched))
+                    if not structure_changed and old_children[idx] is not matched:
+                        structure_changed = True
+                    self._reassert_fiber_value_props(matched)
+                    next_children.append(matched)
+                    next_by_key[key] = matched
                     continue
-                reused.add(id(matched))
-                if not structure_changed and old_children[idx] is not matched:
-                    structure_changed = True
-                self._reassert_fiber_value_props(matched)
-                next_children.append(matched)
-                next_by_key[key] = matched
-                continue
 
-            if matched is not None and id(matched) not in reused and _compatible_fiber(matched, item):
-                reused.add(id(matched))
-                if not structure_changed and old_children[idx] is not matched:
+                if matched is not None and id(matched) not in reused and _compatible_fiber(matched, item):
+                    reused.add(id(matched))
+                    if not structure_changed and old_children[idx] is not matched:
+                        structure_changed = True
+                    if isinstance(item, _ComponentEmit):
+                        assert isinstance(matched, _ComponentFiber)
+                        if matched.mount_selectors != item.mount_selectors:
+                            structure_changed = True
+                            matched.mount_selectors = item.mount_selectors
+                        matched.providers = item.providers
+                        if self._update_child_component(matched, item, attempt=attempt):
+                            structure_changed = True
+                    elif isinstance(item, _NativeEmit):
+                        assert isinstance(matched, _NativeFiber)
+                        if matched.mount_selectors != item.mount_selectors:
+                            structure_changed = True
+                            matched.mount_selectors = item.mount_selectors
+                        if self._update_native_fiber(matched, item, attempt=attempt):
+                            structure_changed = True
+                    elif isinstance(item, _GroupEmit):
+                        assert isinstance(matched, _GroupFiber)
+                        if matched.mount_selectors != item.mount_selectors:
+                            structure_changed = True
+                            matched.mount_selectors = item.mount_selectors
+                        if self._reconcile_children(
+                            matched,
+                            item.children,
+                            parent_native=parent_native,
+                            attempt=attempt,
+                            is_initial=False,
+                        ):
+                            structure_changed = True
+                        matched.subtree_has_value_props = _any_child_has_value_props(matched.child_fibers)
+                    else:
+                        assert isinstance(item, _MountAdvertEmit) and isinstance(matched, _AdvertFiber)
+                        if matched.advertisement != item.advertisement:
+                            structure_changed = True
+                            matched.advertisement = item.advertisement
+                    next_children.append(matched)
+                    next_by_key[key] = matched
+                else:
                     structure_changed = True
-                if isinstance(item, _ComponentEmit):
-                    assert isinstance(matched, _ComponentFiber)
-                    if matched.mount_selectors != item.mount_selectors:
-                        structure_changed = True
-                        matched.mount_selectors = item.mount_selectors
-                    matched.providers = item.providers
-                    if self._update_component_fiber(matched, item, attempt=attempt):
-                        structure_changed = True
-                elif isinstance(item, _NativeEmit):
-                    assert isinstance(matched, _NativeFiber)
-                    if matched.mount_selectors != item.mount_selectors:
-                        structure_changed = True
-                        matched.mount_selectors = item.mount_selectors
-                    if self._update_native_fiber(matched, item, attempt=attempt):
-                        structure_changed = True
-                elif isinstance(item, _GroupEmit):
-                    assert isinstance(matched, _GroupFiber)
-                    if matched.mount_selectors != item.mount_selectors:
-                        structure_changed = True
-                        matched.mount_selectors = item.mount_selectors
-                    if self._reconcile_children(
-                        matched,
-                        item.children,
+                    ch = self._mount_child(
+                        item,
+                        depth=next_depth,
+                        owner_path=owner.full_path,
                         parent_native=parent_native,
                         attempt=attempt,
                         is_initial=False,
-                    ):
-                        structure_changed = True
-                    matched.subtree_has_value_props = _any_child_has_value_props(matched.child_fibers)
-                else:
-                    assert isinstance(item, _MountAdvertEmit) and isinstance(matched, _AdvertFiber)
-                    if matched.advertisement != item.advertisement:
-                        structure_changed = True
-                        matched.advertisement = item.advertisement
-                next_children.append(matched)
-                next_by_key[key] = matched
-            else:
-                structure_changed = True
-                ch = self._mount_emitted_item(
-                    item,
-                    depth=next_depth,
-                    owner_path=owner.full_path,
-                    parent_native=parent_native,
-                    attempt=attempt,
-                    is_initial=False,
-                )
-                next_children.append(ch)
-                next_by_key[key] = ch
+                    )
+                    if ch is None:
+                        continue
+                    created.append(ch)
+                    next_children.append(ch)
+                    next_by_key[key] = ch
 
-        for ch in old_children:
-            if id(ch) not in reused:
-                structure_changed = True
-                self._unmount_child_fiber(ch)
+            # Remove dropped children before publishing, so a fault part way
+            # through leaves each one either still owned by ``owner`` or gone.
+            for ch in old_children:
+                if id(ch) not in reused:
+                    structure_changed = True
+                    self._unmount_child_fiber(ch, attempt, parent_native)
+        except BaseException:
+            self._discard_children(created, attempt)
+            raise
 
         owner.child_fibers = next_children
         owner.child_by_key = next_by_key
         if isinstance(owner, _NativeFiber) and structure_changed:
             self._sync_native_parent(owner)
         return structure_changed
+
+    def _mount_child(
+        self,
+        item: _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit,
+        *,
+        depth: int,
+        owner_path: tuple[Any, ...],
+        parent_native: _NativeFiber | None,
+        attempt: _AttemptResourceLog,
+        is_initial: bool,
+    ) -> _ChildFiber | None:
+        """Mount a new child; ``None`` when its first render raised (recorded as a body error)."""
+        try:
+            return self._mount_emitted_item(
+                item,
+                depth=depth,
+                owner_path=owner_path,
+                parent_native=parent_native,
+                attempt=attempt,
+                is_initial=is_initial,
+            )
+        except _BodyExecutionError as wrapped:
+            attempt.body_errors.append(wrapped.original)
+            return None
+
+    def _update_child_component(
+        self,
+        fiber: _ComponentFiber,
+        item: _ComponentEmit,
+        *,
+        attempt: _AttemptResourceLog,
+    ) -> bool:
+        """Update a matched child; a body error keeps it as is and is recorded."""
+        try:
+            return self._update_component_fiber(fiber, item, attempt=attempt)
+        except _BodyExecutionError as wrapped:
+            attempt.body_errors.append(wrapped.original)
+            return False
+
+    def _discard_children(self, children: list[_ChildFiber], attempt: _AttemptResourceLog) -> None:
+        """Release children created by a pass that is unwinding."""
+        for ch in reversed(children):
+            attempt.teardown_errors.extend(self._release_fiber(ch))
 
     def _mount_emitted_item(
         self,
@@ -2072,6 +2420,11 @@ class DirectRenderContext:
         attempt: _AttemptResourceLog,
         is_initial: bool,
     ) -> _ChildFiber:
+        """Create the fiber (and native nodes) for ``item``.
+
+        On failure everything created here is released before the error
+        propagates; the caller owns the result only once it returns.
+        """
         child_path = (owner_path, item.slot_id, item.key_path)
         if isinstance(item, _ComponentEmit):
             cf = _ComponentFiber(
@@ -2087,13 +2440,17 @@ class DirectRenderContext:
                 is_classmethod_owner=item.is_classmethod_owner,
                 full_path=child_path,
             )
-            self._render_component_fiber(
-                cf,
-                dirty_state=_EMPTY_DIRTY_STATE,
-                attempt=attempt,
-                is_initial=True,
-                slot_children=item.slot_children,
-            )
+            try:
+                self._render_component_fiber(
+                    cf,
+                    dirty_state=_EMPTY_DIRTY_STATE,
+                    attempt=attempt,
+                    is_initial=True,
+                    slot_children=item.slot_children,
+                )
+            except BaseException:
+                attempt.teardown_errors.extend(self._release_fiber(cf))
+                raise
             return cf
 
         if isinstance(item, _GroupEmit):
@@ -2126,16 +2483,19 @@ class DirectRenderContext:
         slot_id = child_path
         parent_obj = None if parent_native is None else parent_native.mounted.mountable
         mp = self._resolve_mount_point_for_create(parent_native, item.kind, item.mount_selectors)
-        mounted = self.engine.direct_create_node(
-            item.kind,
-            item.props,
-            slot_id=slot_id,
-            call_site_id=item.call_site_id,
-            parent=parent_obj,
-            mount_point=mp,
-            fire_on_mount=False,
-        )
-        attempt.record_node(mounted)
+        try:
+            mounted = self.engine.direct_create_node(
+                item.kind,
+                item.props,
+                slot_id=slot_id,
+                call_site_id=item.call_site_id,
+                parent=parent_obj,
+                mount_point=mp,
+                fire_on_mount=False,
+            )
+        except Exception as exc:
+            raise _NativeFault(exc) from exc
+        self._unfired_nodes[id(mounted)] = mounted
         has_vp = self._node_has_value_props(mounted)
         nf = _NativeFiber(
             slot_id=item.slot_id,
@@ -2144,21 +2504,25 @@ class DirectRenderContext:
             mounted=mounted,
             mount_selectors=item.mount_selectors,
             parent_native=parent_native,
+            depth=depth,
             full_path=child_path,
             has_value_props=has_vp,
             subtree_has_value_props=has_vp,
         )
-        if item.children:
-            self._reconcile_children(
-                nf,
-                item.children,
-                parent_native=nf,
-                attempt=attempt,
-                is_initial=is_initial,
-            )
-            nf.subtree_has_value_props = has_vp or _any_child_has_value_props(nf.child_fibers)
-        attempt.mark_node_installed(mounted)
-        self.engine.direct_fire_on_mount(mounted)
+        try:
+            if item.children:
+                self._reconcile_children(
+                    nf,
+                    item.children,
+                    parent_native=nf,
+                    attempt=attempt,
+                    is_initial=is_initial,
+                )
+                nf.subtree_has_value_props = has_vp or _any_child_has_value_props(nf.child_fibers)
+            self._fire_on_mount(mounted)
+        except BaseException:
+            attempt.teardown_errors.extend(self._release_fiber(nf))
+            raise
         return nf
 
     def _update_component_fiber(
@@ -2178,22 +2542,18 @@ class DirectRenderContext:
         ):
             self._reassert_fiber_value_props(fiber)
             return False
-        prev_args = fiber.args
-        prev_kwargs = fiber.kwargs
+        # The new arguments are kept even if the body raises: the fiber stays
+        # dirty with its pending dirt, so its next render (from the parent or
+        # its own invalidation) uses them.
         fiber.args = item.args
         fiber.kwargs = item.kwargs
-        try:
-            return self._render_component_fiber(
-                fiber,
-                dirty_state=item.dirty_state if item.dirty_state is not None else _EMPTY_DIRTY_STATE,
-                attempt=attempt,
-                is_initial=False,
-                slot_children=item.slot_children,
-            )
-        except _BodyExecutionError:
-            fiber.args = prev_args
-            fiber.kwargs = prev_kwargs
-            raise
+        return self._render_component_fiber(
+            fiber,
+            dirty_state=item.dirty_state if item.dirty_state is not None else _EMPTY_DIRTY_STATE,
+            attempt=attempt,
+            is_initial=False,
+            slot_children=item.slot_children,
+        )
 
     def _update_native_fiber(
         self,
@@ -2202,20 +2562,25 @@ class DirectRenderContext:
         *,
         attempt: _AttemptResourceLog,
     ) -> bool:
-        needs_remount = self.engine.direct_patch_props(nf.mounted, item.kind, item.props)
+        try:
+            needs_remount = self.engine.direct_patch_props(nf.mounted, item.kind, item.props)
+        except Exception as exc:
+            raise _NativeFault(exc) from exc
         if needs_remount:
             nf.kind = item.kind
             parent_nf = nf.parent_native
             parent_obj = None if parent_nf is None else parent_nf.mounted.mountable
             eff_sel = item.mount_selectors if item.mount_selectors is not None else nf.mount_selectors
             mp = self._resolve_mount_point_for_create(parent_nf, item.kind, eff_sel)
+            old_mountable = nf.mounted.mountable
 
             def after_swap(replaced_node: MountedMountableNode) -> None:
+                if nf.child_fibers:
+                    # The engine disposed the old container's native subtree.
+                    # Keep every descendant fiber, so component hooks and state
+                    # survive, and re-create only the native objects.
+                    self._recreate_native_children(nf, old_mountable)
                 if item.children or nf.child_fibers:
-                    for ch in nf.child_fibers:
-                        self._unmount_fiber_subscriptions_and_effects(ch)
-                    nf.child_fibers = []
-                    nf.child_by_key = {}
                     self._reconcile_children(
                         nf, item.children, parent_native=nf, attempt=attempt, is_initial=False
                     )
@@ -2224,16 +2589,24 @@ class DirectRenderContext:
                 else:
                     self._root_mounted = replaced_node
                     if self._on_root_replaced is not None:
-                        self._on_root_replaced(replaced_node)
+                        try:
+                            self._on_root_replaced(replaced_node)
+                        except Exception as exc:
+                            raise _NativeFault(exc) from exc
 
-            self.engine.direct_remount_node(
-                nf.mounted,
-                item.kind,
-                item.props,
-                parent=parent_obj,
-                mount_point=mp,
-                after_swap=after_swap,
-            )
+            try:
+                self.engine.direct_remount_node(
+                    nf.mounted,
+                    item.kind,
+                    item.props,
+                    parent=parent_obj,
+                    mount_point=mp,
+                    after_swap=after_swap,
+                )
+            except _NativeFault:
+                raise
+            except Exception as exc:
+                raise _NativeFault(exc) from exc
             nf.has_value_props = self._node_has_value_props(nf.mounted)
             nf.subtree_has_value_props = nf.has_value_props or _any_child_has_value_props(nf.child_fibers)
             return True
@@ -2249,6 +2622,63 @@ class DirectRenderContext:
             )
         nf.subtree_has_value_props = nf.has_value_props or _any_child_has_value_props(nf.child_fibers)
         return False
+
+    def _recreate_native_children(self, owner: _NativeFiber, old_owner_obj: object) -> None:
+        """Re-create the native objects of ``owner``'s descendants under its new object."""
+        self._recreate_natives(owner.child_fibers, owner, old_owner_obj)
+        self._sync_native_parent(owner)
+
+    def _recreate_natives(
+        self,
+        fibers: list[_ChildFiber],
+        parent_native: _NativeFiber,
+        old_parent_obj: object,
+    ) -> None:
+        for ch in fibers:
+            if isinstance(ch, _NativeFiber):
+                old_node = ch.mounted
+                old_obj = old_node.mountable
+                # Re-create from the node's effective props. A ``master`` that was
+                # implied by the old parent (Tk) is implied again by the new one.
+                props = {
+                    name: value
+                    for name, value in old_node.effective_props.items()
+                    if not (name == "master" and value is old_parent_obj)
+                }
+                mp = self._resolve_mount_point_for_create(parent_native, ch.kind, ch.mount_selectors)
+                try:
+                    ch.mounted = self.engine.direct_create_node(
+                        ch.kind,
+                        props,
+                        slot_id=old_node.key.slot_id,
+                        call_site_id=old_node.key.call_site_id,
+                        parent=parent_native.mounted.mountable,
+                        mount_point=mp,
+                        fire_on_mount=False,
+                    )
+                except Exception as exc:
+                    raise _NativeFault(exc) from exc
+                self._unfired_nodes[id(ch.mounted)] = ch.mounted
+                # Built from the effective props so the widget looks the same,
+                # but only the props the author declared stay declared: a value
+                # prop the author has since omitted must not be reasserted.
+                declared = old_node.element.props
+                new_element = ch.mounted.element
+                ch.mounted.element = replace(
+                    new_element,
+                    props={
+                        name: value
+                        for name, value in new_element.props.items()
+                        if name in declared or (name == "master" and name not in props)
+                    },
+                )
+                ch.has_value_props = self._node_has_value_props(ch.mounted)
+                if ch.child_fibers:
+                    self._recreate_natives(ch.child_fibers, ch, old_obj)
+                    self._sync_native_parent(ch)
+                self._fire_on_mount(ch.mounted)
+            elif isinstance(ch, (_ComponentFiber, _GroupFiber)):
+                self._recreate_natives(ch.child_fibers, parent_native, old_parent_obj)
 
     def _resolve_mount_point_for_create(
         self,
@@ -2300,7 +2730,10 @@ class DirectRenderContext:
 
     def _sync_native_parent(self, parent_nf: _NativeFiber) -> None:
         entries = self._collect_native_entries(parent_nf.child_fibers, None)
-        self.engine.direct_sync_children(parent_nf.mounted, entries)
+        try:
+            self.engine.direct_sync_children(parent_nf.mounted, entries)
+        except Exception as exc:
+            raise _NativeFault(exc) from exc
 
     def _node_has_value_props(self, node: MountedMountableNode) -> bool:
         spec = node.spec
@@ -2319,7 +2752,10 @@ class DirectRenderContext:
             if not fiber.subtree_has_value_props:
                 return
             if fiber.has_value_props:
-                self.engine.reassert_value_props(fiber.mounted.mountable)
+                try:
+                    self.engine.reassert_value_props(fiber.mounted.mountable)
+                except Exception as exc:
+                    raise _NativeFault(exc) from exc
             for ch in fiber.child_fibers:
                 self._reassert_fiber_value_props(ch)
         elif isinstance(fiber, (_ComponentFiber, _GroupFiber)):
@@ -2328,14 +2764,95 @@ class DirectRenderContext:
             for ch in fiber.child_fibers:
                 self._reassert_fiber_value_props(ch)
 
-    def _unmount_child_fiber(self, ch: _ChildFiber) -> None:
-        self._unmount_fiber_subscriptions_and_effects(ch)
-        if isinstance(ch, _NativeFiber):
-            self.engine.unmount(ch.mounted)
-        elif isinstance(ch, (_ComponentFiber, _GroupFiber)):
-            for item, _ in self._collect_native_entries(ch.child_fibers, None):
-                if isinstance(item, MountedMountableNode):
-                    self.engine.unmount(item)
+    def _unmount_child_fiber(
+        self,
+        ch: _ChildFiber,
+        attempt: _AttemptResourceLog,
+        parent_native: _NativeFiber | None,
+    ) -> None:
+        """Remove a published child during reconciliation.
+
+        Cleanup errors are effect errors; an error from the native unmount is
+        a native fault.
+
+        The child's native nodes are detached from their parent node's
+        ``child_nodes`` before they are released. The parent is resynced only
+        after every dropped child is gone, so without this a fault part way
+        through would let the root teardown reach an already released node
+        through the parent and release it again. A node whose release raised
+        before it completed is still live and still owned by its fiber, so the
+        teardown releases it through ``_live_native_roots`` instead.
+        """
+        attempt.effect_errors.extend(self._unmount_fiber_subscriptions_and_effects(ch))
+        roots = self._live_native_roots([ch])
+        if parent_native is not None and roots:
+            parent_node = parent_native.mounted
+            dropped = {id(node) for node in roots}
+            parent_node.child_nodes = [n for n in parent_node.child_nodes if id(n) not in dropped]
+        for node in roots:
+            try:
+                self._release_native(node)
+            except Exception as exc:
+                raise _NativeFault(exc) from exc
+
+    def _release_fiber(self, fiber: _ChildFiber) -> list[Exception]:
+        """Tear down ``fiber``'s subtree (fibers and live native nodes); return the errors."""
+        errors = self._unmount_fiber_subscriptions_and_effects(fiber)
+        for node in self._live_native_roots([fiber]):
+            try:
+                self._release_native(node)
+            except Exception as exc:
+                errors.append(exc)
+        return errors
+
+    def _fire_on_mount(self, node: MountedMountableNode) -> None:
+        try:
+            self.engine.direct_fire_on_mount(node)
+        except Exception as exc:
+            raise _NativeFault(exc) from exc
+        self._unfired_nodes.pop(id(node), None)
+
+    def _release_native(self, node: MountedMountableNode) -> None:
+        """Release ``node`` and its subtree; skip its ``on_unmount`` if its ``on_mount`` never fired."""
+        if self._unfired_nodes.get(id(node)) is node:
+            del self._unfired_nodes[id(node)]
+            self.engine.direct_release_unmounted(node)
+        else:
+            self.engine.unmount(node)
+
+    def _live_native_roots(self, fibers: list[_ChildFiber]) -> list[MountedMountableNode]:
+        """Return the topmost live native nodes owned by ``fibers``' subtrees.
+
+        A node attached under a node already returned is covered by its
+        ``engine.unmount``. A node the native tree does not reach (published but
+        not yet synced into its parent when a pass failed) is returned on its
+        own. Nodes the engine has already released are skipped, so each node
+        is released exactly once.
+        """
+        roots: list[MountedMountableNode] = []
+        covered: set[int] = set()
+        is_live = self.engine.direct_is_live
+
+        def cover(node: MountedMountableNode) -> None:
+            stack = [node]
+            while stack:
+                current = stack.pop()
+                covered.add(id(current))
+                stack.extend(current.child_nodes)
+
+        def walk(children: list[_ChildFiber]) -> None:
+            for ch in children:
+                if isinstance(ch, _NativeFiber):
+                    node = ch.mounted
+                    if id(node) not in covered and is_live(node):
+                        roots.append(node)
+                        cover(node)
+                    walk(ch.child_fibers)
+                elif isinstance(ch, (_ComponentFiber, _GroupFiber)):
+                    walk(ch.child_fibers)
+
+        walk(fibers)
+        return roots
 
     def _unmount_fiber_subscriptions_and_effects(self, node: _ChildFiber) -> list[Exception]:
         errors: list[Exception] = []
@@ -2352,19 +2869,13 @@ class DirectRenderContext:
             node.context_providers.clear()
             for eff in node.effects.values():
                 if eff.cleanup is not None:
-                    try:
-                        eff.cleanup()
-                    except Exception as exc:
-                        errors.append(exc)
-                    finally:
-                        eff.cleanup = None
+                    cleanup = eff.cleanup
+                    eff.cleanup = None
+                    _call_collecting(cleanup, errors)
             node.effects.clear()
             for val in node.hooks.values():
                 if isinstance(val, _SubscriptionHook):
-                    try:
-                        val.deactivate_and_unsubscribe()
-                    except Exception as exc:
-                        errors.append(exc)
+                    _call_collecting(val.deactivate_and_unsubscribe, errors)
             node.hooks.clear()
             node.slot_locals.clear()
             node.event_handlers.clear()
@@ -2387,23 +2898,26 @@ class DirectRenderContext:
                         continue
                     eff.needs_run = False
                     if eff.cleanup is not None:
-                        try:
-                            eff.cleanup()
-                        except Exception as exc:
-                            errors.append(exc)
-                        finally:
-                            eff.cleanup = None
+                        cleanup = eff.cleanup
+                        eff.cleanup = None
+                        _call_collecting(cleanup, errors)
+                    eff.has_run = True
+                    eff.ran_deps = eff.deps
                     try:
                         cleanup = eff.effect_fn()
                         eff.cleanup = cleanup if callable(cleanup) else None
                     except Exception as exc:
                         errors.append(exc)
         if not collect_errors:
-            if len(errors) == 1:
-                raise errors[0]
-            if errors:
-                raise ExceptionGroup("direct effect errors", errors)
+            _raise_collected(errors, "direct effect errors")
         return errors
+
+
+def _call_collecting(fn: Callable[[], Any], errors: list[Exception]) -> None:
+    try:
+        fn()
+    except Exception as exc:
+        errors.append(exc)
 
 
 class _BodyExecutionError(Exception):

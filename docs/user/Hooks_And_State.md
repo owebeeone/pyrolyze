@@ -149,9 +149,8 @@ These rules describe Transactional Mode. Direct Mode differs:
 - A failure while native widgets are being changed retires the root. The
   original error is raised and later updates are ignored, so the application
   needs a new root.
-- An effect that raises during an update can currently retire the root as
-  well. This is a known issue. Until it is fixed, catch and report errors
-  inside effects that might fail.
+- An effect or effect cleanup that raises does not retire the root. Its error
+  is raised after the flush, and the root keeps rendering.
 
 See [Runtime_Modes.md](Runtime_Modes.md).
 

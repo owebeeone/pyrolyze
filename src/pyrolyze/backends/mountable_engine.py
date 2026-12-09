@@ -226,6 +226,28 @@ class MountableEngine:
             self._dispose_deferred(self._deferred_disposals.pop())
 
     @contextmanager
+    def direct_collect_lifecycle_errors(self, errors: list[Exception]) -> Iterator[None]:
+        """Collect ``on_mount``/``on_unmount`` handler errors into ``errors`` instead of raising.
+
+        Direct Mode reports a raising lifecycle handler like a raising effect:
+        the native operation it came from completed, so it must not be mistaken
+        for a native fault. Operations inside the scope still raise every other
+        error. Inside an enclosing collector, handler errors go to that one.
+        """
+        if self._handler_errors is not None:
+            yield
+            return
+        self._handler_errors = errors
+        try:
+            yield
+        finally:
+            self._handler_errors = None
+
+    def direct_is_live(self, node: MountedMountableNode) -> bool:
+        """Return True while ``node`` holds a native object this engine has not released."""
+        return self._event_nodes.get(id(node.mountable)) is node
+
+    @contextmanager
     def _operation_scope(self) -> Iterator[None]:
         """Backend-overridable scope wrapping Direct Mode native operations."""
         yield
@@ -394,11 +416,20 @@ class MountableEngine:
         mount_point: MountPointSpec | None = None,
         after_swap: Callable[[MountedMountableNode], None] | None = None,
     ) -> MountedMountableNode:
-        """Replace ``node``'s native object in place with deferred disposal of the old object."""
+        """Replace ``node``'s native object in place with deferred disposal of the old object.
+
+        Lifecycle stays paired per native object on failure:
+
+        - The replacement is built before the old subtree's ``on_unmount``
+          handlers run, so a replacement that cannot be built leaves the old
+          subtree untouched and still owned by ``node``.
+        - The replacement's ``on_mount`` is held until ``after_swap`` has
+          run; if ``after_swap`` raises, it fires before the error propagates,
+          so a later teardown's ``on_unmount`` has a matching ``on_mount``.
+        """
         with self._operation_scope(), self._collecting_handler_errors():
             self._deferred_disposals.append([])
             try:
-                self._unmount_node_subtree(node)
                 hold = _MountHandlerHold()
                 self._mount_handler_hold = hold
                 remount_props: Mapping[str, Any] = next_props
@@ -420,15 +451,30 @@ class MountableEngine:
                     )
                 finally:
                     self._mount_handler_hold = None
+                self._unmount_node_subtree(node)
                 self._replace_node_mountable(node, replacement)
-                if after_swap is not None:
-                    after_swap(node)
                 pending = hold.pending
-                if pending is not None:
-                    self._call_on_mount(pending.spec, pending.effective_props, pending.mountable)
+                try:
+                    if after_swap is not None:
+                        after_swap(node)
+                finally:
+                    if pending is not None:
+                        self._call_on_mount(pending.spec, pending.effective_props, pending.mountable)
                 return node
             finally:
                 self._dispose_deferred(self._deferred_disposals.pop())
+
+    def direct_release_unmounted(self, node: MountedMountableNode) -> None:
+        """Release ``node`` whose ``on_mount`` never fired.
+
+        Its own ``on_unmount`` does not run; the subtrees attached under it
+        (whose ``on_mount`` handlers did fire) unmount as usual. Then the whole
+        subtree is disposed.
+        """
+        with self._operation_scope(), self._collecting_handler_errors():
+            for child in node.child_nodes:
+                self._unmount_node_subtree(child)
+            self._dispose_node_subtree(node)
 
     def direct_sync_children(
         self,

@@ -50,6 +50,12 @@ context:
 Code that builds a `RenderContext` itself always runs Transactional Mode,
 whatever the setting. Use `mount_root` if you want the mode to be selectable.
 
+The DearPyGui root applies updates posted from other threads (store
+notifications, setters called by workers) on the render thread, before a
+frame. In both modes, run the frame loop with `root.host.run()`, or call
+`root.host.run_frame_callbacks()` once per frame if you drive the loop
+yourself. With `dearpygui.start_dearpygui()` those updates are never applied.
+
 ```python
 #@pyrolyze
 from pyrolyze.api import pyrolyze, use_state
@@ -84,7 +90,14 @@ with a backend `MountableEngine`:
 - `DirectRenderContext(engine=..., app_context_store=..., on_root_replaced=...)`
 - `mount(component, *args, **kwargs)` takes the component itself, not a
   callback, and returns the mounted root node. The component must produce
-  exactly one root native widget.
+  exactly one root native widget. A context mounts once: `mount()` on a
+  context that is already mounted, unmounted or retired raises
+  `RuntimeError`. If `mount()` fails, everything it created is released and
+  the context is closed.
+- `retired` is true once the tree has been torn down, and `retired_on_fault`
+  once a native fault retired it. `set_on_retired(callback)` registers a
+  callback run after a native fault retires the root; `mount_root` uses it to
+  close the host.
 - `run_pending_invalidations()`, `set_flush_poster(post)`, `unmount()` and
   `close_app_contexts()` work as on `RenderContext`.
 - There is no `committed_ui()`. Direct Mode patches widgets as it renders, so
@@ -96,10 +109,11 @@ with a backend `MountableEngine`:
 | --- | --- | --- |
 | Native widgets | Reconciled after the flush from the committed UI | Patched during the flush as each component renders |
 | When effects run | During the flush, before native widgets are reconciled. On an update, an effect sees the previous widgets. | After all dirty components have rendered and patched their widgets. An effect sees the updated widgets. |
-| A component body raises during an update | The render rolls back. The old UI stays, and the component runs again on its next invalidation. Other components in the flush still render. | The component's hooks, children and widgets stay as they were. It keeps its pending changes and runs again on its next invalidation. Other components in the flush still render. |
-| A failure while native widgets are being changed | The root is disabled. Later renders raise `RuntimeError("render completion is not ready for reuse")`. | The root is retired. The original error is raised, and later updates are ignored. Create a new root. |
+| A component body raises during an update | The render rolls back. The old UI stays, and the component runs again on its next invalidation. Other components in the flush still render. | The component's hooks, children and widgets stay as they were. It keeps its pending changes and runs again on its next invalidation or when its parent renders. Its siblings and every other component in the flush still render. A new component whose first render raises is left out until it renders cleanly. |
+| A failure while native widgets are being changed | The root is disabled. Later renders raise `RuntimeError("render completion is not ready for reuse")`. | The root is retired: its tree is torn down and `mount_root` closes the host. Every error from the flush is raised (several as an `ExceptionGroup`), and later updates are ignored. Create a new root. |
 | `use_state` setter called off the render thread | Not marshalled. Post the call yourself. | A setter from `use_state` called directly in a component body is posted to the render thread. Setters created inside custom hooks are not. |
-| `unmount()` then `mount()` | The root becomes live again | Not supported. Create a new `DirectRenderContext`. |
+| An effect, effect cleanup or `on_mount`/`on_unmount` handler raises | The error is raised from the flush | The error is raised after the flush. The root stays usable. |
+| `unmount()` then `mount()` | The root becomes live again | `mount()` raises `RuntimeError`. Create a new `DirectRenderContext`. |
 | Tracing (`PYROLYZE_TRACE`) | `flush`, `reconcile` and other channels | No trace records yet |
 
 Hook identity, keyed loops, slotted helper caching, context overrides, mount
@@ -107,11 +121,6 @@ points and controlled widgets behave the same in both modes.
 
 ## Known issues in Direct Mode
 
-- An effect that raises during an update can retire the root, so later updates
-  are ignored. Until this is fixed, keep effects from raising, or catch and
-  report errors inside the effect.
-- `mount()` on a `DirectRenderContext` after `unmount()` returns normally but
-  leaves the context closed. Create a new context instead.
 - `current_generation_id()` is not available on the slot runtime context in
   Direct Mode.
 
