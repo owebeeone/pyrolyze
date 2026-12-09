@@ -66,6 +66,9 @@ class LazyLibraryCatalog(Mapping[str, UiWidgetSpec]):
         return kind in self._entries
 
     def __getitem__(self, kind: str) -> UiWidgetSpec:
+        spec = self._specs.get(kind)
+        if spec is not None:
+            return spec
         with self._lock:
             entry = self._entries[kind]
             self._load_group(entry.module_name, entry.public_name)

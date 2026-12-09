@@ -62,6 +62,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         )
         self._slots_by_id: dict[Any, Any] = {}
         self._field_only_completion = None
+        self._has_mount_advertisements = False
         self._owner_slot_state_mgr = owner_slot_state_mgr
         self._mounted_callback: Callable[[], None] | None = None
         # Set by unmount() on a root; cleared by the next mount().
@@ -247,6 +248,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return True
 
     def run_pending_invalidations(self) -> None:
+        self._drain_pending_invalidations(posted=False)
+
+    def _drain_pending_invalidations(self, *, posted: bool) -> None:
         scheduler_root = self._scheduler_root_state_mgr
         scheduler = scheduler_root._scheduler
         if scheduler_root._flush_running:
@@ -257,9 +261,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 "start",
                 queued=tuple(boundary._debug_boundary_id() for boundary in scheduler.queue),
             )
+        completion = _require_completion(scheduler_root)
         scheduler_root._render_thread_id = get_ident()
         scheduler_root._flush_posted = False
         scheduler_root._flush_running = True
+        failures: list[Exception] = []
+        failed_revisions: dict[int, tuple[Any, int]] = {}
+        retries: dict[int, Any] = {}
+        reusable = True
+        published = False
         try:
             while True:
                 boundary = scheduler.pop_next()
@@ -267,15 +277,58 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     break
                 if not boundary._is_installed_boundary():
                     continue
-                # A boundary that raises is not re-queued: it keeps its dirty
-                # marks and reruns on its next invalidation, so a component
-                # that keeps failing cannot turn the flush into a busy loop.
-                boundary._run_boundary()
+                revision = boundary._requested_revision
+                identity = id(boundary)
+                failed = failed_revisions.get(identity)
+                if failed is not None:
+                    if revision != failed[1]:
+                        retries[identity] = boundary
+                    continue
+                previous = completion.last
+                try:
+                    # A boundary that raises is not re-queued at the same
+                    # revision: it keeps its dirty marks and reruns on its next
+                    # invalidation, so a component that keeps failing cannot
+                    # turn the flush into a busy loop.
+                    boundary._run_boundary()
+                except Exception as error:
+                    finished = completion.last
+                    if (
+                        finished is previous
+                        or finished is None
+                        or not finished.reuse_ready
+                        or finished.published is None
+                        or completion._quarantine_cause is not None
+                    ):
+                        reusable = False
+                        if failures:
+                            raise ExceptionGroup("render failures", [*failures, error]) from None
+                        raise
+                    failures.append(error)
+                    failed_revisions[identity] = (boundary, revision)
+                    published |= finished.published
+                else:
+                    finished = completion.last
+                    if finished is not previous and finished is not None and finished.published is True:
+                        published = True
+            if failures:
+                def report_failures() -> None:
+                    if len(failures) == 1:
+                        raise failures[0]
+                    raise ExceptionGroup("render failures", failures)
+
+                if posted and published and scheduler_root._flush_poster is not None:
+                    # Let the host reconcile this commit, then report before a retry runs.
+                    scheduler_root._flush_poster(report_failures)
+                else:
+                    report_failures()
         finally:
+            for boundary in retries.values():
+                if boundary._is_installed_boundary() and boundary._invoke_dirty:
+                    scheduler.request(boundary)
             scheduler_root._flush_running = False
-            # Re-post on every exit, so work queued behind a failed boundary
-            # (and every later update) still gets a flush.
-            scheduler_root._post_flush_if_needed(was_pending=False)
+            if reusable and completion._quarantine_cause is None:
+                scheduler_root._post_flush_if_needed(was_pending=False)
         if trace_enabled(TraceChannel.FLUSH):
             emit_trace(
                 TraceChannel.FLUSH,
@@ -377,7 +430,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         # The posted callback is consumed even when it finds a render already
         # running; that render re-posts any remaining work when it finishes.
         self._flush_posted = False
-        self.run_pending_invalidations()
+        self._drain_pending_invalidations(posted=True)
 
 
     def _is_installed_boundary(self) -> bool:
@@ -472,6 +525,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
         from pyrolyze.api import PyrolyzeMountAdvertisement
 
+        self._has_mount_advertisements = True
         return PyrolyzeMountAdvertisement(
             key=request.key,
             selectors=request.selectors,

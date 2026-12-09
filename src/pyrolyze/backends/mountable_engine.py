@@ -38,6 +38,7 @@ from pyrolyze.backends.model import (
 )
 
 _TK_CHILD_GEOMETRY_METHOD_NAMES = frozenset({"pack", "grid", "place"})
+_EMPTY_FROZENDICT: frozendict[str, Any] = frozendict()
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +57,14 @@ class MountedMountableNode:
     effective_props: dict[str, Any] = field(default_factory=dict)
     child_nodes: list["MountedMountableNode"] = field(default_factory=list)
     mount_states: dict[tuple[object, ...], MountState] = field(default_factory=dict)
+    _source_element: UIElement | None = field(default=None, repr=False)
+    _value_prop_names: tuple[str, ...] = field(default=(), repr=False)
+    _subtree_has_value_props: bool = field(default=False, repr=False)
+    _child_attachments: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...] = field(
+        default=(), repr=False
+    )
+    _child_mount_direct: bool = field(default=False, repr=False)
+    _value_prop_children: tuple["MountedMountableNode", ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +140,8 @@ class MountableEngine:
         ``reassert_value_props`` for a handler that changed no state.
         """
         self._mountable_specs = mountable_specs
+        self._resolved_specs: dict[str, UiWidgetSpec] = {}
+        self._default_mount_point_cache: dict[tuple[str, str], MountPointSpec] = {}
         self._is_value_prop = is_value_prop or _default_is_value_prop
         self._mountable_types: dict[str, type[object]] = {}
         self._read_current_prop_value = read_current_prop_value
@@ -156,6 +167,7 @@ class MountableEngine:
         # never abort the tree change; they are raised once it is committed.
         self._handler_errors: list[Exception] | None = None
         self._mount_handler_hold: _MountHandlerHold | None = None
+        self._pending_source_element: UIElement | None = None
 
     def mount(
         self,
@@ -164,11 +176,16 @@ class MountableEngine:
         slot_id: Any | None = None,
         call_site_id: int | str | None = None,
     ) -> MountedMountableNode:
+        source_element = self._pending_source_element
+        self._pending_source_element = None
+        if source_element is None:
+            source_element = element
         with self._collecting_handler_errors():
             spec = self._spec_for(element.kind)
             effective_props = self._initial_effective_props(spec, element)
             return self._mount_node(
                 element=element,
+                source_element=source_element,
                 spec=spec,
                 effective_props=effective_props,
                 key=MountableNodeKey(
@@ -186,8 +203,27 @@ class MountableEngine:
         slot_id: Any | None = None,
         call_site_id: int | str | None = None,
     ) -> MountedMountableNode:
+        source_element = self._pending_source_element
+        self._pending_source_element = None
+        if source_element is None:
+            source_element = element
+        next_slot_id = slot_id if slot_id is not None else node.key.slot_id
+        next_call_site_id = call_site_id if call_site_id is not None else node.key.call_site_id
         with self._collecting_handler_errors():
-            return self._update_node(node, element, slot_id=slot_id, call_site_id=call_site_id)
+            if (
+                source_element is node._source_element
+                and next_slot_id == node.key.slot_id
+                and next_call_site_id == node.key.call_site_id
+            ):
+                self._reassert_unchanged_subtree(node)
+                return node
+            return self._update_node(
+                node,
+                element,
+                slot_id=slot_id,
+                call_site_id=call_site_id,
+                source_element=source_element,
+            )
 
     def unmount(self, node: MountedMountableNode) -> None:
         """Tear down ``node``: run its subtree's ``on_unmount``, then dispose it.
@@ -210,7 +246,9 @@ class MountableEngine:
         *,
         slot_id: Any | None,
         call_site_id: int | str | None,
+        source_element: UIElement | None = None,
     ) -> MountedMountableNode:
+        resolved_source = element if source_element is None else source_element
         spec = self._spec_for(element.kind)
         next_key = MountableNodeKey(
             slot_id=slot_id if slot_id is not None else node.key.slot_id,
@@ -219,10 +257,15 @@ class MountableEngine:
         )
 
         if spec.kind != node.spec.kind:
-            self._remount_node(
-                node,
-                lambda: self.mount(element, slot_id=next_key.slot_id, call_site_id=next_key.call_site_id),
-            )
+            def remount() -> MountedMountableNode:
+                self._pending_source_element = resolved_source
+                return self.mount(
+                    element,
+                    slot_id=next_key.slot_id,
+                    call_site_id=next_key.call_site_id,
+                )
+
+            self._remount_node(node, remount)
             return node
 
         next_effective = dict(node.effective_props)
@@ -272,6 +315,7 @@ class MountableEngine:
                 node,
                 lambda: self._mount_node(
                     element=element,
+                    source_element=resolved_source,
                     spec=spec,
                     effective_props=next_effective,
                     key=next_key,
@@ -282,21 +326,80 @@ class MountableEngine:
         self._apply_changed_props(node.mountable, spec, changed_props)
         self._apply_changed_methods(node.mountable, spec, next_effective, changed_props)
         self._apply_mount_events(node.mountable, spec, next_effective)
-        child_nodes, mount_states = self._mount_children(
+        (
+            child_nodes,
+            mount_states,
+            child_attachments,
+            child_mount_direct,
+            value_prop_children,
+        ) = self._mount_children(
             node.mountable,
             spec,
             element.children,
             parent_slot_id=next_key.slot_id,
+            old_children=node.element.children,
+            old_parent_slot_id=node.key.slot_id,
             old_child_nodes=node.child_nodes,
             old_mount_states=node.mount_states,
+            old_child_attachments=node._child_attachments,
+            old_child_mount_direct=node._child_mount_direct,
+            old_value_prop_children=node._value_prop_children,
         )
+        value_prop_names = self._value_prop_names_for(node.mountable, spec, element)
         node.child_nodes = child_nodes
         node.mount_states = mount_states
         node.key = next_key
         node.element = element
+        node._source_element = resolved_source
+        node._value_prop_names = value_prop_names
+        node._subtree_has_value_props = bool(value_prop_names) or bool(value_prop_children)
+        node._child_attachments = child_attachments
+        node._child_mount_direct = child_mount_direct
+        node._value_prop_children = value_prop_children
         node.spec = spec
         node.effective_props = next_effective
         return node
+
+    def _value_prop_names_for(
+        self,
+        mountable: object,
+        spec: UiWidgetSpec,
+        element: UIElement,
+    ) -> tuple[str, ...]:
+        if self._read_current_prop_value is None:
+            return ()
+        names: list[str] = []
+        for name, value in element.props.items():
+            if value is MISSING:
+                continue
+            prop = spec.props.get(name)
+            if (
+                prop is not None
+                and prop.getter_kind is not None
+                and prop.setter_kind is not None
+                and prop.mode in {PropMode.CREATE_UPDATE, PropMode.UPDATE_ONLY}
+                and self._is_value_prop(mountable, spec, prop)
+            ):
+                names.append(name)
+        return tuple(names)
+
+    def _reassert_unchanged_subtree(self, node: MountedMountableNode) -> None:
+        if not node._subtree_has_value_props:
+            return
+        if node._value_prop_names:
+            changed_props: dict[str, Any] = {}
+            spec = node.spec
+            props = node.element.props
+            for name in node._value_prop_names:
+                value = props[name]
+                prop = spec.props[name]
+                if self._live_value_differs(node.mountable, spec, prop, value):
+                    changed_props[name] = value
+            if changed_props:
+                self._apply_changed_props(node.mountable, spec, changed_props)
+                self._apply_changed_methods(node.mountable, spec, node.effective_props, changed_props)
+        for child in node._value_prop_children:
+            self._reassert_unchanged_subtree(child)
 
     def _live_value_differs(
         self,
@@ -328,17 +431,25 @@ class MountableEngine:
         spec: UiWidgetSpec,
         effective_props: Mapping[str, Any],
         key: MountableNodeKey,
+        source_element: UIElement | None = None,
     ) -> MountedMountableNode:
         # Taken on entry, so only this node's ``on_mount`` is held, not its children's.
         hold = self._mount_handler_hold
         self._mount_handler_hold = None
         mountable = self._create_mountable(spec, effective_props)
-        child_nodes, mount_states = self._mount_children(
+        (
+            child_nodes,
+            mount_states,
+            child_attachments,
+            child_mount_direct,
+            value_prop_children,
+        ) = self._mount_children(
             mountable,
             spec,
             element.children,
             parent_slot_id=key.slot_id,
         )
+        value_prop_names = self._value_prop_names_for(mountable, spec, element)
         node = MountedMountableNode(
             key=key,
             element=element,
@@ -347,6 +458,12 @@ class MountableEngine:
             effective_props=dict(effective_props),
             child_nodes=child_nodes,
             mount_states=mount_states,
+            _source_element=element if source_element is None else source_element,
+            _value_prop_names=value_prop_names,
+            _subtree_has_value_props=bool(value_prop_names) or bool(value_prop_children),
+            _child_attachments=child_attachments,
+            _child_mount_direct=child_mount_direct,
+            _value_prop_children=value_prop_children,
         )
         self._event_nodes[id(mountable)] = node
         # Called here, not in ``_create_mountable``: backends override that.
@@ -409,6 +526,12 @@ class MountableEngine:
         node.effective_props = replacement.effective_props
         node.child_nodes = replacement.child_nodes
         node.mount_states = replacement.mount_states
+        node._source_element = replacement._source_element
+        node._value_prop_names = replacement._value_prop_names
+        node._subtree_has_value_props = replacement._subtree_has_value_props
+        node._child_attachments = replacement._child_attachments
+        node._child_mount_direct = replacement._child_mount_direct
+        node._value_prop_children = replacement._value_prop_children
         self._event_nodes[id(node.mountable)] = node
         if self._restore_placement is not None:
             self._restore_placement(node.mountable, placement)
@@ -421,9 +544,13 @@ class MountableEngine:
             self._dispose_mountable(old_mountable)
 
     def _spec_for(self, kind: str) -> UiWidgetSpec:
+        spec = self._resolved_specs.get(kind)
+        if spec is not None:
+            return spec
         spec = self._mountable_specs.get(kind)
         if spec is None:
             raise ValueError(f"unsupported mountable kind {kind!r}")
+        self._resolved_specs[kind] = spec
         return spec
 
     def _initial_effective_props(self, spec: UiWidgetSpec, element: UIElement) -> dict[str, Any]:
@@ -806,11 +933,22 @@ class MountableEngine:
         children: tuple[EmittedNode, ...],
         *,
         parent_slot_id: Any | None,
+        old_children: tuple[EmittedNode, ...] | None = None,
+        old_parent_slot_id: Any | None = None,
         old_child_nodes: list[MountedMountableNode] | None = None,
         old_mount_states: Mapping[tuple[object, ...], MountState] | None = None,
-    ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
+        old_child_attachments: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...] | None = None,
+        old_child_mount_direct: bool = False,
+        old_value_prop_children: tuple[MountedMountableNode, ...] = (),
+    ) -> tuple[
+        list[MountedMountableNode],
+        dict[tuple[object, ...], MountState],
+        tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+        bool,
+        tuple[MountedMountableNode, ...],
+    ]:
         if not children and not old_mount_states and not old_child_nodes:
-            return [], {}
+            return [], {}, (), True, ()
         self._deferred_disposals.append([])
         try:
             return self._mount_children_in_frame(
@@ -818,11 +956,156 @@ class MountableEngine:
                 spec,
                 children,
                 parent_slot_id=parent_slot_id,
+                old_children=old_children,
+                old_parent_slot_id=old_parent_slot_id,
                 old_child_nodes=old_child_nodes,
                 old_mount_states=old_mount_states,
+                old_child_attachments=old_child_attachments,
+                old_child_mount_direct=old_child_mount_direct,
+                old_value_prop_children=old_value_prop_children,
             )
         finally:
             self._dispose_deferred(self._deferred_disposals.pop())
+
+    def _try_incremental_mount_children(
+        self,
+        parent: object,
+        spec: UiWidgetSpec,
+        children: tuple[EmittedNode, ...],
+        *,
+        parent_slot_id: Any | None,
+        old_children: tuple[EmittedNode, ...] | None,
+        old_parent_slot_id: Any | None,
+        old_child_nodes: list[MountedMountableNode] | None,
+        old_mount_states: Mapping[tuple[object, ...], MountState] | None,
+        old_child_attachments: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...] | None,
+        old_child_mount_direct: bool,
+        old_value_prop_children: tuple[MountedMountableNode, ...],
+    ) -> (
+        tuple[
+            list[MountedMountableNode],
+            dict[tuple[object, ...], MountState],
+            tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+            bool,
+            tuple[MountedMountableNode, ...],
+        ]
+        | None
+    ):
+        if (
+            not old_child_mount_direct
+            or old_children is None
+            or old_child_nodes is None
+            or old_mount_states is None
+            or old_child_attachments is None
+            or old_parent_slot_id != parent_slot_id
+            or not children
+            or len(children) != len(old_children)
+            or len(children) != len(old_child_nodes)
+            or len(children) != len(old_child_attachments)
+        ):
+            return None
+
+        changed_indices = [
+            idx
+            for idx, (old_c, new_c) in enumerate(zip(old_children, children))
+            if old_c is not new_c
+        ]
+        if not changed_indices:
+            for child_node in old_value_prop_children:
+                self._reassert_unchanged_subtree(child_node)
+            return (
+                old_child_nodes,
+                dict(old_mount_states),
+                old_child_attachments,
+                True,
+                old_value_prop_children,
+            )
+
+        validated: list[tuple[int, UIElement, MountPointSpec, frozendict[str, Any]]] = []
+        for idx in changed_indices:
+            extracted = _extract_direct_child_entry(children[idx])
+            if extracted is None:
+                return None
+            raw_child, selectors = extracted
+            old_node = old_child_nodes[idx]
+            if (
+                (raw_child.slot_id is None and raw_child.call_site_id is None)
+                or raw_child.slot_id != old_node.element.slot_id
+                or raw_child.call_site_id != old_node.element.call_site_id
+            ):
+                return None
+            mount_point, values = self._resolve_child_mount(spec, raw_child, selectors)
+            frozen_values = frozendict(values) if values else _EMPTY_FROZENDICT
+            validated.append((idx, raw_child, mount_point, frozen_values))
+
+        if old_value_prop_children:
+            changed_node_ids = {id(old_child_nodes[idx]) for idx in changed_indices}
+            for child_node in old_value_prop_children:
+                if id(child_node) not in changed_node_ids:
+                    self._reassert_unchanged_subtree(child_node)
+
+        next_child_nodes = list(old_child_nodes)
+        next_attachments_list: list[tuple[object, Any, MountPointSpec, frozendict[str, Any]]] | None = None
+        for idx, raw_child, mount_point, frozen_values in validated:
+            old_node = old_child_nodes[idx]
+            child_slot_id = _resolved_child_slot_id(raw_child, parent_slot_id, idx)
+            child_call_site_id = raw_child.call_site_id
+            if (
+                raw_child is old_node._source_element
+                and child_slot_id == old_node.key.slot_id
+                and child_call_site_id == old_node.key.call_site_id
+            ):
+                self._reassert_unchanged_subtree(old_node)
+                updated_node = old_node
+            else:
+                child = self._with_implicit_parent_constructor_props(
+                    raw_child,
+                    parent=parent,
+                    mount_point=mount_point,
+                )
+                self._pending_source_element = raw_child
+                updated_node = self.update(
+                    old_node,
+                    child,
+                    slot_id=child_slot_id,
+                    call_site_id=child_call_site_id,
+                )
+            next_child_nodes[idx] = updated_node
+            old_m, old_slot, old_mp, old_vals = old_child_attachments[idx]
+            if (
+                old_m is not updated_node.mountable
+                or old_slot != updated_node.key.slot_id
+                or old_mp != mount_point
+                or old_vals != frozen_values
+            ):
+                if next_attachments_list is None:
+                    next_attachments_list = list(old_child_attachments)
+                next_attachments_list[idx] = (
+                    updated_node.mountable,
+                    updated_node.key.slot_id,
+                    mount_point,
+                    frozen_values,
+                )
+
+        if next_attachments_list is None and bool(old_mount_states) == bool(old_child_attachments):
+            child_attachments = old_child_attachments
+            mount_states = dict(old_mount_states)
+        else:
+            child_attachments = (
+                old_child_attachments if next_attachments_list is None else tuple(next_attachments_list)
+            )
+            mount_states = self._build_mount_states_from_attachments(child_attachments)
+            self._apply_child_mount_states(parent, next_child_nodes, mount_states, old_mount_states)
+
+        if not old_value_prop_children and not any(
+            next_child_nodes[idx]._subtree_has_value_props for idx in changed_indices
+        ):
+            value_prop_children: tuple[MountedMountableNode, ...] = ()
+        else:
+            value_prop_children = tuple(
+                child_node for child_node in next_child_nodes if child_node._subtree_has_value_props
+            )
+        return next_child_nodes, mount_states, child_attachments, True, value_prop_children
 
     def _mount_children_in_frame(
         self,
@@ -831,35 +1114,91 @@ class MountableEngine:
         children: tuple[EmittedNode, ...],
         *,
         parent_slot_id: Any | None,
+        old_children: tuple[EmittedNode, ...] | None,
+        old_parent_slot_id: Any | None,
         old_child_nodes: list[MountedMountableNode] | None,
         old_mount_states: Mapping[tuple[object, ...], MountState] | None,
-    ) -> tuple[list[MountedMountableNode], dict[tuple[object, ...], MountState]]:
+        old_child_attachments: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...] | None,
+        old_child_mount_direct: bool,
+        old_value_prop_children: tuple[MountedMountableNode, ...],
+    ) -> tuple[
+        list[MountedMountableNode],
+        dict[tuple[object, ...], MountState],
+        tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+        bool,
+        tuple[MountedMountableNode, ...],
+    ]:
+        incremental = self._try_incremental_mount_children(
+            parent,
+            spec,
+            children,
+            parent_slot_id=parent_slot_id,
+            old_children=old_children,
+            old_parent_slot_id=old_parent_slot_id,
+            old_child_nodes=old_child_nodes,
+            old_mount_states=old_mount_states,
+            old_child_attachments=old_child_attachments,
+            old_child_mount_direct=old_child_mount_direct,
+            old_value_prop_children=old_value_prop_children,
+        )
+        if incremental is not None:
+            return incremental
+
         natural_inputs = self._build_natural_mount_inputs(children)
         routed_inputs = self._build_mount_advert_dag(spec, natural_inputs)
         flattened_children = self._flatten_native_mount_attachments(spec, routed_inputs)
         reusable_children = _child_node_pool(old_child_nodes or [])
-        matched_children: list[tuple[UIElement, Any, int | str | None, MountedMountableNode | None]] = []
+        matched_children: list[
+            tuple[UIElement, UIElement | None, MountPointSpec, Any, int | str | None, MountedMountableNode | None]
+        ] = []
         for index, attachment in enumerate(flattened_children):
-            child = self._with_implicit_parent_constructor_props(
-                attachment.element,
-                parent=parent,
-                mount_point=attachment.mount_point,
-            )
-            child_slot_id = _resolved_child_slot_id(child, parent_slot_id, index)
-            child_call_site_id = child.call_site_id
+            raw_child = attachment.element
+            child_slot_id = _resolved_child_slot_id(raw_child, parent_slot_id, index)
+            child_call_site_id = raw_child.call_site_id
+            prepared_child: UIElement | None = None
+            if raw_child.slot_id is None and child_call_site_id is None:
+                # Implicit matching compares element equality when object identity misses.
+                if not any(existing._source_element is raw_child for existing in reusable_children.implicit):
+                    prepared_child = self._with_implicit_parent_constructor_props(
+                        raw_child,
+                        parent=parent,
+                        mount_point=attachment.mount_point,
+                    )
             current = _take_reusable_child(
                 reusable_children,
-                child,
+                raw_child if prepared_child is None else prepared_child,
                 slot_id=child_slot_id,
                 call_site_id=child_call_site_id,
+                raw_child=raw_child,
             )
-            matched_children.append((child, child_slot_id, child_call_site_id, current))
+            matched_children.append(
+                (raw_child, prepared_child, attachment.mount_point, child_slot_id, child_call_site_id, current)
+            )
         removed_children = _remaining_reusable_children(reusable_children)
         # Removed children are unmounted before any new child mounts.
         for removed_child in removed_children:
             self._unmount_node_subtree(removed_child)
         child_nodes: list[MountedMountableNode] = []
-        for child, child_slot_id, child_call_site_id, current in matched_children:
+        for raw_child, prepared_child, mount_point, child_slot_id, child_call_site_id, current in matched_children:
+            if (
+                current is not None
+                and raw_child is current._source_element
+                and child_slot_id == current.key.slot_id
+                and child_call_site_id == current.key.call_site_id
+            ):
+                self._reassert_unchanged_subtree(current)
+                child_nodes.append(current)
+                continue
+            child = (
+                prepared_child
+                if prepared_child is not None
+                else self._with_implicit_parent_constructor_props(
+                    raw_child,
+                    parent=parent,
+                    mount_point=mount_point,
+                )
+            )
+            self._pending_source_element = raw_child
             if current is None:
                 child_nodes.append(
                     self.mount(
@@ -877,12 +1216,31 @@ class MountableEngine:
                     call_site_id=child_call_site_id,
                 )
             )
-        mount_states = self._build_mount_states(child_nodes, flattened_children)
-
-        self._apply_child_mount_states(parent, child_nodes, mount_states, old_mount_states)
+        child_attachments = tuple(
+            (child_node.mountable, child_node.key.slot_id, attachment.mount_point, attachment.values)
+            for child_node, attachment in zip(child_nodes, flattened_children, strict=True)
+        )
+        if (
+            old_mount_states is not None
+            and not removed_children
+            and old_child_attachments is not None
+            and bool(old_mount_states) == bool(child_attachments)
+            and _same_child_attachments(old_child_attachments, child_attachments)
+        ):
+            mount_states = dict(old_mount_states)
+        else:
+            mount_states = self._build_mount_states(child_nodes, flattened_children)
+            self._apply_child_mount_states(parent, child_nodes, mount_states, old_mount_states)
         for removed_child in removed_children:
             self._dispose_node_subtree(removed_child)
-        return child_nodes, mount_states
+        child_mount_direct = (
+            len(children) == len(child_nodes) == len(child_attachments)
+            and all(_extract_direct_child_entry(entry) is not None for entry in children)
+        )
+        value_prop_children = tuple(
+            child_node for child_node in child_nodes if child_node._subtree_has_value_props
+        )
+        return child_nodes, mount_states, child_attachments, child_mount_direct, value_prop_children
 
     def _apply_child_mount_states(
         self,
@@ -1086,7 +1444,7 @@ class MountableEngine:
                 _FlattenedMountAttachment(
                     element=mount_input.element,
                     mount_point=mount_point,
-                    values=frozendict(values),
+                    values=frozendict(values) if values else _EMPTY_FROZENDICT,
                 )
             )
         return attachments
@@ -1266,10 +1624,20 @@ class MountableEngine:
         child_nodes: list[MountedMountableNode],
         attachments: list[_FlattenedMountAttachment],
     ) -> dict[tuple[object, ...], MountState]:
+        return self._build_mount_states_from_attachments(
+            tuple(
+                (child.mountable, child.key.slot_id, attachment.mount_point, attachment.values)
+                for child, attachment in zip(child_nodes, attachments, strict=True)
+            )
+        )
+
+    def _build_mount_states_from_attachments(
+        self,
+        attachments: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+    ) -> dict[tuple[object, ...], MountState]:
         grouped: dict[tuple[object, ...], dict[str, Any]] = {}
-        for index, (child, attachment) in enumerate(zip(child_nodes, attachments, strict=True)):
-            mount_point = attachment.mount_point
-            values = dict(attachment.values)
+        for index, (mountable, slot_id, mount_point, frozen_values) in enumerate(attachments):
+            values = dict(frozen_values)
             instance_key = self._mount_instance_key(mount_point, values)
             bucket = grouped.setdefault(
                 instance_key,
@@ -1284,9 +1652,9 @@ class MountableEngine:
             # ``values`` stay those of its first child.
             bucket["objects"].append(
                 MountedRef(
-                    node_id=child.key.slot_id if child.key.slot_id is not None else index,
-                    value=child.mountable,
-                    mount_values=frozendict(values),
+                    node_id=slot_id if slot_id is not None else index,
+                    value=mountable,
+                    mount_values=frozen_values,
                 )
             )
 
@@ -1329,9 +1697,14 @@ class MountableEngine:
         parent_spec: UiWidgetSpec,
         child_spec: UiWidgetSpec,
     ) -> MountPointSpec:
+        cache_key = (parent_spec.kind, child_spec.kind)
+        cached = self._default_mount_point_cache.get(cache_key)
+        if cached is not None:
+            return cached
         child_type = self._mountable_type_for(child_spec)
         mount_point = self._try_default_mount_point_for_child(parent_spec, child_type)
         if mount_point is not None:
+            self._default_mount_point_cache[cache_key] = mount_point
             return mount_point
         default_mount_points = [
             mount_point
@@ -1528,6 +1901,24 @@ class MountableEngine:
         return resolved
 
 
+def _extract_direct_child_entry(
+    entry: EmittedNode,
+) -> tuple[UIElement, tuple[SlotSelector, ...] | None] | None:
+    if isinstance(entry, UIElement):
+        return entry, None
+    if isinstance(entry, MountDirective) and len(entry.children) == 1:
+        child = entry.children[0]
+        if not isinstance(child, UIElement):
+            return None
+        for selector in entry.selectors:
+            if isinstance(selector, MountKeySelector):
+                return None
+            if isinstance(selector, MountSelector) and selector.kind == "no_emit":
+                return None
+        return child, entry.selectors
+    return None
+
+
 def _default_is_value_prop(_mountable: object, _spec: UiWidgetSpec, prop: UiPropSpec) -> bool:
     return prop.getter_kind in {AccessorKind.METHOD, AccessorKind.PYTHON_PROPERTY}
 
@@ -1591,12 +1982,32 @@ def _child_node_pool(child_nodes: list[MountedMountableNode]) -> _ReusableChildP
     return _ReusableChildPool(explicit=explicit, implicit=implicit)
 
 
+def _same_child_attachments(
+    previous: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+    current: tuple[tuple[object, Any, MountPointSpec, frozendict[str, Any]], ...],
+) -> bool:
+    if len(previous) != len(current):
+        return False
+    for (old_m, old_slot, old_mp, old_vals), (new_m, new_slot, new_mp, new_vals) in zip(
+        previous, current, strict=True
+    ):
+        if (
+            old_m is not new_m
+            or old_slot != new_slot
+            or old_mp != new_mp
+            or old_vals != new_vals
+        ):
+            return False
+    return True
+
+
 def _take_reusable_child(
     pool: _ReusableChildPool,
     child: UIElement,
     *,
     slot_id: Any | None,
     call_site_id: int | str | None,
+    raw_child: UIElement | None = None,
 ) -> MountedMountableNode | None:
     if child.slot_id is not None or call_site_id is not None:
         bucket = pool.explicit.get((child.slot_id, call_site_id))
@@ -1605,6 +2016,10 @@ def _take_reusable_child(
         bucket = pool.explicit.get((child.slot_id, None))
         if bucket:
             return bucket.pop(0)
+    if raw_child is not None:
+        for index, existing in enumerate(pool.implicit):
+            if existing._source_element is raw_child:
+                return pool.implicit.pop(index)
     for index, existing in enumerate(pool.implicit):
         if existing.element == child:
             return pool.implicit.pop(index)

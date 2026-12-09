@@ -117,3 +117,69 @@ def test_render_local_walk_excludes_nested_render_subtrees(monkeypatch: Any) -> 
     assert len(states) == 2
     assert states[0] is root and states[1] is local_leaf
     assert nested.reads == nested_leaf.reads == 0
+
+
+def test_completion_reachable_memoizes_ancestor_chains_per_publication_phase() -> None:
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime import RenderContext, dirtyof
+    from tests.external_store_test_utils import StoreProbe
+
+    store = StoreProbe("show", True, [])
+    post_commit_reachable: list[bool] = []
+    namespace = load_transformed_namespace(
+        """
+from pyrolyze.api import UIElement, call_native, pyrolyze, use_grip
+
+@pyrolyze
+def leaf(depth: int) -> None:
+    if depth > 0:
+        leaf(depth - 1)
+    else:
+        call_native(UIElement)(kind="label", props={"text": "deep"})
+
+@pyrolyze
+def panel() -> None:
+    show = use_grip(source)
+    if show:
+        leaf(6)
+""",
+        module_name="tests.reachable_phase_memo",
+        globals_dict={"source": store.ref()},
+    )
+    root = RenderContext()
+    panel = namespace["panel"]
+    try:
+        root.mount(lambda: panel._pyrolyze_meta._func(root, dirtyof()))
+        completion = root._field_only_completion
+        # Locate deepest nested RenderContext
+        deep_states = [
+            s
+            for s in completion._published_states()
+            if type(s) is type(root) and s is not root
+        ]
+        assert len(deep_states) == 7
+        deepest = deep_states[-1]
+
+        # Count parent children_state reads during repeated _reachable queries in an active completion snapshot
+        reads = 0
+        orig_children = type(root).children_state.fget  # type: ignore[attr-defined]
+        assert orig_children is not None
+
+        completion._in_completion = True
+        try:
+            assert completion._reachable(deepest, current=True) is True
+            cached = completion._snapshots.reachable
+            assert len(cached) >= 7
+        finally:
+            completion._in_completion = False
+
+        # Verify retirement transitions current=True from True (pre-commit) to False (post-commit callback)
+        def record_post_commit() -> None:
+            post_commit_reachable.append(completion._reachable(deepest, current=True))
+
+        completion._callbacks.append((root, record_post_commit))
+        store.notify(False)
+        root.run_pending_invalidations()
+        assert post_commit_reachable == [False]
+    finally:
+        root.unmount()

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import inspect
 import sys
+import types
 from typing import Any, Callable, cast
 
 from compat_sentinel import sentinel
@@ -81,9 +82,19 @@ def _annotation_matches(
     return runtime_module is not None and getattr(runtime_module, name, None) is runtime_context_annotation
 
 
+def _callable_cache_target(
+    func: Callable[..., Any],
+    attr_name: str,
+) -> tuple[object, str]:
+    if isinstance(func, types.MethodType):
+        return func.__func__, f"{attr_name}__bound"
+    return func, attr_name
+
+
 def _read_callable_annotation_cache(func: Callable[..., Any], attr_name: str) -> object:
+    target, target_attr = _callable_cache_target(func, attr_name)
     try:
-        return getattr(func, attr_name)
+        return getattr(target, target_attr)
     except AttributeError:
         return _CALLABLE_CACHE_MISSING
 
@@ -93,8 +104,9 @@ def _write_callable_annotation_cache(
     attr_name: str,
     value: str | None,
 ) -> None:
+    target, target_attr = _callable_cache_target(func, attr_name)
     try:
-        setattr(func, attr_name, value)
+        setattr(target, target_attr, value)
     except (AttributeError, TypeError):
         return
 

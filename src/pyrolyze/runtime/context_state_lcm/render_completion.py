@@ -210,6 +210,7 @@ class _CompletionSnapshots:
     removed: tuple[StateMgrBase, ...] | None = None
     paths: dict[tuple[bool, int], tuple[int, ...]] = field(default_factory=dict)
     child_indexes: dict[tuple[bool, int], dict[int, int]] = field(default_factory=dict)
+    reachable: dict[tuple[bool, int], bool] = field(default_factory=dict)
 
 
 _SLOT_CALL_HANDLER_TYPES: tuple[type[Any], ...] = (
@@ -252,6 +253,7 @@ class _RenderCompletion:
     contexts: list[ContextBaseStateMgr] = field(default_factory=list, init=False)
     render_roots: list[RenderContextStateMgr] = field(default_factory=list, init=False)
     _completing: bool = field(default=False, init=False)
+    _in_completion: bool = field(default=False, init=False)
     # Last error reported by a post-outcome action (effect setup/cleanup, store
     # subscribe/unsubscribe, post-commit callback, retirement). Diagnostic only:
     # it is raised once by the completion that observed it and does not block
@@ -878,24 +880,59 @@ class _RenderCompletion:
     def _reachable(self, state: Any, *, current: bool) -> bool:
         """Whether ``state`` hangs off the scheduler root in the given view."""
         root = self.root
+        if not self._in_completion:
+            while state is not root:
+                if isinstance(state, RenderContextStateMgr):
+                    owner = state._owner_slot_state_mgr
+                    if owner is None:
+                        return False
+                    view = owner.current if current else owner
+                    if view._child_context_state_mgr is not state:
+                        return False
+                    state = owner
+                else:
+                    parent = state._parent_state_mgr
+                    if not isinstance(parent, ContextBaseStateMgr):
+                        return False
+                    view = parent.current if current else parent
+                    if view.children_state.get(state._slot_id) is not state:
+                        return False
+                    state = parent
+            return True
+
+        cache = self._snapshots.reachable
+        chain: list[int] = []
+        outcome = True
         while state is not root:
+            state_id = id(state)
+            cached = cache.get((current, state_id))
+            if cached is not None:
+                outcome = cached
+                break
+            chain.append(state_id)
             if isinstance(state, RenderContextStateMgr):
                 owner = state._owner_slot_state_mgr
                 if owner is None:
-                    return False
+                    outcome = False
+                    break
                 view = owner.current if current else owner
                 if view._child_context_state_mgr is not state:
-                    return False
+                    outcome = False
+                    break
                 state = owner
             else:
                 parent = state._parent_state_mgr
                 if not isinstance(parent, ContextBaseStateMgr):
-                    return False
+                    outcome = False
+                    break
                 view = parent.current if current else parent
                 if view.children_state.get(state._slot_id) is not state:
-                    return False
+                    outcome = False
+                    break
                 state = parent
-        return True
+        for visited_id in chain:
+            cache[(current, visited_id)] = outcome
+        return outcome
 
     def _child_index(self, parent: ContextBaseStateMgr, *, current: bool) -> dict[int, int]:
         indexes = self._snapshots.child_indexes
@@ -1066,9 +1103,11 @@ class _RenderCompletion:
 
     def _complete(self, propagating: BaseException | None) -> None:
         self._snapshots = _CompletionSnapshots()
+        self._in_completion = True
         try:
             self._complete_post_commit(propagating)
         finally:
+            self._in_completion = False
             self._snapshots = _CompletionSnapshots()
             self._membership_changed = {}
             self._new_states = {}
@@ -1363,9 +1402,15 @@ class _RenderCompletion:
         try:
             if owner.first_failure is None and not owner._scopes:
                 owner._require_identity()
-                affected = {id(render) for render in self._affected_renders()}
-                for render in self.render_roots:
-                    if id(render) not in affected:
+                affected = {id(render): render for render in self._affected_renders()}
+                ordered = [
+                    render
+                    for render in self.render_roots
+                    if affected.pop(id(render), None) is not None
+                ]
+                ordered.extend(affected.values())
+                for render in ordered:
+                    if not render._has_mount_advertisements:
                         continue
                     entries = self._advertisements_for(render, current=False)
                     for surface in {
@@ -1575,6 +1620,7 @@ class _RenderCompletion:
             failure = error
         finally:
             self.last = owner
+            self._snapshots.reachable.clear()
             try:
                 published = owner.published
                 if published is not None:

@@ -303,3 +303,46 @@ def test_root_unmount_cancels_pending_flush_work() -> None:
     assert harness.flush_errors == []
     assert harness.seen == []
     assert harness.ctx.debug_pending_boundaries() == ()
+
+
+def test_posted_drain_reconciles_successful_sibling_before_reporting_failures() -> None:
+    import pytest
+
+    failures = {key: ValueError(key) for key in ("first", "last")}
+    harness = _Harness(
+        """
+from pyrolyze.api import pyrolyze, use_state
+
+@pyrolyze
+def row(key):
+    value, setter = use_state(0)
+    SETTERS[key] = setter
+    if value < 0:
+        if key == "first":
+            setter(3)
+        raise FAILURES[key]
+    SEEN.append((key, value))
+
+@pyrolyze
+def panel():
+    row("first")
+    row("healthy")
+    row("last")
+""",
+        "tests.rr_l01.posted_batch_failures",
+        FAILURES=failures,
+    )
+    harness.seen.clear()
+    harness.setters["first"](-1)
+    harness.setters["healthy"](2)
+    harness.setters["last"](-1)
+    # Native hosts reconcile only after the posted callback returns normally.
+    harness.posted.pop(0)()
+    assert harness.seen == [("healthy", 2)]
+    assert len(harness.posted) == 2
+    with pytest.raises(ExceptionGroup) as caught:
+        harness.posted.pop(0)()
+    assert caught.value.exceptions == (failures["first"], failures["last"])
+    harness.posted.pop(0)()
+    assert harness.seen == [("healthy", 2), ("first", 3)]
+    assert not harness.posted
