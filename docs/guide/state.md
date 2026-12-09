@@ -123,7 +123,7 @@ Your components then do only two things: read grips with `use_grip`, and call
 tap setters or model methods from event handlers. That is the whole job of the
 view.
 
-There are four reasons:
+There are five reasons:
 
 1. **Your view code has no state of its own.** Done properly, nothing inside a
    component holds or owns data. A component is a function of the grips it
@@ -139,12 +139,34 @@ There are four reasons:
    where their values come from. Register a mock tap instead of the real one
    and the view code does not change. You can build a complete, working UI
    before the real data source exists, and keep the mock for demos and tests.
+5. **No prop drilling, so less re-rendering.** Without GRIP, a value read at
+   the top of the screen has to be passed down as an argument through every
+   component in between. When it changes, every one of those components runs
+   again just because its argument changed. With GRIP, only the component that
+   reads the grip with `use_grip` is notified and runs again; the components
+   above and around it are left alone.
 
 ```mermaid
 flowchart LR
     view["View components<br/>use_grip(USER), use_grip(ORDERS)"] --> grips["Grips<br/>USER, ORDERS"]
     real["Real taps<br/>async tap that calls a service"] -.provides.-> grips
     mock["Mock taps<br/>atom taps with canned data"] -.provides.-> grips
+```
+
+For example, take two chains of three components showing the same value. In
+the first, the top component reads the grip and passes the value down to a
+middle component, which passes it to a leaf that shows it. In the second, only
+the leaf calls `use_grip`. When the value changes, the first chain runs all
+three components again; the second runs only the leaf.
+
+```mermaid
+flowchart TB
+    subgraph drilled["Passing the value down"]
+        dt["top<br/>use_grip(COUNT)"] -->|count| dm["middle(count)"] -->|count| dl["leaf(count)"]
+    end
+    subgraph gripped["Reading it where it is shown"]
+        gt["top"] --> gm["middle()"] --> gl["leaf<br/>use_grip(COUNT)"]
+    end
 ```
 
 This app shows reason 4. The `shop` component is written once. At startup,
