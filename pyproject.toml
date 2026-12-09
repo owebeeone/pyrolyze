@@ -34,7 +34,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/owebeeone/pyrolyze"
-Documentation = "https://github.com/owebeeone/pyrolyze/blob/main/docs/README.md"
+Documentation = "https://owebeeone.github.io/pyrolyze/"
 Source = "https://github.com/owebeeone/pyrolyze"
 Issues = "https://github.com/owebeeone/pyrolyze/issues"
 

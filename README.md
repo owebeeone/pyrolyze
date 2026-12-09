@@ -6,6 +6,8 @@ imported, the PyRolyze compiler rewrites them into explicit runtime calls, and
 the runtime re-runs only what changed and reconciles the result into native
 widgets (Qt 6 or Tkinter).
 
+**Documentation: <https://owebeeone.github.io/pyrolyze/>**
+
 - Application state in [GRIP](https://github.com/owebeeone/grip-pyrolyze):
   components read named values, and taps own the data and side effects
 - Compiler output that is inspectable and testable
