@@ -98,6 +98,15 @@ model and the component change, so focus on those parts.
     imports it; `python counter_app.py` does not, and you get a
     `PyrolyzeNotCompiledError`. See [Your first app](../getting-started/first-app.md).
 
+!!! tip "Learn GRIP once, use it on the web too"
+    GRIP also has a TypeScript version with React and Vue bindings:
+    [`@owebeeone/grip-core`](https://github.com/owebeeone/grip-core),
+    [`@owebeeone/grip-react`](https://github.com/owebeeone/grip-react) and
+    [`@owebeeone/grip-vue`](https://github.com/owebeeone/grip-vue) on npm.
+    Grips, taps, contexts and drips work almost the same way there, with
+    JavaScript naming (`useGrip`, `createAtomValueTap`). What you learn here
+    carries over to a React or Vue front end, and the reverse.
+
 ## The four pieces
 
 GRIP has four ideas. The counter uses all of them.
@@ -852,5 +861,9 @@ these caveats:
 - The [grip-pyrolyze user guide](https://github.com/owebeeone/grip-pyrolyze/blob/main/docs/UserGuide.md)
   covers matching contexts, which pick between several providers (for example
   a real data source and a mock) based on other grips.
+- GRIP for TypeScript: [grip-core](https://github.com/owebeeone/grip-core)
+  (the shared model and its design notes),
+  [grip-react](https://github.com/owebeeone/grip-react) and
+  [grip-vue](https://github.com/owebeeone/grip-vue).
 
 **Next:** [Events and input](events-and-input.md)
