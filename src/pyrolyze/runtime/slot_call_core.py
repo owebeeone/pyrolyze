@@ -86,7 +86,7 @@ def _callable_cache_target(
     func: Callable[..., Any],
     attr_name: str,
 ) -> tuple[object, str]:
-    if isinstance(func, types.MethodType):
+    if type(func) is types.MethodType and type(func.__func__) is types.FunctionType:
         return func.__func__, f"{attr_name}__bound"
     return func, attr_name
 

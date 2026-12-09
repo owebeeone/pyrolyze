@@ -99,6 +99,46 @@ def _qt_cell(child: UIElement, row: int, column: int) -> MountDirective:
     return M("widget", child, row=row, column=column, rowSpan=1, columnSpan=1)
 
 
+def test_qt_updates_props_in_a_retained_subtree(qt: Any) -> None:
+    label = E("QLabel", "label", text="before")
+    layout = E("QVBoxLayout", "layout", label)
+    node = qt.mount(E("QWidget", "root", layout))
+    try:
+        widget = node.widget.layout().itemAt(0).widget()
+        label.props["text"] = "after"
+
+        qt.update(node, E("QWidget", "root", layout))
+
+        assert node.widget.layout().itemAt(0).widget() is widget
+        assert widget.text() == "after"
+    finally:
+        qt.unmount(node)
+
+
+@pytest.mark.parametrize("reuse_layout", [False, True])
+def test_qt_restores_live_box_layout_order(qt: Any, reuse_layout: bool) -> None:
+    def box(first_text: str) -> UIElement:
+        return E("QVBoxLayout", "layout", E("QLabel", "first", text=first_text), E("QLabel", "second", text="second"))
+
+    layout_element = box("first")
+    node = qt.mount(E("QWidget", "root", layout_element))
+    try:
+        layout = node.widget.layout()
+        first = layout.itemAt(0).widget()
+        second = layout.itemAt(1).widget()
+        layout.insertWidget(1, first)
+        assert layout.itemAt(0).widget() is second
+        next_layout = layout_element if reuse_layout else box("updated")
+
+        qt.update(node, E("QWidget", "root", next_layout))
+
+        assert layout.itemAt(0).widget() is first
+        assert layout.itemAt(1).widget() is second
+        assert first.text() == ("first" if reuse_layout else "updated")
+    finally:
+        qt.unmount(node)
+
+
 # ===================================================================== ENG-2
 
 
@@ -786,9 +826,7 @@ def test_eng8_missing_declared_mount_method_is_named_at_resolve_time() -> None:
         resolve_mount_ops(_ShapeParent, state.mount_point)
 
 
-def test_unchanged_uielement_subtrees_skip_diff_and_reassert_live_value_props(
-    qt: Any, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_retained_uielement_subtrees_reassert_live_value_props(qt: Any) -> None:
     from PySide6.QtWidgets import QLabel, QLineEdit
 
     def make_row(index: int, text: str) -> UIElement:
@@ -824,23 +862,6 @@ def test_unchanged_uielement_subtrees_skip_diff_and_reassert_live_value_props(
         editor.setText("user-diverged")
         assert editor.text() == "user-diverged"
 
-        update_calls: list[Any] = []
-        mount_state_applies: list[object] = []
-        engine = qt._engine
-        orig_update = type(engine)._update_node
-        orig_apply_mounts = type(engine)._apply_child_mount_states
-
-        def count_update(self_eng: Any, target_node: Any, el: UIElement, **kw: Any) -> Any:
-            update_calls.append(target_node.key.slot_id)
-            return orig_update(self_eng, target_node, el, **kw)
-
-        def count_apply_mounts(self_eng: Any, parent: object, *args: Any, **kw: Any) -> Any:
-            mount_state_applies.append(parent)
-            return orig_apply_mounts(self_eng, parent, *args, **kw)
-
-        monkeypatch.setattr(type(engine), "_update_node", count_update)
-        monkeypatch.setattr(type(engine), "_apply_child_mount_states", count_apply_mounts)
-
         next_rows = list(rows)
         next_rows[7] = make_row(7, "row-7-v2")
         qt.update(node, make_tree(next_rows))
@@ -851,9 +872,6 @@ def test_unchanged_uielement_subtrees_skip_diff_and_reassert_live_value_props(
         assert root_widget.findChild(QLineEdit, "editor") is editor
         # Live value prop on unchanged UIElement must still be reasserted
         assert editor.text() == "kept"
-        # Only the dirty spine (root -> vbox -> frame:7 -> hbox:7 -> lbl:7) enters _update_node
-        assert update_calls == ["root", "vbox", "frame:7", "hbox:7", "lbl:7"]
-        assert mount_state_applies == []
     finally:
         qt.unmount(node)
 
@@ -930,21 +948,21 @@ def test_incremental_container_update_skips_unchanged_sibling_mount_resolution(
         assert editor.text() == "user-edit"
 
         resolved_children: list[Any] = []
-        mount_state_applies: list[object] = []
+        mount_state_rebuilds: list[object] = []
         engine = qt._engine
         orig_resolve = type(engine)._resolve_child_mount
-        orig_apply = type(engine)._apply_child_mount_states
+        orig_build = type(engine)._build_mount_states_from_attachments
 
         def count_resolve(self_eng: Any, parent_spec: Any, child: UIElement, selectors: Any) -> Any:
             resolved_children.append(child.slot_id)
             return orig_resolve(self_eng, parent_spec, child, selectors)
 
-        def count_apply(self_eng: Any, parent: object, *args: Any, **kw: Any) -> Any:
-            mount_state_applies.append(parent)
-            return orig_apply(self_eng, parent, *args, **kw)
+        def count_build(self_eng: Any, attachments: Any) -> Any:
+            mount_state_rebuilds.append(attachments)
+            return orig_build(self_eng, attachments)
 
         monkeypatch.setattr(type(engine), "_resolve_child_mount", count_resolve)
-        monkeypatch.setattr(type(engine), "_apply_child_mount_states", count_apply)
+        monkeypatch.setattr(type(engine), "_build_mount_states_from_attachments", count_build)
 
         # 1. Update 1 of 41 children: only the dirty spine (vbox + row:17) resolves mounts.
         next_rows = list(rows)
@@ -957,7 +975,7 @@ def test_incremental_container_update_skips_unchanged_sibling_mount_resolution(
         assert root_widget.findChild(QLineEdit, "editor") is editor
         assert editor.text() == "kept"
         assert resolved_children == ["vbox", "row:17"]
-        assert mount_state_applies == []
+        assert mount_state_rebuilds == []
 
         # 2. Update only a container prop while keeping all 41 children identical.
         resolved_children.clear()
@@ -966,7 +984,7 @@ def test_incremental_container_update_skips_unchanged_sibling_mount_resolution(
         assert root_widget.layout().spacing() == 6
         assert editor.text() == "kept"
         assert resolved_children == ["vbox"]
-        assert mount_state_applies == []
+        assert mount_state_rebuilds == []
     finally:
         qt.unmount(node)
 
@@ -992,30 +1010,30 @@ def test_incremental_grid_directive_update_handles_prop_move_and_remount(
         assert lbl5.text() == "c5-v1"
 
         resolved_children: list[Any] = []
-        mount_state_applies: list[object] = []
+        mount_state_rebuilds: list[object] = []
         engine = qt._engine
         orig_resolve = type(engine)._resolve_child_mount
-        orig_apply = type(engine)._apply_child_mount_states
+        orig_build = type(engine)._build_mount_states_from_attachments
 
         def count_resolve(self_eng: Any, parent_spec: Any, child: UIElement, selectors: Any) -> Any:
             resolved_children.append(child.slot_id)
             return orig_resolve(self_eng, parent_spec, child, selectors)
 
-        def count_apply(self_eng: Any, parent: object, *args: Any, **kw: Any) -> Any:
-            mount_state_applies.append(parent)
-            return orig_apply(self_eng, parent, *args, **kw)
+        def count_build(self_eng: Any, attachments: Any) -> Any:
+            mount_state_rebuilds.append(attachments)
+            return orig_build(self_eng, attachments)
 
         monkeypatch.setattr(type(engine), "_resolve_child_mount", count_resolve)
-        monkeypatch.setattr(type(engine), "_apply_child_mount_states", count_apply)
+        monkeypatch.setattr(type(engine), "_build_mount_states_from_attachments", count_build)
 
-        # 1. Update text of 1 directive-wrapped grid cell: only grid + cell:5 resolve, 0 layout reapplies.
+        # 1. Update cell:5 text without rebuilding the layout's mount states.
         cells_v2 = list(cells)
         cells_v2[5] = _qt_cell(E("QLabel", "cell:5", text="c5-v2", objectName="cell:5"), 1, 1)
         qt.update(node, make_tree(cells_v2))
         assert lbl5.text() == "c5-v2"
         assert root_widget.findChild(QLabel, "cell:5") is lbl5
         assert resolved_children == ["grid", "cell:5"]
-        assert mount_state_applies == []
+        assert mount_state_rebuilds == []
 
         # 2. Move cell:11 to a new grid coordinate while keeping its inner UIElement identical.
         resolved_children.clear()
@@ -1024,19 +1042,19 @@ def test_incremental_grid_directive_update_handles_prop_move_and_remount(
         cells_v3[11] = _qt_cell(same_inner, 4, 0)
         qt.update(node, make_tree(cells_v3))
         assert resolved_children == ["grid", "cell:11"]
-        assert mount_state_applies == [layout]
+        assert len(mount_state_rebuilds) == 1
         assert _qt_grid_cells(layout)[(4, 0)] == "c11-v1"
 
         # 3. Replace cell:2 kind in place (QLabel -> QPushButton) with same slot_id: reapplies layout.
         resolved_children.clear()
-        mount_state_applies.clear()
+        mount_state_rebuilds.clear()
         cells_v4 = list(cells_v3)
         cells_v4[2] = _qt_cell(
             E("QPushButton", "cell:2", text="btn-2", objectName="cell:2"), 0, 2
         )
         qt.update(node, make_tree(cells_v4))
         assert resolved_children == ["grid", "cell:2"]
-        assert mount_state_applies == [layout]
+        assert len(mount_state_rebuilds) == 1
         btn2 = root_widget.findChild(QPushButton, "cell:2")
         assert btn2 is not None and btn2.text() == "btn-2"
         assert _qt_grid_cells(layout)[(0, 2)] == "btn-2"

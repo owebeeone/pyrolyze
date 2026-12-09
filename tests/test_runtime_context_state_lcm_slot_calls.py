@@ -168,7 +168,7 @@ def test_caught_keyword_failure_aborts_original_slot_call_attempt() -> None:
     assert root._field_only_completion.last.reuse_ready
 
 
-def test_bound_classmethod_caches_runtime_and_native_context_param_resolution(
+def test_bound_classmethod_avoids_repeated_context_param_introspection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import builtins
@@ -209,5 +209,84 @@ def test_bound_classmethod_caches_runtime_and_native_context_param_resolution(
         assert _container_runtime_context_param_name(Library.widget) is None
         assert _native_context_param_name(Library.widget) is None
 
-    assert sig_calls == 2
+    assert sig_calls == 1
     assert eval_calls == 2
+
+
+def test_bound_callable_instance_does_not_receive_annotation_cache() -> None:
+    from types import MethodType
+
+    from pyrolyze.runtime import ContainerCallRuntimeContext
+    from pyrolyze.runtime.context_state_lcm._support import _container_runtime_context_param_name
+
+    class Factory:
+        def __call__(self, receiver: object, context: ContainerCallRuntimeContext) -> None:
+            pass
+
+        def __setattr__(self, name: str, value: object) -> None:
+            raise RuntimeError("factory is immutable")
+
+    factory = MethodType(Factory(), object())
+
+    assert _container_runtime_context_param_name(factory) == "context"
+
+
+def test_native_factory_can_change_its_signature_between_renders() -> None:
+    from inspect import Parameter, Signature
+
+    from pyrolyze.api import UIElement
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime.context import ContextBase
+
+    class Factory:
+        native = False
+
+        @property
+        def __signature__(self) -> Signature:
+            context = Parameter("context", Parameter.POSITIONAL_OR_KEYWORD, annotation=ContextBase)
+            return Signature([context] if self.native else [])
+
+        def __call__(self, *args: ContextBase) -> nullcontext[None] | None:
+            if self.native:
+                (context,) = args
+                context.call_native(UIElement, kind="wrapper", props={})
+                return None
+            return nullcontext()
+
+    source = """
+from pyrolyze.api import ComponentRef, pyrolyze
+
+@pyrolyze
+def panel(factory: ComponentRef[[]]):
+    with factory():
+        pass
+"""
+    panel = load_transformed_namespace(source, module_name="tests.dynamic_native_factory")["panel"]
+    factory = Factory()
+    root = runtime.RenderContext()
+
+    def render() -> None:
+        panel._pyrolyze_meta._func(root, runtime.dirtyof(factory=True), factory)
+
+    try:
+        root.mount(render)
+        assert root.committed_ui() == ()
+
+        factory.native = True
+        root.mount(render)
+        (wrapper,) = root.committed_ui()
+        assert wrapper.kind == "wrapper"
+    finally:
+        root.unmount()
+
+
+def test_native_context_lookup_observes_in_place_annotation_changes() -> None:
+    from pyrolyze.runtime.context_state_lcm._support import _native_context_param_name
+
+    def factory(context: object) -> None:
+        pass
+
+    assert _native_context_param_name(factory) is None
+    factory.__annotations__["context"] = "ContextBase"
+
+    assert _native_context_param_name(factory) == "context"

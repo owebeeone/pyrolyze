@@ -549,17 +549,19 @@ def apply_mount_states(
     previous = old_states or {}
     for state in new_states.values():
         _validate_mount_state(state)
-    still_mounted = {
-        id(ref.value)
-        for state in new_states.values()
-        for ref in state.objects
-    }
     changed = {
         key: state
         for key, state in new_states.items()
         if not mount_states_equal(previous.get(key), state)
     }
     removed = {key: state for key, state in previous.items() if key not in new_states}
+    if not changed and not removed:
+        return
+    still_mounted = {
+        id(ref.value)
+        for state in new_states.values()
+        for ref in state.objects
+    }
 
     # Ordered mount points with a sync op (Tk ``pack``) are synced once per mount
     # point with all of its instances, because a sync forgets every child it is

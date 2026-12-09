@@ -875,6 +875,21 @@ def test_mountable_engine_swapping_handler_does_not_reconnect() -> None:
     assert received == ["second"]
 
 
+def test_mountable_engine_refreshes_handler_on_reused_element() -> None:
+    recorder = _ConnectRecorder()
+    engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
+    received: list[str] = []
+    element = _clickable({"on_click": lambda: received.append("first")})
+    node = engine.mount(element)
+
+    element.props["on_click"] = lambda: received.append("second")
+    engine.update(node, element)
+
+    assert recorder.calls == [(node.mountable, "on_click")]
+    recorder.dispatchers[0]()
+    assert received == ["second"]
+
+
 def test_mountable_engine_removing_handler_stops_delivery() -> None:
     recorder = _ConnectRecorder()
     engine = MountableEngine({"FakeClickable": _lazy_clickable_spec()}, connect_event_signal=recorder)
@@ -981,6 +996,29 @@ def _lifecycle_engine(log: _LifecycleLog, **kwargs: Any) -> MountableEngine:
 
 def _lifecycle(props: dict[str, object], *children: UIElement) -> UIElement:
     return UIElement(kind="Lifecycle", props=props, children=children)
+
+
+def test_mountable_engine_updates_controlled_siblings_in_source_order() -> None:
+    spec = _lifecycle_spec()
+    name_prop = replace(spec.props["name"], getter_kind=AccessorKind.PYTHON_PROPERTY, getter_name="name")
+    spec = replace(spec, props=frozendict({**spec.props, "name": name_prop}))
+    engine = MountableEngine({spec.kind: spec}, read_current_prop_value=lambda widget, _spec, name: getattr(widget, name))
+
+    def child(name: str, **props: object) -> UIElement:
+        return replace(_lifecycle({"name": name, **props}), slot_id=name)
+
+    left, right = child("left"), child("right")
+    node = engine.mount(_lifecycle({"name": "root"}, left, right))
+    right_widget = node.child_nodes[1].mountable
+    assert isinstance(right_widget, _FakeLifecycleWidget)
+
+    def on_mount(_widget: object) -> None:
+        right_widget.name = "changed by sibling mount"
+
+    engine.update(node, _lifecycle({"name": "root"}, child("left", generation=1, on_mount=on_mount), right))
+
+    assert node.child_nodes[1].mountable is right_widget
+    assert right_widget.name == "right"
 
 
 def test_on_mount_runs_after_props_events_and_children() -> None:

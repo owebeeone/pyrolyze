@@ -4,6 +4,7 @@ import inspect
 from collections import OrderedDict
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, Callable, Generic, Iterator, TypeVar, cast
 
 from compat_sentinel import sentinel
@@ -22,12 +23,7 @@ from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
 from ..slot_call_semantics import ExternalStoreRef
-from ..slot_call_core import (
-    _CALLABLE_CACHE_MISSING,
-    _read_callable_annotation_cache,
-    _write_callable_annotation_cache,
-    runtime_context_param_name,
-)
+from ..slot_call_core import runtime_context_param_name
 from ..slot_kinds import ContextKind
 from ..slot_identity import SlotId, SlotIdPath
 from .completion_lookup import _completion_of, _require_completion
@@ -295,30 +291,48 @@ _NATIVE_CONTEXT_ANNOTATIONS = {
 }
 
 
-_NATIVE_CTX_CACHE_ATTR = "_pyrolyze_native_ctx_param"
+def _plain_first_parameter(func: Callable[..., Any]) -> tuple[str, object] | None:
+    """Read the current first annotation for ordinary Python callables."""
+    bound = type(func) is MethodType
+    function = func.__func__ if bound else func
+    if type(function) is not FunctionType:
+        return None
+    metadata = function.__dict__
+    if "__signature__" in metadata or "__wrapped__" in metadata or "__text_signature__" in metadata:
+        return None
+    code = function.__code__
+    first_index = int(bound)
+    if code.co_argcount <= first_index:
+        return None
+    name = code.co_varnames[first_index]
+    if not name.isidentifier():
+        return None
+    annotations = function.__annotations__
+    if type(annotations) is not dict:
+        return None
+    annotation = annotations.get(name, inspect.Parameter.empty)
+    if type(annotation) is str or annotation is inspect.Parameter.empty:
+        return name, annotation
+    return None
 
 
 def _native_context_param_name(func: Callable[..., Any]) -> str | None:
-    cached = _read_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR)
-    if cached is not _CALLABLE_CACHE_MISSING:
-        return cast("str | None", cached)
-    found_name: str | None = None
     try:
-        signature = inspect.signature(func)
+        first = _plain_first_parameter(func)
+        if first is None:
+            parameter = next(iter(inspect.signature(func).parameters.values()), None)
+            if parameter is None:
+                return None
+            first = parameter.name, parameter.annotation
     except (TypeError, ValueError):
-        _write_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR, None)
         return None
-    parameters = tuple(signature.parameters.values())
-    if parameters:
-        first = parameters[0]
-        annotation = first.annotation
-        annotation_name = getattr(annotation, "__forward_arg__", annotation)
-        if annotation_name in _NATIVE_CONTEXT_ANNOTATIONS:
-            found_name = first.name
-        elif isinstance(annotation, type) and getattr(annotation, "__name__", None) in _NATIVE_CONTEXT_ANNOTATIONS:
-            found_name = first.name
-    _write_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR, found_name)
-    return found_name
+    name, annotation = first
+    annotation_name = getattr(annotation, "__forward_arg__", annotation)
+    if annotation_name in _NATIVE_CONTEXT_ANNOTATIONS:
+        return name
+    if isinstance(annotation, type) and getattr(annotation, "__name__", None) in _NATIVE_CONTEXT_ANNOTATIONS:
+        return name
+    return None
 
 
 def _container_runtime_context_param_name(func: Callable[..., Any]) -> str | None:

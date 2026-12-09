@@ -33,3 +33,16 @@ def test_slot_expr_signature_names_avoids_inspect_signature_for_plain_functions(
         return pos_only, local_var
 
     assert slot_expr._signature_names(sample) == ("pos_only", "normal", "kw_only")
+
+
+def test_slot_expr_signature_names_honors_an_explicit_signature() -> None:
+    from inspect import Parameter, Signature
+
+    from pyrolyze.runtime import slot_expr
+
+    def builder(argument: object) -> object:
+        return argument
+
+    builder.__signature__ = Signature([Parameter("bound", Parameter.POSITIONAL_OR_KEYWORD)])
+
+    assert slot_expr._signature_names(builder) == ("bound",)
