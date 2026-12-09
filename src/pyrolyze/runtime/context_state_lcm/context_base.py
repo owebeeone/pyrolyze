@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeVar
+from typing import Any, Callable, Iterable, Iterator, TYPE_CHECKING, TypeVar
 
 from pyrolyze.api import UIElement
 from .lifecycle_adapter import PASS_TX_KEY, const, managed, managed_context
@@ -170,9 +170,6 @@ class ContextBaseStateMgr(StateMgrBase):
         _note_membership_change(self)
         self.children_state = next_children
 
-    def staged_ui_len(self) -> int:
-        return len(self.own_ui_state)
-
     def begin_pass(self) -> None:
         self._has_entered_pass = True
         _require_completion(self).begin_pass(self)
@@ -303,34 +300,20 @@ class ContextBaseStateMgr(StateMgrBase):
         return slot.stage_callback(callback=binding.callback, dirty=binding.dirty)
 
     def build_committed_ui(self) -> tuple[Any, ...]:
-        own_elements = self.own_ui_state
-        child_elements = tuple(
+        return self.own_ui_state + self.child_ui(self.children_state.values())
+
+    @staticmethod
+    def child_ui(children: Iterable[Any]) -> tuple[Any, ...]:
+        """Concatenate the committed UI of ``children`` in order."""
+        return tuple(
             element
-            for child_state_mgr in self.children_state.values()
+            for child_state_mgr in children
             for element in (
                 child_state_mgr.ui_state
                 if isinstance(child_state_mgr, ContextBaseStateMgr)
                 else child_state_mgr.committed_ui()
             )
         )
-        if hasattr(self, "_expects_native_root") and (
-            self._expects_native_root or self._committed_native_root
-        ):
-            if len(own_elements) != 1:
-                raise RuntimeError("native container helpers must emit exactly one root UIElement")
-            root = own_elements[0]
-            if child_elements:
-                root = UIElement(
-                    kind=root.kind,
-                    props=root.props,
-                    children=child_elements,
-                    call_site_id=root.call_site_id,
-                    slot_id=root.slot_id,
-                )
-            return (root,)
-        if own_elements:
-            return own_elements + child_elements
-        return child_elements
 
     def refresh_committed_ui_from_children(self) -> None:
         self.ui_state = self.build_committed_ui()

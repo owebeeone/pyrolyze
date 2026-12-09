@@ -767,14 +767,18 @@ def test_container_remount_keeps_omitted_value_props_undeclared() -> None:
             call_native(box)(text=("typed" if declare else MISSING))
 
         @pyrolyze
+        def ModeField(declare, mode):
+            call_native(box)(text=("typed" if declare else MISSING))
+
+        @pyrolyze
         def app(ctrl):
             mode, set_mode = use_state("a")
             declare, set_declare = use_state(True)
             ctrl["set_mode"] = set_mode
             ctrl["set_declare"] = set_declare
             with Panel(mode=mode):
-                # Re-patched by the reconcile that follows the remount.
-                call_native(box)(text=("typed" if declare else MISSING))
+                # Renders again with the remount, so its reconcile re-patches it.
+                ModeField(declare, mode)
                 # Retained across the remount: re-created but not re-patched.
                 Field(declare)
         ''')

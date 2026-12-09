@@ -254,6 +254,9 @@ class _NativeEmit:
     children: list[_EmitItem]
     mount_selectors: tuple[SlotSelector, ...] | None
     call_site_id: int | str | None = None
+    # Set on an authored container's root when the with-body may still live
+    # under a previous root: a new root fiber adopts it from there.
+    body_adoption: _BodyAdoption | None = None
 
 
 @dataclass(slots=True)
@@ -268,6 +271,8 @@ class _ComponentEmit:
     providers: dict[AppContextKey[Any], _ContextProvider]
     is_classmethod_owner: Any = None
     slot_children: list[_EmitItem] | None = None
+    # The native fiber that hosted ``slot_children`` before this render.
+    body_host: _NativeFiber | None = None
 
 
 @dataclass(slots=True)
@@ -294,6 +299,19 @@ class _RetainEmit:
 
 
 _EmitItem = _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit | _RetainEmit
+
+
+@dataclass(slots=True, frozen=True)
+class _BodyAdoption:
+    """A with-body whose fibers live under ``host``, the container's previous root.
+
+    When the helper's root becomes a different native fiber, the body fibers
+    keyed in ``keys`` move to it with their state and effects, as they do in
+    Transactional Mode, instead of being dropped with the old root.
+    """
+
+    host: _NativeFiber
+    keys: frozenset[tuple[Any, KeyPath]]
 
 
 @dataclass(slots=True, eq=False)
@@ -363,6 +381,9 @@ class _ComponentFiber:
     subtree_has_value_props: bool = False
     dirty: bool = True
     unmounted: bool = False
+    # The caller's with-body when this fiber renders as an authored container,
+    # kept so a render of its own (state, store) re-attaches the same body.
+    body_children: list[_EmitItem] | None = None
 
 
 _ChildFiber = _ComponentFiber | _NativeFiber | _GroupFiber | _AdvertFiber
@@ -939,6 +960,8 @@ class _DirectScopeCtx:
         "existing_owner",
         "depth",
         "enclosing_slots",
+        "hosts_body",
+        "authored_body",
     )
 
     def __init__(
@@ -951,6 +974,9 @@ class _DirectScopeCtx:
         existing_owner: _OwnerFiber | None,
         depth: int,
         enclosing_slots: tuple[Any, ...] = (),
+        *,
+        hosts_body: bool = False,
+        authored_body: bool = False,
     ) -> None:
         self.frame = frame
         self.emit_target = emit_target
@@ -960,6 +986,12 @@ class _DirectScopeCtx:
         self.existing_owner = existing_owner
         self.depth = depth
         self.enclosing_slots = enclosing_slots
+        # The top-level scope of an authored container helper: its root must
+        # be emitted (not retained) so the caller's with-body can attach to it.
+        self.hosts_body = hosts_body
+        # The with-body of an authored container: as in Transactional Mode, a
+        # raw call_native here would be a second root of the helper.
+        self.authored_body = authored_body
 
     def _mark_body_entered(self) -> None:
         pass
@@ -979,7 +1011,7 @@ class _DirectScopeCtx:
 
     def slot_needs_execution(self, slot_id: Any) -> bool:
         self._mark_body_entered()
-        if slot_id in self.frame.dirty_enclosing_slots:
+        if self.hosts_body or slot_id in self.frame.dirty_enclosing_slots:
             return True
         if self.existing_owner is None:
             return True
@@ -1034,6 +1066,8 @@ class _DirectScopeCtx:
             raise TypeError(
                 f"call_native factory must return UIElement or None; got {type(result).__name__}"
             )
+        if self.authored_body:
+            raise RuntimeError("native container helpers must emit exactly one root UIElement")
         slot_id = ("native_call", call_site_id)
         self.emit_target.append(
             _NativeEmit(
@@ -1183,6 +1217,13 @@ class _DirectScopeCtx:
                 meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
             )
             slot_children: list[_EmitItem] = []
+            # The with-body runs against the container's current root; the
+            # helper renders afterwards and may pick another root (adopted).
+            existing_child_owner: _NativeFiber | None = None
+            if self.existing_owner is not None:
+                found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
+                if isinstance(found, _ComponentFiber):
+                    existing_child_owner = _container_root_native(found)
             self.emit_target.append(
                 _ComponentEmit(
                     slot_id=slot_id,
@@ -1195,15 +1236,9 @@ class _DirectScopeCtx:
                     providers=self.providers,
                     is_classmethod_owner=getattr(callee, "__self__", None),
                     slot_children=slot_children,
+                    body_host=existing_child_owner,
                 )
             )
-            existing_child_owner: _OwnerFiber | None = None
-            if self.existing_owner is not None:
-                found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
-                if isinstance(found, _ComponentFiber) and len(found.child_fibers) == 1:
-                    inner = found.child_fibers[0]
-                    if isinstance(inner, _NativeFiber):
-                        existing_child_owner = inner
             return _ScopeWrapperCM(
                 _DirectScopeCtx(
                     self.frame,
@@ -1214,6 +1249,7 @@ class _DirectScopeCtx:
                     existing_child_owner,
                     self.depth,
                     (*self.enclosing_slots, slot_id),
+                    authored_body=True,
                 )
             )
         raise RuntimeError(f"unsupported container_call target {callee!r}")
@@ -1882,8 +1918,13 @@ class DirectRenderContext:
         attempt: _AttemptResourceLog,
         is_initial: bool,
         slot_children: list[_EmitItem] | None,
+        body_host: _NativeFiber | None = None,
     ) -> bool:
         """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed.
+
+        ``slot_children`` is the caller's with-body when ``fiber`` renders as an
+        authored container; ``body_host`` is the native fiber that held that
+        body before this render, when ``fiber`` itself is new.
 
         A body that raises leaves the fiber's committed state untouched. It
         raises the original exception while the root is being mounted, and
@@ -1908,6 +1949,14 @@ class DirectRenderContext:
             dirty_slots=entry_dirty_slots,
             dirty_enclosing_slots=frozenset(dirty_enclosing) if dirty_enclosing else frozenset(),
         )
+        if slot_children is None:
+            slot_children = fiber.body_children
+        else:
+            # Kept even if this render raises: the caller committed this body,
+            # so a later render of the helper's own attaches it, not an older one.
+            fiber.body_children = slot_children
+        if body_host is None and not is_initial and slot_children is not None:
+            body_host = _container_root_native(fiber)
         scope = _DirectScopeCtx(
             frame=frame,
             emit_target=emitted,
@@ -1916,6 +1965,7 @@ class DirectRenderContext:
             providers=fiber.providers,
             existing_owner=None if is_initial else fiber,
             depth=fiber.depth,
+            hosts_body=slot_children is not None,
         )
         prev_provider_values = (
             {id(p): (p, p.value) for p in fiber.context_providers.values()}
@@ -1938,10 +1988,11 @@ class DirectRenderContext:
             else:
                 meta._func(scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
             if slot_children is not None and not (
-                len(emitted) == 1 and isinstance(emitted[0], _NativeEmit)
+                len(emitted) == 1 and isinstance(emitted[0], (_NativeEmit, _ComponentEmit))
             ):
                 # Same diagnostic as Transactional Mode: the caller's children
-                # have no single native root to attach to.
+                # have no single native root to attach to. A nested component
+                # root is checked the same way when it renders with them.
                 raise RuntimeError("native container helpers must emit exactly one root UIElement")
         except Exception as exc:
             if frame.tentative_subscriptions:
@@ -1964,9 +2015,21 @@ class DirectRenderContext:
             raise _BodyExecutionError(exc) from exc
 
         # If this fiber was invoked as an authored container (``with CBox(...):``),
-        # attach the caller's slot_children onto the emitted root _NativeEmit.
+        # the caller's with-body follows the children the helper put in its root.
+        # A root from a nested component call carries the body on to that call.
         if slot_children is not None:
-            emitted[0].children = slot_children  # type: ignore[union-attr]
+            root = emitted[0]
+            if isinstance(root, _NativeEmit):
+                root.children = [*root.children, *slot_children]
+                if body_host is not None:
+                    root.body_adoption = _BodyAdoption(
+                        host=body_host,
+                        keys=frozenset((item.slot_id, item.key_path) for item in slot_children),
+                    )
+            else:
+                assert isinstance(root, _ComponentEmit)
+                root.slot_children = [*(root.slot_children or ()), *slot_children]
+                root.body_host = body_host
 
         # Body succeeded: commit staged hooks, slot locals, effects, handlers, and providers.
         fiber.pending_dirty_state = None
@@ -2447,6 +2510,7 @@ class DirectRenderContext:
                     attempt=attempt,
                     is_initial=True,
                     slot_children=item.slot_children,
+                    body_host=item.body_host,
                 )
             except BaseException:
                 attempt.teardown_errors.extend(self._release_fiber(cf))
@@ -2510,6 +2574,8 @@ class DirectRenderContext:
             subtree_has_value_props=has_vp,
         )
         try:
+            if item.body_adoption is not None:
+                self._adopt_body(nf, item.body_adoption)
             if item.children:
                 self._reconcile_children(
                     nf,
@@ -2524,6 +2590,42 @@ class DirectRenderContext:
             attempt.teardown_errors.extend(self._release_fiber(nf))
             raise
         return nf
+
+    def _adopt_body(self, nf: _NativeFiber, adoption: _BodyAdoption) -> None:
+        """Move a with-body's fibers from the container's previous root into ``nf``.
+
+        The fibers keep their state, hooks and effects; only their native
+        objects are re-created under ``nf`` (as on a container remount), and
+        the old objects are released. ``nf``'s reconcile then matches the
+        with-body's emits against them.
+        """
+        host = adoption.host
+        moved = [
+            ch
+            for ch in host.child_fibers
+            if (ch.slot_id, ch.key_path) in adoption.keys
+        ]
+        if not moved:
+            return
+        old_roots = self._live_native_roots(moved)
+        moved_ids = {id(ch) for ch in moved}
+        host.child_fibers = [ch for ch in host.child_fibers if id(ch) not in moved_ids]
+        for ch in moved:
+            del host.child_by_key[(ch.slot_id, ch.key_path)]
+        dropped = {id(node) for node in old_roots}
+        host.mounted.child_nodes = [n for n in host.mounted.child_nodes if id(n) not in dropped]
+        depth_delta = nf.depth - host.depth
+        for ch in moved:
+            _rehome_fiber(ch, nf, depth_delta)
+        nf.child_fibers = moved
+        nf.child_by_key = {(ch.slot_id, ch.key_path): ch for ch in moved}
+        self._recreate_natives(moved, nf, host.mounted.mountable)
+        self._sync_native_parent(nf)
+        for node in old_roots:
+            try:
+                self._release_native(node)
+            except Exception as exc:
+                raise _NativeFault(exc) from exc
 
     def _update_component_fiber(
         self,
@@ -2954,6 +3056,36 @@ def _compatible_fiber(existing: _ChildFiber, item: _EmitItem) -> bool:
     if isinstance(item, _MountAdvertEmit):
         return isinstance(existing, _AdvertFiber)
     return False
+
+
+def _container_root_native(fiber: _ComponentFiber) -> _NativeFiber | None:
+    """The native root of an authored container, through nested component roots."""
+    node: _ChildFiber = fiber
+    while isinstance(node, _ComponentFiber) and len(node.child_fibers) == 1:
+        node = node.child_fibers[0]
+    return node if isinstance(node, _NativeFiber) else None
+
+
+def _rehome_fiber(fiber: _ChildFiber, parent_native: _NativeFiber, depth_delta: int) -> None:
+    """Point ``fiber``'s subtree at its new native parent and depth."""
+    if isinstance(fiber, _AdvertFiber):
+        return
+    fiber.parent_native = parent_native
+    fiber.depth += depth_delta
+    for ch in fiber.child_fibers:
+        if isinstance(fiber, _NativeFiber):
+            # Below a moved native fiber the native parent stays; only depths shift.
+            _shift_depth(ch, depth_delta)
+        else:
+            _rehome_fiber(ch, parent_native, depth_delta)
+
+
+def _shift_depth(fiber: _ChildFiber, depth_delta: int) -> None:
+    if isinstance(fiber, _AdvertFiber):
+        return
+    fiber.depth += depth_delta
+    for ch in fiber.child_fibers:
+        _shift_depth(ch, depth_delta)
 
 
 def _any_child_has_value_props(children: list[_ChildFiber]) -> bool:
