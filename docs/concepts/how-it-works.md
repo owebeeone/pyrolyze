@@ -46,8 +46,9 @@ based on where it is in your source. It also records which names each of them
 uses. You do not see any of this; your code reads the same as before.
 
 **First render.** `mount_root(page, ...)` runs your top component once. Each
-widget call creates a real `QLabel`, `QPushButton` or Tk widget, and each piece
-of state is stored under the identity of the call that created it.
+widget call creates a real `QLabel`, `QPushButton` or Tk widget, and PyRolyze
+remembers each widget under the identity of the call that created it. Your
+state is not stored here: it lives in grips.
 
 **Every render after that** matches calls to what already exists by identity.
 A label call finds the label that same call made last time, so PyRolyze
@@ -57,23 +58,23 @@ changes its text instead of making a new one.
 
 ```mermaid
 flowchart TD
-    change["A grip or use_state value changes<br/>(a click, a timer,<br/>a grip set by a worker thread)"] --> mark["The components that read it<br/>are marked to run"]
+    change["A grip changes<br/>(a click, a timer,<br/>a grip set by a worker thread)"] --> mark["The components that read it<br/>are marked to run"]
     mark --> sched["An update is scheduled<br/>on the UI thread"]
     sched --> run["Those components run again<br/>unchanged parts are skipped"]
-    run --> apply["Native widgets are updated in place<br/>and effects run"]
+    run --> apply["Native widgets are updated in place"]
     apply --> idle["Wait for the next change"]
     idle --> change
 ```
 
 Step by step:
 
-1. **Something changes.** Usually a grip: a tap is `set`, a function tap
-   computes a new value, or a background load finishes. A `use_state` setter
-   called from an event handler starts the same process. GRIP is the
-   recommended home for app state; `use_state` is for small bits of state
-   that belong to one component (see [State with GRIP](../guide/state.md)).
-2. **The readers are marked.** Every component that read that value with
-   `use_grip` (or owns that `use_state`) is marked as needing to run.
+1. **Something changes.** A tap is `set` from an event handler, a function
+   tap computes a new value, or a background load, stream or timer in a tap
+   delivers a value. We recommend keeping **all** your state in GRIP taps, so
+   this is the only kind of change your app needs (see
+   [Why we recommend GRIP for all state](../guide/state.md#why-we-recommend-grip-for-all-state)).
+2. **The readers are marked.** Every component that read that grip with
+   `use_grip` is marked as needing to run.
 3. **An update is scheduled.** Nothing redraws straight away. PyRolyze posts
    one update to the UI thread, even when a grip was set from a worker
    thread. Changes that arrive before that update runs are handled together,
@@ -85,15 +86,19 @@ Step by step:
    [below](#what-running-again-costs)).
 5. **Widgets are updated.** Labels get new text, rows move, branches appear or
    disappear. Widgets that did not change are not touched.
-6. **Effects run.** The `use_effect` functions of the components that ran
-   (as their `deps=` allow) run on the UI thread. Exactly when, relative to step 5, depends on the
-   [runtime mode](#two-ways-to-apply-changes).
+6. **Effects run (only if you use `use_effect`).** If a component that ran uses `use_effect`, its effect
+   functions (as their `deps=` allow) run on the UI thread. Exactly when,
+   relative to step 5, depends on the
+   [runtime mode](#two-ways-to-apply-changes). We don't recommend
+   `use_effect`: put loading, subscriptions and timers in taps instead (see
+   [Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect)).
 
 So if you change a grip, only the components that read it run again, and only
 the labels that use it change.
 
-Call `use_state` setters from the UI thread. From a worker thread, set a grip
-instead (see [Runtime modes](../user/Runtime_Modes.md)).
+You can set a grip from any thread, including a worker thread (see
+[Runtime modes](../user/Runtime_Modes.md)). The `use_state` hook, which we
+don't recommend, is different: call its setter only from the UI thread.
 
 A value computed by a function tap arrives a moment after its inputs change,
 so it can cause a second, small update right after the first. Don't rely on
@@ -215,9 +220,9 @@ differently from what you may expect if you know other frameworks.
 
 | You write | What happens |
 | --- | --- |
-| The same component called on two lines | Two separate instances, each with its own state. |
-| A hook such as `use_state` inside an `if` | Safe. It never takes another hook's state. It starts over from its initial value each time the branch turns off and back on. |
-| `for item in keyed(items, key=...)` | Each row's widgets and state belong to its key. Reorder the list and the rows move with their state. |
+| The same component called on two lines | Two separate instances, each with its own widgets. |
+| A widget, component or hook inside an `if` | Safe. It never takes another call's widgets or state. Its widgets are made again each time the branch turns off and back on. |
+| `for item in keyed(items, key=...)` | Each row's widgets belong to its key. Reorder the list and the existing widgets move with their rows. |
 | A new `lambda` passed to a child on every run | Does not by itself make the child run again. |
 
 ### Keys follow the row
@@ -225,22 +230,19 @@ differently from what you may expect if you know other frameworks.
 Inside a loop, the place in the source is the same for every row, so
 PyRolyze needs one more piece of identity: the key. That is why every `for`
 in a component must use `keyed(items, key=...)`. When the list is reordered,
-PyRolyze matches old and new rows by key, moves the existing widgets, and
-keeps each row's state with it. Use a key that is stable and unique, such as
-a record id.
+PyRolyze matches old and new rows by key and moves the existing widgets. Use
+a key that is stable and unique, such as a record id.
 
-### A hook in an `if` resets when the branch turns off
+### A branch that turns off loses its widgets, not your state
 
-A hook inside an `if` has its own identity, so turning the branch on and off
-never shifts state between hooks. A hook *after* the `if` keeps its value. The
-hook inside the branch is discarded while the branch is off, so it starts
-again from its initial value when the branch comes back. If you want a value
-to survive the branch being hidden, keep it in a grip or in a hook outside the
-`if`.
+Everything inside an `if` has its own identity, so turning the branch on and
+off never shifts widgets between calls. While the branch is off, its widgets
+are destroyed; when it comes back, they are made again. Your state is not
+affected, because it lives in grips, outside the component.
 
-This program shows both rules. Each row has a click counter in `use_state`,
-and there is one counter inside an `if` and one after it. Save it as
-`identity_demo.py` and run `python -m identity_demo`:
+This program shows both rules. The click counts are kept in GRIP: one for
+each row, and one for a button inside an `if`. Save it as `identity_demo.py`
+and run `python -m identity_demo`:
 
 ```python
 #@pyrolyze
@@ -248,47 +250,56 @@ import time
 
 from grip_core import Grip, Grok, create_atom_value_tap
 from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
-from pyrolyze.api import keyed, pyrolyze, use_state
+from pyrolyze.api import keyed, pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze_qt6.native_host import mount_root
 from PySide6.QtWidgets import QLabel, QPushButton
 
 ITEMS: Grip[tuple[str, ...]] = define_grip("Identity.Items", ())
+CLICKS: Grip[dict] = define_grip("Identity.Clicks", {})
 SHOW_EXTRA: Grip[bool] = define_grip("Identity.ShowExtra", True)
+EXTRA: Grip[int] = define_grip("Identity.Extra", 0)
+
+
+class Model:
+    def __init__(self) -> None:
+        self.grok = Grok(GRIP_DEFAULT_REGISTRY)
+        self.items_tap = create_atom_value_tap(ITEMS, initial=("milk", "eggs"))
+        self.clicks_tap = create_atom_value_tap(CLICKS, initial={})
+        self.show_tap = create_atom_value_tap(SHOW_EXTRA, initial=True)
+        self.extra_tap = create_atom_value_tap(EXTRA, initial=0)
+        for tap in (self.items_tap, self.clicks_tap, self.show_tap, self.extra_tap):
+            self.grok.main_home_context.register_tap(tap)
+
+    def click(self, item: str) -> None:
+        self.clicks_tap.update(lambda c: {**c, item: c.get(item, 0) + 1})
+
+    def click_extra(self) -> None:
+        self.extra_tap.update(lambda n: n + 1)
 
 
 @pyrolyze
-def row(item: str) -> None:
-    clicks, set_clicks = use_state(0)
+def row(model: Model, item: str) -> None:
+    clicks = use_grip(CLICKS)
     with Qt.CQWidget():
         with Qt.CQHBoxLayout():
-            Qt.CQLabel(f"{item}: {clicks}", objectName=f"label:{item}")
-            Qt.CQPushButton(
-                "+1", objectName=f"inc:{item}", on_clicked=lambda: set_clicks(lambda n: n + 1)
-            )
+            Qt.CQLabel(f"{item}: {clicks.get(item, 0)}", objectName=f"label:{item}")
+            Qt.CQPushButton("+1", objectName=f"inc:{item}", on_clicked=lambda: model.click(item))
 
 
 @pyrolyze
-def page() -> None:
+def page(model: Model) -> None:
     items = use_grip(ITEMS)
     show_extra = use_grip(SHOW_EXTRA)
+    extra = use_grip(EXTRA)
     with Qt.CQWidget():
         with Qt.CQVBoxLayout():
             for item in keyed(items, key=lambda i: i):
-                row(item)
+                row(model, item)
             if show_extra:
-                extra, set_extra = use_state(0)  # a hook inside an if
-                Qt.CQPushButton(
-                    f"extra: {extra}",
-                    objectName="extra",
-                    on_clicked=lambda: set_extra(lambda n: n + 1),
+                Qt.CQPushButton(  # a widget inside an if
+                    f"extra: {extra}", objectName="extra", on_clicked=model.click_extra
                 )
-            after, set_after = use_state(0)  # a hook after the if
-            Qt.CQPushButton(
-                f"after: {after}",
-                objectName="after",
-                on_clicked=lambda: set_after(lambda n: n + 1),
-            )
 
 
 def settle(app) -> None:
@@ -300,12 +311,10 @@ def settle(app) -> None:
 
 
 def main() -> None:
-    grok = Grok(GRIP_DEFAULT_REGISTRY)
-    items_tap = create_atom_value_tap(ITEMS, initial=("milk", "eggs"))
-    show_tap = create_atom_value_tap(SHOW_EXTRA, initial=True)
-    grok.main_home_context.register_tap(items_tap)
-    grok.main_home_context.register_tap(show_tap)
-    root = mount_root(page, configure_store=lambda store: install_grip_session(store, grok))
+    model = Model()
+    root = mount_root(
+        page, model, configure_store=lambda store: install_grip_session(store, model.grok)
+    )
     app = root.host.app
 
     def find(kind, name):
@@ -325,22 +334,23 @@ def main() -> None:
         click("inc:milk", times=2)
         milk_label = find(QLabel, "label:milk")
         print("before:", rows())
-        items_tap.set(("eggs", "milk"))  # reorder the list
+        model.items_tap.set(("eggs", "milk"))  # reorder the list
         settle(app)
         print("after: ", rows())
         print("same QLabel for milk:", find(QLabel, "label:milk") is milk_label)
 
         click("extra", times=2)
-        click("after")
-        print(find(QPushButton, "extra").text(), "|", find(QPushButton, "after").text())
-        show_tap.set(False)  # turn the branch off ...
+        extra_button = find(QPushButton, "extra")
+        print(extra_button.text())
+        model.show_tap.set(False)  # turn the branch off ...
         settle(app)
-        show_tap.set(True)  # ... and on again
+        model.show_tap.set(True)  # ... and on again
         settle(app)
-        print(find(QPushButton, "extra").text(), "|", find(QPushButton, "after").text())
+        print(find(QPushButton, "extra").text())
+        print("same QPushButton:", find(QPushButton, "extra") is extra_button)
     finally:
         root.close()
-        grok.close()
+        model.grok.close()
 
 
 if __name__ == "__main__":
@@ -353,14 +363,21 @@ It prints:
 before: ['milk: 2', 'eggs: 0']
 after:  ['eggs: 0', 'milk: 2']
 same QLabel for milk: True
-extra: 2 | after: 1
-extra: 0 | after: 1
+extra: 2
+extra: 2
+same QPushButton: False
 ```
 
 - The list is reversed, and "milk" still shows 2 clicks. It is the same
   `QLabel` object, moved to its new place.
-- After the `if` turns off and on, the counter inside it is back to 0. The
-  counter after the `if` still shows 1.
+- After the `if` turns off and on, the button is a new `QPushButton`, but it
+  still shows 2, because the count is in a grip.
+
+If you use the `use_state` hook (we don't recommend it), know that its value
+belongs to the place where it is written. A `use_state` inside an `if` is
+thrown away while the branch is off, and starts again from its initial value
+when the branch comes back. In a grip, the value survives. This is one more
+reason to [keep all state in GRIP](../guide/state.md#why-we-recommend-grip-for-all-state).
 
 ### New lambdas do not force a re-run
 
@@ -407,7 +424,8 @@ What this means when you write components:
   whenever that grip changes. Reading a fast-changing grip in a small child,
   instead of in a big parent, keeps each update small.
 - **No side effects in the body.** It can run at any time. Change state in
-  event handlers, model methods and effects.
+  event handlers and model methods, and put loading, subscriptions and timers
+  in taps.
 
 ## Two ways to apply changes
 
@@ -428,8 +446,9 @@ showed before, the error is reported, and the component runs again on the next
 change.
 
 Transactional Mode is all or nothing: an update that fails part way is rolled
-back, including hook state. Direct Mode is quicker because it skips that
-bookkeeping and patches widgets as it goes.
+back, and the widgets (and any `use_state` values, if you use them) stay as
+they were. Direct Mode is quicker because it skips that bookkeeping
+and patches widgets as it goes.
 
 Pick a mode once per process, before the first `mount_root`:
 
@@ -445,10 +464,12 @@ choose the mode in code and how to test in both.
 If you have used another reactive UI framework, this may help you place
 PyRolyze:
 
-- **Like React**, a component is a function that runs again when its state
-  changes, and hooks hold its state.
+- **Like React**, a component is a function that runs again when the data it
+  reads changes. Unlike React, we recommend you don't keep state in hooks
+  (`use_state`, `use_effect`) at all: keep it in GRIP taps, which any
+  component can read.
 - **Like Jetpack Compose and SwiftUI**, identity comes from the place in the
-  source, not from call order, which is why a hook inside an `if` is safe.
+  source, not from call order, which is why a call inside an `if` is safe.
   Loops still need keys.
 - **Unlike SolidJS or Svelte 5**, components do run again; PyRolyze makes that
   cheap by skipping the clean parts instead of avoiding the re-run.

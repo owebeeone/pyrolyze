@@ -273,8 +273,8 @@ natural (`items + (name,)`, as in `add_item`).
 
 ### The value is not a grip
 
-A component re-renders when something it reads through `use_grip` (or its own
-`use_state`) changes. A plain attribute is invisible to PyRolyze:
+A component re-renders when something it reads through `use_grip` changes.
+A plain attribute is invisible to PyRolyze:
 
 ```python
 @pyrolyze
@@ -495,8 +495,10 @@ def counter(model: CounterModel) -> None:
 
 Three quick clicks now give `Count: 3`.
 
-`use_state` has the same trap. `set_count(count + 1)` loses clicks;
-the updater form `set_count(lambda n: n + 1)` does not.
+If you hit this with a `use_state` setter, the answer is the same: move
+the value into a tap and update it with `tap.update(fn)`. We recommend GRIP
+for all state; see
+[Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state).
 
 ---
 
@@ -685,7 +687,8 @@ What is **not** safe from a worker thread:
 - Calling methods on native widgets (for example a `QLabel` you kept from
   `on_mount`). Qt and Tk widgets belong to the GUI thread.
 - Calling a `use_state` setter. It is not guaranteed to run on the GUI
-  thread. Use a grip instead.
+  thread. Use a tap instead; we recommend GRIP for all state (see
+  [Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state)).
 
 If you really need to run something on the Qt GUI thread, post it:
 

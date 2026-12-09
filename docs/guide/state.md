@@ -12,7 +12,12 @@ This page shows you how to:
 - change it from a button or a text field,
 - compute one value from another,
 - give two parts of the window their own independent copies,
-- load data in the background.
+- load data in the background,
+- replace `use_state` and `use_effect` with taps.
+
+We recommend keeping all of your state in GRIP, and not using `use_state` or
+`use_effect` at all. See
+[Why we recommend GRIP for all state](#why-we-recommend-grip-for-all-state).
 
 You need the `grip-pyrolyze` package. It brings in `grip-core-py`, which you
 import as `grip_core`. See [Installation](../getting-started/installation.md).
@@ -106,6 +111,142 @@ model and the component change, so focus on those parts.
     Grips, taps, contexts and drips work almost the same way there, with
     JavaScript naming (`useGrip`, `createAtomValueTap`). What you learn here
     carries over to a React or Vue front end, and the reverse.
+
+## Why we recommend GRIP for all state
+
+We recommend GRIP for **all** of your state. Don't use `use_state` at all,
+and don't use `use_effect` at all. Put everything in GRIP taps: plain values,
+values computed from other values, data loaded in the background,
+subscriptions, timers and any other side effect.
+
+Your components then do only two things: read grips with `use_grip`, and call
+tap setters or model methods from event handlers. That is the whole job of the
+view.
+
+There are four reasons:
+
+1. **Your view code has no state of its own.** Done properly, nothing inside a
+   component holds or owns data. A component is a function of the grips it
+   reads, so it is easy to read, test and change.
+2. **Any view can use any state.** A value in a tap is not tied to one
+   component or to its position in the tree. Another component, a menu, a
+   second window, a test or a background thread can read it or change it
+   without any rewiring.
+3. **The cost is small.** You write one grip definition and one tap: a few
+   lines. And you never have to move the value out of a component later, when
+   a second place needs it.
+4. **You can finish the UI against mock data.** The view only knows grips, not
+   where their values come from. Register a mock tap instead of the real one
+   and the view code does not change. You can build a complete, working UI
+   before the real data source exists, and keep the mock for demos and tests.
+
+```mermaid
+flowchart LR
+    view["View components<br/>use_grip(USER), use_grip(ORDERS)"] --> grips["Grips<br/>USER, ORDERS"]
+    real["Real taps<br/>async tap that calls a service"] -.provides.-> grips
+    mock["Mock taps<br/>atom taps with canned data"] -.provides.-> grips
+```
+
+This app shows reason 4. The `shop` component is written once. At startup,
+`main()` registers either the real provider or the mock provider. Save it as
+`shop_app.py`:
+
+```python
+#@pyrolyze
+import asyncio
+import sys
+
+from grip_core import Grip, Grok, create_async_tap, create_multi_atom_value_tap
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import pyrolyze
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.native_host import mount_root
+
+USER: Grip[str] = define_grip("Shop.User", value_type=str)  # None until loaded
+ORDERS: Grip[tuple] = define_grip("Shop.Orders", ())
+
+
+# The view. It reads grips and nothing else, so it works with any provider.
+@pyrolyze
+def shop() -> None:
+    user = use_grip(USER)
+    orders = use_grip(ORDERS)
+    with Qt.CQMainWindow(windowTitle="Orders", minimumWidth=320):
+        with Qt.CQWidget():
+            with Qt.CQVBoxLayout():
+                Qt.CQLabel(f"Signed in as {user}" if user else "Loading...", objectName="user")
+                Qt.CQLabel(f"Orders: {', '.join(orders) or 'none'}", objectName="orders")
+
+
+# The real provider: an async tap that would call your service.
+async def fetch_account(params) -> dict:
+    await asyncio.sleep(1.0)  # stands in for a slow network call
+    return {USER: "ada@example.com", ORDERS: ("Keyboard", "Monitor")}
+
+
+def provide_real_data(grok: Grok) -> None:
+    grok.main_home_context.register_tap(
+        create_async_tap(provides=[USER, ORDERS], fetcher=fetch_account)
+    )
+
+
+# The mock provider: canned values, available at once, no service needed.
+def provide_mock_data(grok: Grok) -> None:
+    grok.main_home_context.register_tap(
+        create_multi_atom_value_tap({USER: "Test User", ORDERS: ("Mock A", "Mock B", "Mock C")})
+    )
+
+
+def main() -> int:
+    grok = Grok(GRIP_DEFAULT_REGISTRY)
+    if "--mock" in sys.argv:
+        provide_mock_data(grok)
+    else:
+        provide_real_data(grok)
+    root = mount_root(shop, configure_store=lambda store: install_grip_session(store, grok))
+    try:
+        return root.host.exec()
+    finally:
+        root.close()
+        grok.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+Run it with the real provider:
+
+```bash
+python -m shop_app
+```
+
+The window shows `Loading...` and `Orders: none` for a second, then
+`Signed in as ada@example.com` and `Orders: Keyboard, Monitor`.
+
+Run it with the mock provider:
+
+```bash
+python -m shop_app --mock
+```
+
+The window shows `Signed in as Test User` and `Orders: Mock A, Mock B, Mock C`
+straight away. The `shop` component did not change.
+
+In a real project, put the view, the real taps and the mock taps in separate
+modules, and let `main()` (or a test) pick which taps to register. You can
+also give only part of the window mock data, by registering the mock tap in a
+child context (see
+[Independent copies](#independent-copies-for-parts-of-the-window)).
+Or let a matching context pick the mock or the real provider based on another
+grip, such as a "demo mode" setting. The
+[grip-pyrolyze user guide](https://github.com/owebeeone/grip-pyrolyze/blob/main/docs/UserGuide.md)
+explains matching contexts.
+
+The rest of this page shows how to build each kind of state with GRIP. If you
+are used to `use_state` and `use_effect` from React, see
+[Instead of `use_state` and `use_effect`](#instead-of-use_state-and-use_effect)
+for the GRIP version of each common case.
 
 ## The four pieces
 
@@ -766,6 +907,268 @@ runs on its own.
     loading both in one process raises `DuplicateGrip`.
     [Backends](backends.md) shows this layout.
 
+## Instead of `use_state` and `use_effect`
+
+PyRolyze still includes `use_state`, `use_effect`, `use_mount` and
+`use_unmount` as part of its API, but we don't recommend them, for the
+reasons in
+[Why we recommend GRIP for all state](#why-we-recommend-grip-for-all-state).
+State inside a component is invisible to the rest of the app, is lost when the
+component leaves the tree, and can't be swapped for mock data.
+
+This section shows the GRIP version of each common case.
+
+| You would write | Use this instead |
+| --- | --- |
+| `use_state` for a value one component changes | An atom tap, in a child context if each copy of the component needs its own value |
+| `use_effect` that loads data | An async tap (`create_async_tap`) |
+| `use_effect` that starts a timer or a subscription and stops it on cleanup | An async stream tap (`create_async_stream_multi_tap`) |
+| A value computed from other values | A function tap (`create_function_tap`) |
+
+### A flag for each copy of a component
+
+A section that opens and closes looks like private visual state. Put it in
+GRIP anyway: give each section its own context and its own atom tap. Then the
+model can open every section at once, and a test can check or set any of
+them. Save this as `details_app.py` and run `python -m details_app`:
+
+```python
+#@pyrolyze
+from functools import partial
+
+from grip_core import AtomValueTap, Grip, GripContext, Grok, create_atom_value_tap
+from grip_pyrolyze import (
+    GRIP_DEFAULT_REGISTRY,
+    define_grip,
+    install_grip_session,
+    push_grip_context,
+    use_grip,
+)
+from pyrolyze.api import pyrolyze
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.native_host import mount_root
+
+EXPANDED: Grip[bool] = define_grip("Details.Expanded", False)
+
+SECTIONS = {"licence": "MIT licensed.", "credits": "Made with PyRolyze."}
+
+
+class DetailsModel:
+    def __init__(self) -> None:
+        self.grok = Grok(GRIP_DEFAULT_REGISTRY)
+        main = self.grok.main_presentation_context
+        # One context per section, each with its own EXPANDED flag.
+        self.contexts: dict[str, GripContext] = {}
+        self.expanded_taps: dict[str, AtomValueTap] = {}
+        for name in SECTIONS:
+            ctx = main.get_or_create_child_context(name)
+            tap = create_atom_value_tap(EXPANDED, initial=False)
+            ctx.register_tap(tap)
+            self.contexts[name] = ctx  # keep a reference to the context
+            self.expanded_taps[name] = tap
+
+    def toggle(self, name: str) -> None:
+        self.expanded_taps[name].update(lambda value: not value)
+
+    def expand_all(self) -> None:
+        for tap in self.expanded_taps.values():
+            tap.set(True)
+
+    def close(self) -> None:
+        self.grok.close()
+
+
+@pyrolyze
+def details(model: DetailsModel, name: str, text: str) -> None:
+    expanded = use_grip(EXPANDED)  # this section's own flag
+    with Qt.CQWidget():
+        with Qt.CQVBoxLayout():
+            Qt.CQPushButton(
+                ("Hide " if expanded else "Show ") + name,
+                objectName=f"{name}:toggle",
+                on_clicked=partial(model.toggle, name),
+            )
+            if expanded:
+                Qt.CQLabel(text, objectName=f"{name}:text")
+
+
+@pyrolyze
+def app(model: DetailsModel) -> None:
+    with Qt.CQMainWindow(windowTitle="Details", minimumWidth=300):
+        with Qt.CQWidget():
+            with Qt.CQVBoxLayout():
+                Qt.CQPushButton("Expand all", objectName="expand_all", on_clicked=model.expand_all)
+                push_grip_context(
+                    "licence", details, model=model, name="licence", text=SECTIONS["licence"]
+                )
+                push_grip_context(
+                    "credits", details, model=model, name="credits", text=SECTIONS["credits"]
+                )
+
+
+def main() -> int:
+    model = DetailsModel()
+    root = mount_root(
+        app,
+        model,
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
+    try:
+        return root.host.exec()
+    finally:
+        root.close()
+        model.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+The window shows **Expand all**, **Show licence** and **Show credits**.
+Clicking **Show credits** opens only that section. **Expand all** opens both,
+which `use_state` could not do from outside the components.
+
+This is the [panes](#independent-copies-for-parts-of-the-window) pattern
+again: the model creates a named child context per section and registers an
+`EXPANDED` tap in it, and `push_grip_context` draws each `details` call in the
+context with the same name. Inside `details`, `use_grip(EXPANDED)` finds that
+section's own tap.
+
+### Loading data
+
+Use an async tap, not an effect that fetches and stores the result. The tap
+runs the fetch when a component first reads the grip, fetches again when its
+parameters change, shares one request between all readers, and drops results
+that arrive too late. See
+[Loading data in the background](#loading-data-in-the-background) for a full
+example. As the `shop_app` example above shows, you can register a mock tap
+for the same grips during development.
+
+### Timers and subscriptions with cleanup
+
+A timer, a socket or a file watcher needs to start, deliver values, and stop
+when nobody needs it. An **async stream tap** does all three. You give it an
+async generator; GRIP starts it when the first component reads one of its
+grips, and stops it when the last one goes away. Put your cleanup in a
+`finally` block.
+
+This app shows a tick count while **Show clock** is checked. Save it as
+`clock_app.py` and run `python -m clock_app`:
+
+```python
+#@pyrolyze
+import asyncio
+
+from grip_core import Grip, Grok, create_async_stream_multi_tap, create_atom_value_tap
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import pyrolyze
+from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
+from pyrolyze_qt6.native_host import mount_root
+
+SHOW_CLOCK: Grip[bool] = define_grip("Clock.Show", True)
+TICKS: Grip[int] = define_grip("Clock.Ticks", 0)
+
+
+async def tick_every_200ms(params, cancel_event: asyncio.Event):
+    print("timer started")
+    try:
+        count = 0
+        while not cancel_event.is_set():
+            await asyncio.sleep(0.2)
+            count += 1
+            yield count
+    finally:
+        print("timer stopped")  # your cleanup goes here
+
+
+class ClockModel:
+    def __init__(self) -> None:
+        self.grok = Grok(GRIP_DEFAULT_REGISTRY)
+        home = self.grok.main_home_context
+        self.show_tap = create_atom_value_tap(SHOW_CLOCK, initial=True)
+        home.register_tap(self.show_tap)
+        home.register_tap(
+            create_async_stream_multi_tap(
+                provides=[TICKS],
+                request_key_of=lambda params: "clock",
+                subscribe=tick_every_200ms,
+                map_event=lambda params, count: {TICKS: count},
+                cleanup_delay_ms=0,  # stop as soon as nobody reads TICKS
+            )
+        )
+
+    def set_show(self, checked: bool) -> None:
+        self.show_tap.set(checked)
+
+    def close(self) -> None:
+        self.grok.close()
+
+
+@pyrolyze
+def clock() -> None:
+    ticks = use_grip(TICKS)
+    Qt.CQLabel(f"Ticks: {ticks}", objectName="ticks")
+
+
+@pyrolyze
+def app(model: ClockModel) -> None:
+    show = use_grip(SHOW_CLOCK)
+    with Qt.CQMainWindow(windowTitle="Clock", minimumWidth=240):
+        with Qt.CQWidget():
+            with Qt.CQVBoxLayout():
+                Qt.CQCheckBox("Show clock", checked=show, on_toggled=model.set_show, objectName="show")
+                if show:
+                    clock()
+
+
+def main() -> int:
+    model = ClockModel()
+    root = mount_root(
+        app,
+        model,
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
+    try:
+        return root.host.exec()
+    finally:
+        root.close()
+        model.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+The console prints `timer started` and the label counts up five times a
+second. Uncheck **Show clock**: the `clock` component leaves the window,
+nothing reads `TICKS` any more, and the console prints `timer stopped`. Check
+it again and the timer starts over from 1.
+
+- `subscribe` is your async generator. It receives the parameters and an
+  `asyncio.Event` that GRIP sets when the stream should stop. Each value it
+  yields is an event.
+- `map_event` turns an event into a dict from grip to value.
+- `request_key_of` names the stream. Readers whose key is the same share one
+  stream. Read parameters from `params.destination_params` and
+  `params.home_params`, as in an async tap, when you list
+  `destination_param_grips` or `home_param_grips`.
+- `cleanup_delay_ms` is how long the stream keeps running after its last
+  reader leaves. The default is 1000 ms, which avoids a restart when a
+  component is removed and added back quickly.
+- The generator runs on GRIP's background loop, like a fetcher, so the
+  values reach the screen safely.
+
+You don't need `use_effect` for code that must run when the timer stops: the
+`finally` block runs both when the last reader leaves and when the Grok
+closes.
+
+!!! note "`on_mount` and `on_unmount` on native widgets are different"
+    A widget's `on_mount` handler gives you the real `QWidget` or Tk widget,
+    so you can call toolkit methods on it. Keep using those handlers for that
+    (see [Lifecycle and native widgets](lifecycle-and-native-widgets.md)).
+    If such a handler would set up something stateful, such as a timer or a
+    connection, put that in a tap instead.
+
 ## Common errors
 
 | Message | Cause | Fix |
@@ -775,84 +1178,6 @@ runs on its own.
 | `DuplicateGrip: Grip 'app:Counter.Count' is already registered` | The same grip name was defined twice. | Define grips once, in one module, and import them. |
 | `use_grip() requires a pyrolyze plain-call runtime context` | `use_grip` was called inside an expression, or outside a component. | Write `value = use_grip(GRIP)` as its own line in the component body. |
 | A label shows `ExternalStoreRef(...)` | Same cause as above, with a context argument. | Same fix. |
-
-## Escape hatch: private visual state with `use_state`
-
-Keep application state in GRIP. This section covers the one exception.
-
-Sometimes a value is purely visual and private to one widget: is this section
-expanded? Which tab is hovered? Nobody else needs to know. For that, PyRolyze
-has `use_state`. Save this as `details_app.py` and run `python -m details_app`:
-
-```python
-#@pyrolyze
-from pyrolyze.api import pyrolyze, use_state
-from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze_qt6.native_host import mount_root
-
-
-@pyrolyze
-def details(summary: str, text: str) -> None:
-    expanded, set_expanded = use_state(False)  # private, purely visual
-    with Qt.CQWidget():
-        with Qt.CQVBoxLayout():
-            Qt.CQPushButton(
-                ("Hide " if expanded else "Show ") + summary,
-                objectName=f"{summary}:toggle",
-                on_clicked=lambda: set_expanded(lambda value: not value),
-            )
-            if expanded:
-                Qt.CQLabel(text, objectName=f"{summary}:text")
-
-
-@pyrolyze
-def app() -> None:
-    with Qt.CQMainWindow(windowTitle="Details", minimumWidth=300):
-        with Qt.CQWidget():
-            with Qt.CQVBoxLayout():
-                details("licence", "MIT licensed.")
-                details("credits", "Made with PyRolyze.")
-
-
-def main() -> int:
-    root = mount_root(app)
-    try:
-        return root.host.exec()
-    finally:
-        root.close()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-```
-
-Each `details` call has its own `expanded` flag. Clicking **Show licence**
-opens only that section.
-
-`use_state` is easy to reach for, and easy to misuse. Before you use it, check
-these caveats:
-
-- **It is invisible to everything else.** No other component, no model method,
-  no test and no background thread can read or change it. Once a second place
-  needs the value, move it into GRIP.
-- **It belongs to the component's position.** The value lives as long as that
-  call stays at the same place in the tree. If an `if` removes the component,
-  or a keyed loop drops its item, the value is gone and comes back as the
-  initial value.
-- **Handlers can see stale values.** A lambda captures the value from the draw
-  that created it. Two quick clicks on
-  `on_clicked=lambda: set_count(count + 1)` both compute from the same old
-  `count`, so the count goes up by one, not two. Use the updater form, which
-  always gets the latest value:
-
-    ```python
-    on_clicked=lambda: set_expanded(lambda value: not value)
-    ```
-
-!!! tip "Rule of thumb"
-    If the value is application data, or anything a model, a test or another
-    component might care about, put it in GRIP. Use `use_state` only for small,
-    private, visual details.
 
 ## Learn more
 

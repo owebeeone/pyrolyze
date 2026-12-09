@@ -314,11 +314,12 @@ ready to use straight away.
 
 Always pair `mount_root` with `root.close()` in a `finally` block, as in the
 examples. `root.close()` unmounts every component, which runs its cleanups
-(effect cleanups, `use_unmount` and `on_unmount` callbacks), and then closes
-the window. Calling it twice is safe.
+(such as `on_unmount` callbacks), and then closes the window. Calling it
+twice is safe.
 
 Close your own model after the root, so nothing renders after its state is
-gone. In the examples, `model.close()` closes the `Grok`.
+gone. In the examples, `model.close()` closes the `Grok`, which also stops
+any streams and timers your taps are running.
 
 **When the user closes the window:**
 
@@ -509,10 +510,11 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-!!! warning "Keep `use_state` setters on the UI thread"
-    Only call a `use_state` setter from UI event handlers on the UI thread.
-    Never call one from a worker thread. Anything a worker updates belongs in
-    GRIP.
+!!! note "Workers update taps, not hooks"
+    A worker thread can set a tap, as above. Do not reach for `use_state` or
+    `use_effect` for this, or for anything else: we recommend keeping all
+    state in GRIP. See
+    [Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state).
 
 ## Runtime modes
 

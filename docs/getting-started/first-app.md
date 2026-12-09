@@ -297,12 +297,14 @@ A few details worth knowing:
   raises `DuplicateGrip`.
 - **Close the `Grok`** when you are done, as `main` does with `model.close()`.
 
-!!! note "Why not `use_state`?"
-    PyRolyze also has a `use_state` hook that stores a value inside one
-    component. It is handy for small, private, visual details such as
-    "is this panel expanded". For app data, prefer GRIP: the data lives in your
-    model, any component can read it, and you can test it without a UI. See
-    [State](../guide/state.md) for more.
+!!! note "Why not `use_state` or `use_effect`?"
+    PyRolyze also has `use_state` and `use_effect` hooks, but we recommend
+    you do not use them at all. Put every piece of state, including small
+    details such as "is this panel expanded", in a GRIP tap. Your components
+    then only read grips and call model methods, any other view can use the
+    same state, and you can swap in a mock data provider without changing the
+    view code. The cost is small: a grip definition and a tap. See
+    [Why we recommend GRIP for all state](../guide/state.md#why-we-recommend-grip-for-all-state).
 
 ## Step 4: Handling input
 

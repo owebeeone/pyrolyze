@@ -21,7 +21,7 @@ changes:
 
 ```mermaid
 flowchart LR
-    change["A value changes<br/>(a grip, use_state)"] --> q2["Updates:<br/>what has to run again?"]
+    change["A value changes<br/>(a grip is set)"] --> q2["Updates:<br/>what has to run again?"]
     q2 --> q1["Identity:<br/>which old state and widgets<br/>belong to each part?"]
     q1 --> screen["Widgets on screen<br/>are patched"]
 ```
@@ -42,14 +42,17 @@ PyRolyze recognises each hook, child component and widget by **where it is
 written in your source**, not by the order things happened to run in. In
 practice:
 
-- **A hook inside an `if` is fine.** It has its own place, so it never takes
-  a neighbour's state. While the branch is not taken, its state is thrown
-  away, and the next time the branch runs it starts again from its initial
-  value. A hook written after the `if` keeps its value either way.
+- **A call inside an `if` is fine.** A widget, child component or hook in
+  the branch has its own place, so it never takes a neighbour's widgets or
+  state. While the branch is not taken, its widgets are thrown away and made
+  again the next time the branch runs. Keep your state in GRIP and it is not
+  affected. (If you do use the `use_state` hook, which we don't recommend, its
+  value inside the `if` is thrown away too and starts again from its initial
+  value.)
 - **Loops are matched by key.** Every `for` in a component must use
   `keyed(items, key=...)`; a loop without it is rejected when the module is
   imported, with `PYR-E-MISSING-KEY`. When the list is reordered, each row
-  keeps its own widgets and its own hook state, because they follow the key.
+  keeps its own widgets, because they follow the key.
 - **That includes loops that only compute a value.** `total = 0` followed by
   `for x in items: total += x` in a component body is rejected too. Use
   `sum(items)` or a comprehension, or move the loop into an ordinary helper
@@ -91,21 +94,27 @@ This app prints a line each time a component body runs. Save it as
 #@pyrolyze
 from grip_core import Grip, Grok, create_atom_value_tap
 from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
-from pyrolyze.api import pyrolyze, use_state
+from pyrolyze.api import pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze_qt6.native_host import mount_root
 
 COUNT: Grip[int] = define_grip("WhoRuns.Count", 0)
+DARK: Grip[bool] = define_grip("WhoRuns.Dark", False)
 
 
 class CounterModel:
     def __init__(self) -> None:
         self.grok = Grok(GRIP_DEFAULT_REGISTRY)
         self.count_tap = create_atom_value_tap(COUNT, initial=0)
+        self.dark_tap = create_atom_value_tap(DARK, initial=False)
         self.grok.main_home_context.register_tap(self.count_tap)
+        self.grok.main_home_context.register_tap(self.dark_tap)
 
     def increment(self) -> None:
         self.count_tap.update(lambda n: n + 1)
+
+    def set_dark(self, dark: bool) -> None:
+        self.dark_tap.set(dark)
 
     def close(self) -> None:
         self.grok.close()
@@ -127,10 +136,10 @@ def toolbar(on_add) -> None:
 @pyrolyze
 def panel(model: CounterModel) -> None:
     print("panel runs")
-    dark, set_dark = use_state(False)
+    dark = use_grip(DARK)
     count_label()
     toolbar(lambda: model.increment())
-    Qt.CQCheckBox("Dark", checked=dark, on_toggled=set_dark)
+    Qt.CQCheckBox("Dark", checked=dark, on_toggled=model.set_dark)
 
 
 @pyrolyze
@@ -165,12 +174,35 @@ What you see in the terminal:
 | --- | --- | --- |
 | Start the app | `panel runs`, `count_label runs`, `toolbar runs` | Everything runs once to build the window. |
 | Click **+1** | `count_label runs` | Only `count_label` reads `COUNT`. `panel` and `toolbar` do not run. |
-| Tick **Dark** | `panel runs` | `panel` owns the `dark` state, so it runs. `count_label` and `toolbar` are skipped. |
+| Tick **Dark** | `panel runs` | `panel` reads `DARK`, so it runs. `count_label` and `toolbar` are skipped. |
 
 Look at the last row. `panel` builds a brand-new `lambda` each time it runs,
 yet `toolbar` is skipped: a new lambda does not count as a changed input by
 itself. In React you would reach for `useCallback` and
 `memo` to get this; in PyRolyze you do not need to.
+
+Notice too that no component holds state. In React, `dark` would be a
+`useState` in `panel`. Here it is a grip with a tap in the model, like
+`COUNT`. Any other component could read or change it, and a test could set it
+directly. We recommend this for all state: see
+[Why we recommend GRIP for all state](../guide/state.md#why-we-recommend-grip-for-all-state).
+
+## From React hooks to GRIP
+
+If you come from React, these are the habits to change:
+
+| In React you use | In PyRolyze we recommend | Instead of |
+| --- | --- | --- |
+| `useState` | A grip and an atom tap; read it with `use_grip`, change it from an event handler or model method | `use_state` (not recommended) |
+| `useMemo` for a derived value | A function tap | computing it in the component body |
+| `useEffect` to fetch data | An async tap (`create_async_tap`) | `use_effect` (not recommended) |
+| `useEffect` with cleanup for a subscription or timer | A stream tap (`create_async_stream_multi_tap`); cleanup goes in the `finally:` of the async generator you give it | `use_effect` (not recommended) |
+| Context and providers for mock data | Register a mock tap instead of the real one | changing the view code |
+
+`use_state`, `use_effect`, `use_mount` and `use_unmount` are still part of
+the API, but we don't recommend them. Each one ties state or side effects to one
+component's place in the tree. [Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect)
+shows the GRIP version of each common case.
 
 ## The closest relative: Jetpack Compose
 
@@ -179,7 +211,7 @@ PyRolyze.
 
 - **Identity comes from the source.** Like Compose's positional memoization
   and SwiftUI's structural identity, PyRolyze knows where each call is
-  written. That is why hooks may sit inside `if` blocks, and why only loops
+  written. That is why a call may sit inside an `if` block, and why only loops
   need keys.
 - **Components run again, but clean parts are skipped.** Compose re-runs the
   scopes that read changed state and skips calls whose parameters are
@@ -205,17 +237,22 @@ and then applied to the widgets together; this is called a **transaction**.
 | | Transactional Mode (default) | Direct Mode |
 | --- | --- | --- |
 | How widgets change | All changes from the update are collected, then applied to the widgets together. | Widgets are patched as each component renders. |
-| A `use_effect` on an update sees | the widgets as they were **before** this update | the widgets **after** this update |
+| A `use_effect` (not recommended) on an update sees | the widgets as they were **before** this update | the widgets **after** this update |
 
 ## What this means for you
 
+- **Keep all state in GRIP.** Don't use `use_state` or `use_effect`. Put
+  values, derived values, loading, subscriptions and timers in taps; your
+  components only read grips and call tap setters or model methods. Then any
+  view can use any state, and you can swap in mock data without touching the
+  view (see
+  [Why we recommend GRIP for all state](../guide/state.md#why-we-recommend-grip-for-all-state)).
 - **Always key your loops, with a stable id.** `keyed(tasks, key=lambda t: t.id)`
-  keeps each row's widgets and hook state attached to the right item when the
-  list is sorted, filtered or reordered. Keys must be unique within a loop.
-- **Hooks in `if` blocks are allowed.** Unlike React, a hook inside an `if`
-  does not disturb the hooks around it. Just remember that its state resets
-  when the branch is not taken and then comes back. If the value must survive,
-  keep it in GRIP, or in a hook outside the `if`.
+  keeps each row's widgets attached to the right item when the list is
+  sorted, filtered or reordered. Keys must be unique within a loop.
+- **`if` blocks are allowed anywhere.** Unlike React, a call inside an `if`
+  does not disturb the calls around it. Its widgets are made again when the
+  branch is not taken and then comes back; state in GRIP is not affected.
 - **Pass lambdas freely.** A new lambda does not by itself make a child
   component run again. There is no `useCallback` to remember.
 - **Keep the component body cheap.** Assignments and plain helper calls run
@@ -227,9 +264,10 @@ and then applied to the widgets together; this is called a **transaction**.
 - **Read state where it is shown.** Because only components that read a grip
   run again, reading a grip in a small child component instead of the whole
   page keeps updates small.
-- **Effects run after the body, never during it.** If an effect needs the
-  updated native widget, read it in Direct Mode, or read your state instead
-  of the widget.
+- **Side effects belong in taps, not in components.** Put loading in an async
+  tap, and subscriptions and timers in a stream tap. A stream tap starts when
+  a component first reads its grips and stops after the last reader goes
+  away, so you don't need `use_effect` to set up or clean up.
 - **Updates are batched.** Several changes made in one event handler cause one
   re-run, on the next turn of the event loop, not one per change. Tests should
   wait for the new text rather than check straight away (see

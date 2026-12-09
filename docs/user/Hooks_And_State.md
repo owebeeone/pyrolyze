@@ -1,5 +1,12 @@
 # Hooks And State
 
+!!! warning "We recommend GRIP for all state"
+    Keep all of your state in GRIP taps: values, loading, subscriptions,
+    timers and other side effects. We do not recommend `use_state`,
+    `use_effect`, `use_mount` or `use_unmount` in new code. They are
+    documented here for reference and for existing code. See
+    [why we recommend GRIP for all state](../guide/state.md#why-we-recommend-grip-for-all-state).
+
 The public hooks live in `src/pyrolyze/hooks.py` and are re-exported through
 `pyrolyze.api`:
 
@@ -14,6 +21,10 @@ The public hooks live in `src/pyrolyze/hooks.py` and are re-exported through
 Call hooks inside `@pyrolyze` bodies (or inside a custom hook, below), in the
 same order on every render. Each hook call gets its own key within the calling
 slot, numbered in call order.
+
+This example shows the hook API for reference. In an app, this state belongs in
+GRIP taps; see
+[Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect).
 
 ```python
 #@pyrolyze
@@ -38,6 +49,9 @@ def counter(label: str) -> None:
 
 ## `use_state`
 
+Not recommended: keep this in a GRIP tap instead. See
+[Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect).
+
 `use_state(initial)` returns the current value and a setter. The setter takes
 either a replacement value or an updater function `old -> new`. A write that
 does not change the value (identical or equal) does nothing; any other write
@@ -57,6 +71,9 @@ mounted, so it also keeps an object alive for the component's lifetime.
 
 ## `use_effect`
 
+Not recommended: keep this in a GRIP tap instead. See
+[Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect).
+
 `use_effect(effect, deps=...)` runs `effect` after the render commits. The
 effect may return a cleanup callable, which runs before the effect runs again
 and when the slot unmounts.
@@ -73,6 +90,9 @@ run after the widgets are patched, so an effect sees the updated widgets. See
 [Runtime_Modes.md](Runtime_Modes.md).
 
 ## `use_mount` and `use_unmount`
+
+Not recommended: keep this in a GRIP tap instead. See
+[Instead of `use_state` and `use_effect`](../guide/state.md#instead-of-use_state-and-use_effect).
 
 - `use_mount(effect)` is `use_effect(effect, deps=())`.
 - `use_unmount(cleanup)` runs `cleanup` when the slot unmounts. The callback
@@ -97,7 +117,10 @@ for that key. See [../design/App_Context_Framework.md](../design/App_Context_Fra
 A custom hook is a plain function with a keyword parameter annotated
 `SlotRuntimeContext`. The runtime passes the calling slot's context in that
 parameter; forward it to the built-in hooks as `__pyrolyze_ctx`. A custom hook
-may call several hooks, and each call keeps its own state:
+may call several hooks, and each call keeps its own state.
+
+The `use_toggle` example below shows the hook API for reference. In an app,
+this state belongs in GRIP taps instead.
 
 ```python
 from typing import Any, Callable, cast

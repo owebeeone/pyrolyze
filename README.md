@@ -6,7 +6,8 @@ imported, the PyRolyze compiler rewrites them into explicit runtime calls, and
 the runtime re-runs only what changed and reconciles the result into native
 widgets (Qt 6 or Tkinter).
 
-- Declarative components with hooks such as `use_state` and `use_effect`
+- Application state in [GRIP](https://github.com/owebeeone/grip-pyrolyze):
+  components read named values, and taps own the data and side effects
 - Compiler output that is inspectable and testable
 - A runtime that tracks ownership and invalidation explicitly, with no
   hand-written update code
@@ -14,19 +15,24 @@ widgets (Qt 6 or Tkinter).
 
 Supported Python versions: 3.12, 3.13, 3.14 and 3.15.
 
-For UIs backed by application data, pair PyRolyze with
-[GRIP–PyRolyze](https://github.com/owebeeone/grip-pyrolyze). Components read
-named values, and the app chooses which providers supply them. The
+We recommend GRIP for all state. Don't use `use_state` or `use_effect` at all:
+keep values, loading, subscriptions, timers and other side effects in GRIP
+taps. Your view code then holds no state, any view can share it, it costs only
+a grip and a tap, and you can swap in a mock data provider without touching
+the view. See
+[why we recommend GRIP for all state](https://owebeeone.github.io/pyrolyze/guide/state/#why-we-recommend-grip-for-all-state).
+The
 [GRIP quickstart](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/GRIP_Quickstart.md)
 shows how to swap a test value for data from a file using the same view.
 
 ## Install
 
-`pyrolyze` is the compiler and runtime. Install it with a backend:
+`pyrolyze` is the compiler and runtime. Install it with a backend and
+`grip-pyrolyze` for state:
 
 ```sh
-pip install pyrolyze pyrolyze-qt6   # Qt 6 through PySide6
-pip install pyrolyze pyrolyze-tk    # Tkinter (needs a Python build with Tcl/Tk)
+pip install pyrolyze pyrolyze-qt6 grip-pyrolyze   # Qt 6 through PySide6
+pip install pyrolyze pyrolyze-tk grip-pyrolyze    # Tkinter (needs a Python build with Tcl/Tk)
 ```
 
 | Backend | Distribution | Native author import |
@@ -41,7 +47,7 @@ only modules marked with a `#@pyrolyze` comment in their first two lines:
 
 ```python
 #@pyrolyze
-from pyrolyze.api import pyrolyze, use_state
+from pyrolyze.api import pyrolyze
 ```
 
 The hook has to be active before the module is loaded:
@@ -69,43 +75,59 @@ installed as above):
 
 ```python
 #@pyrolyze
-from PySide6.QtCore import QTimer
-
-from pyrolyze.api import pyrolyze, use_state
-from pyrolyze.runtime import RenderContext, dirtyof
+from grip_core import Grip, Grok, create_atom_value_tap
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze_qt6.native_host import create_host, reconcile_window_content
+from pyrolyze_qt6.native_host import mount_root
+
+COUNT: Grip[int] = define_grip("Counter.Count", 0)
+
+
+class CounterModel:
+    def __init__(self) -> None:
+        self.grok = Grok(GRIP_DEFAULT_REGISTRY)
+        self.count_tap = create_atom_value_tap(COUNT, initial=0)
+        self.grok.main_home_context.register_tap(self.count_tap)
+
+    def increment(self) -> None:
+        self.count_tap.update(lambda n: n + 1)
 
 
 @pyrolyze
-def counter() -> None:
-    count, set_count = use_state(0)
+def counter(model: CounterModel) -> None:
+    count = use_grip(COUNT)
     with Qt.CQMainWindow(windowTitle="PyRolyze counter", minimumWidth=260):
         with Qt.CQWidget():
             with Qt.CQVBoxLayout():
                 Qt.CQLabel(f"Clicked {count} times")
-                Qt.CQPushButton("Click me", on_clicked=lambda: set_count(lambda n: n + 1))
+                Qt.CQPushButton("Click me", on_clicked=model.increment)
 
 
 def main() -> int:
-    host, ctx = create_host(), RenderContext()
-
-    def show_committed_ui() -> None:
-        reconcile_window_content(host, ctx.committed_ui())
-
-    # State changes schedule a re-render on the Qt event loop.
-    ctx.set_flush_poster(lambda flush: QTimer.singleShot(0, lambda: (flush(), show_committed_ui())))
-    ctx.mount(lambda: counter._pyrolyze_meta._func(ctx, dirtyof()))
-    show_committed_ui()
+    model = CounterModel()
+    root = mount_root(
+        counter,
+        model,
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
     try:
-        return host.exec()
+        return root.host.exec()
     finally:
-        ctx.close_app_contexts()
+        root.close()
+        model.grok.close()
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
 ```
+
+The count lives in a GRIP tap owned by the model. The component only reads it
+with `use_grip` and calls `model.increment` when the button is clicked. The
+`Grok` is the GRIP graph that holds your taps; `install_grip_session`, passed
+as `configure_store`, connects it to the mounted UI. See
+[the four pieces](https://owebeeone.github.io/pyrolyze/guide/state/#the-four-pieces)
+for the full explanation.
 
 ## Example: Tkinter
 
@@ -113,35 +135,47 @@ Save as `counter_tk.py`, then run `python -m counter_tk`:
 
 ```python
 #@pyrolyze
-from pyrolyze.api import mount, pyrolyze, use_state
-from pyrolyze.runtime import RenderContext, dirtyof
+from grip_core import Grip, Grok, create_atom_value_tap
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import mount, pyrolyze
 from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
-from pyrolyze_tk.native_host import create_host, reconcile_window_content
+from pyrolyze_tk.native_host import mount_root
+
+COUNT: Grip[int] = define_grip("Counter.Count", 0)
+
+
+class CounterModel:
+    def __init__(self) -> None:
+        self.grok = Grok(GRIP_DEFAULT_REGISTRY)
+        self.count_tap = create_atom_value_tap(COUNT, initial=0)
+        self.grok.main_home_context.register_tap(self.count_tap)
+
+    def increment(self) -> None:
+        self.count_tap.update(lambda n: n + 1)
 
 
 @pyrolyze
-def counter() -> None:
-    count, set_count = use_state(0)
+def counter(model: CounterModel) -> None:
+    count = use_grip(COUNT)
     with Tk.CTtkFrame(padding=12):
         with mount(Tk.mounts.pack(pady=4)):
             Tk.CTtkLabel(text=f"Clicked {count} times")
-            Tk.CTtkButton(text="Click me", on_command=lambda: set_count(lambda n: n + 1))
+            Tk.CTtkButton(text="Click me", on_command=model.increment)
 
 
 def main() -> int:
-    host, ctx = create_host("PyRolyze counter"), RenderContext()
-
-    def show_committed_ui() -> None:
-        reconcile_window_content(host, ctx.committed_ui())
-
-    # State changes schedule a re-render on the Tk event loop.
-    ctx.set_flush_poster(lambda flush: host.root.after(0, lambda: (flush(), show_committed_ui())))
-    ctx.mount(lambda: counter._pyrolyze_meta._func(ctx, dirtyof()))
-    show_committed_ui()
+    model = CounterModel()
+    root = mount_root(
+        counter,
+        model,
+        title="PyRolyze counter",
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
     try:
-        return host.run()
+        return root.host.run()
     finally:
-        ctx.close_app_contexts()
+        root.close()
+        model.grok.close()
 
 
 if __name__ == "__main__":

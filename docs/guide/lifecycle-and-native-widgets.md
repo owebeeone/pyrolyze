@@ -3,15 +3,26 @@
 Most of the time you describe widgets and PyRolyze creates, updates and
 removes them for you. Sometimes you need the real thing: the actual
 `QLineEdit` or `ttk.Entry`, so you can call a method that has no prop, bind
-an event, start a timer, or put a widget from another library on screen.
+an event, or put a widget from another library on screen.
 
 This page shows how to do that safely:
 
 - run code when a widget appears or goes away (`on_mount`, `on_unmount`);
-- run side effects that belong to a component, with cleanup (`use_effect`,
-  `use_mount`, `use_unmount`);
+- run timers, subscriptions and background loading in GRIP taps, so they
+  start when the screen needs them and stop when it doesn't;
 - wrap a widget that PyRolyze knows nothing about;
 - find widgets from outside the component tree.
+
+The split is simple. `on_mount` and `on_unmount` are for the **native
+widget**: things you can only do with the real `QWidget` or Tk widget in
+your hand. Everything that holds state or runs over time belongs in a
+**GRIP tap**, not in your components. See
+[Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state).
+
+You may meet `use_effect`, `use_mount` and `use_unmount` in existing code.
+We don't recommend them. The last section,
+[Not recommended](#not-recommended-use_effect-use_mount-use_unmount),
+explains what they do and what to use instead.
 
 !!! tip "Run the examples with `python -m`"
     Save each example under the file name given below it and run it with
@@ -196,85 +207,106 @@ Notes:
 - In Qt, the same idea applies to signals that have no `on_` prop:
   `widget.someSignal.connect(...)` in `on_mount`.
 
-## Side effects that belong to a component
+## Timers, polling and subscriptions: put them in a tap
 
-Some work is not about one widget but about a component being on screen:
-polling a server, running a timer, listening to something outside PyRolyze.
-Use `use_effect` for that. The effect function runs after the component
-renders. If it returns a function, PyRolyze calls that function to clean up.
+Some work is not about one widget but about something running while part
+of the screen is visible: polling a server, running a timer, listening to
+something outside PyRolyze. Put that work in a GRIP **async stream tap**,
+not in a component.
 
-This app refreshes once every half second, but only while "Live updates" is
-ticked:
+The tap starts your code when the first component reads one of its grips,
+and stops it when the last one goes away. Your components only read the
+grip. They don't start or stop anything, and they don't hold anything.
+
+This app refreshes twice a second while **Live updates** is ticked, or ten
+times a second if **Fast** is ticked too:
 
 ```python
 #@pyrolyze
-from PySide6.QtCore import QTimer
+import asyncio
 
-from grip_core import Grip, Grok, create_atom_value_tap
-from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, use_grip
-from pyrolyze.api import pyrolyze, use_effect, use_unmount
+from grip_core import Grip, Grok, create_async_stream_multi_tap, create_atom_value_tap
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze_qt6.native_host import mount_root
 
+LIVE: Grip[bool] = define_grip("Refresh.Live", False)
+FAST: Grip[bool] = define_grip("Refresh.Fast", False)
+REFRESHES: Grip[int] = define_grip("Refresh.Count", 0)
 
-# The model is the same pattern as in the State page; the lifecycle part is
-# live_panel below.
-class RefreshGrips:
-    LIVE: Grip[bool] = define_grip("Refresh.Live", False)
-    COUNT: Grip[int] = define_grip("Refresh.Count", 0)
+
+async def refresh_while_shown(params, cancel_event: asyncio.Event):
+    interval = 0.1 if params.home_params[FAST] else 0.5
+    print(f"refreshing every {interval} s")
+    count = 0
+    try:
+        while not cancel_event.is_set():
+            await asyncio.sleep(interval)
+            count += 1  # a real app would fetch fresh data here
+            yield count
+    finally:
+        print(f"stopped after {count} refreshes")  # your cleanup goes here
 
 
 class RefreshModel:
     def __init__(self) -> None:
         self.grok = Grok(GRIP_DEFAULT_REGISTRY)
-        self.context = self.grok.main_presentation_context
-        self.live_tap = create_atom_value_tap(RefreshGrips.LIVE, initial=False)
-        self.count_tap = create_atom_value_tap(RefreshGrips.COUNT, initial=0)
-        self.grok.main_home_context.register_tap(self.live_tap)
-        self.grok.main_home_context.register_tap(self.count_tap)
+        home = self.grok.main_home_context
+        self.live_tap = create_atom_value_tap(LIVE, initial=False)
+        self.fast_tap = create_atom_value_tap(FAST, initial=False)
+        home.register_tap(self.live_tap)
+        home.register_tap(self.fast_tap)
+        home.register_tap(
+            create_async_stream_multi_tap(
+                provides=[REFRESHES],
+                home_param_grips=[FAST],
+                # A new key starts a new stream, so changing FAST restarts it.
+                request_key_of=lambda params: f"fast={params.home_params[FAST]}",
+                subscribe=refresh_while_shown,
+                map_event=lambda params, count: {REFRESHES: count},
+                cleanup_delay_ms=0,  # stop as soon as nobody reads REFRESHES
+            )
+        )
 
     def set_live(self, live: bool) -> None:
         self.live_tap.set(live)
 
-    def refresh(self) -> None:
-        # A real app would fetch fresh data here.
-        self.count_tap.update(lambda n: n + 1)
+    def set_fast(self, fast: bool) -> None:
+        self.fast_tap.set(fast)
 
     def close(self) -> None:
         self.grok.close()
 
 
 @pyrolyze
-def live_panel(model: RefreshModel, interval_ms: int) -> None:
-    refreshes = use_grip(RefreshGrips.COUNT, model.context)
-
-    def start_timer():
-        timer = QTimer()
-        timer.timeout.connect(model.refresh)
-        timer.start(interval_ms)
-        return timer.stop  # cleanup: runs when the panel goes away
-
-    use_effect(start_timer, deps=(interval_ms,))
-    use_unmount(lambda: print(f"Stopped at count {refreshes}"))
+def live_panel() -> None:
+    refreshes = use_grip(REFRESHES)
     Qt.CQLabel(f"Refreshed {refreshes} times", objectName="refresh:count")
 
 
 @pyrolyze
 def refresh_window(model: RefreshModel) -> None:
-    live = use_grip(RefreshGrips.LIVE, model.context)
+    live = use_grip(LIVE)
+    fast = use_grip(FAST)
     with Qt.CQMainWindow(windowTitle="Auto refresh", minimumWidth=260):
         with Qt.CQWidget():
             with Qt.CQVBoxLayout():
                 Qt.CQCheckBox("Live updates", checked=live, on_toggled=model.set_live)
+                Qt.CQCheckBox("Fast", checked=fast, on_toggled=model.set_fast)
                 if live:
-                    live_panel(model, 500)
+                    live_panel()
                 else:
                     Qt.CQLabel("Paused", objectName="refresh:paused")
 
 
 def main() -> int:
     model = RefreshModel()
-    root = mount_root(refresh_window, model)
+    root = mount_root(
+        refresh_window,
+        model,
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
     try:
         return root.host.exec()
     finally:
@@ -286,71 +318,63 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-Save it as `auto_refresh.py` and run it with `python -m auto_refresh`. Tick the box. The count goes up
-twice a second. Untick it and the count stops, because the `if` removes
-`live_panel`, and removing it runs the cleanup, `timer.stop`. The
-`use_unmount` line also prints how many refreshes there were (see below).
+Save it as `auto_refresh.py` and run it with `python -m auto_refresh`. Tick
+**Live updates**. The console prints `refreshing every 0.5 s` and the count
+goes up twice a second. Tick **Fast**: the console prints
+`stopped after ... refreshes`, then `refreshing every 0.1 s`, and the count
+starts over, faster. Untick **Live updates**: the `if` removes `live_panel`,
+nothing reads `REFRESHES` any more, and the console prints
+`stopped after ... refreshes`.
 
-The `deps=` argument says when the effect should run again:
+How it fits together:
 
-| You write | The effect runs | The cleanup runs |
-| --- | --- | --- |
-| `use_effect(fn)` | after every render of the component | before each re-run, and on removal |
-| `use_effect(fn, deps=())` | once, when the component first appears | on removal |
-| `use_effect(fn, deps=(a, b))` | when it first appears, and again whenever `a` or `b` changes | before each re-run, and on removal |
+- **`refresh_while_shown`** is an async generator. Each value it yields is
+  one refresh. The `finally` block is your cleanup. It runs when the last
+  reader goes away and when the Grok closes.
+- **`request_key_of`** names the stream. When the key changes, GRIP stops
+  the old stream and starts a new one. Here the key includes `FAST`, so
+  changing the speed restarts the timer with the new interval.
+- **`home_param_grips=[FAST]`** makes `FAST` available as
+  `params.home_params[FAST]`, and tells the tap to look again when it
+  changes.
+- **`live_panel`** only reads `REFRESHES`. It does not know a timer exists.
+  You could show the same count in a status bar or a second window, and
+  they would share the one stream.
+- The generator runs on GRIP's background loop. `use_grip` brings each
+  value to the UI thread for you, so don't touch Qt or Tk widgets from
+  inside the generator.
 
-In the example, `deps=(interval_ms,)` means that if the parent passed a
-different interval, PyRolyze would stop the old timer (cleanup) and start a
-new one with the new interval.
+The same tap works for any source that delivers values over time: a socket,
+a file watcher, a message queue. To load data once, or again when a
+parameter changes, use an async tap instead. See
+[Loading data in the background](state.md#loading-data-in-the-background)
+and [Timers and subscriptions with cleanup](state.md#timers-and-subscriptions-with-cleanup).
 
-Two shortcuts:
-
-- `use_mount(fn)` is the same as `use_effect(fn, deps=())`.
-- `use_unmount(fn)` runs `fn` only when the component is removed. The latest
-  `fn` you passed is the one that runs, so it sees current values.
-
-`live_panel` above uses it:
-
-```python
-use_unmount(lambda: print(f"Stopped at count {refreshes}"))
-```
-
-When you untick the box, this prints the count at that moment, not the 0 it
-had on the first render. Choose `use_unmount` for "do this once when I go
-away" work that needs the latest values, such as saving a draft through a
-model method. Choose an effect cleanup when the cleanup undoes what that
-effect started, like `timer.stop` above.
-
-All of these import from `pyrolyze.api`. Effects run on the UI thread, so it
-is safe to create Qt or Tk objects in them, as the `QTimer` above does.
-
-!!! tip "Effects or on_mount?"
+!!! tip "`on_mount` or a tap?"
     Use `on_mount` / `on_unmount` when the work needs a particular **widget**
-    (attach a completer, bind an event). Use `use_effect` when the work
-    belongs to the **component** being on screen (a timer, a subscription).
-    For shared application data, you usually need neither: `use_grip`
-    already subscribes when the component appears and unsubscribes when it
-    goes away.
+    (attach a completer, bind an event). Put everything else in a **tap**:
+    values, timers, subscriptions, data loading. `use_grip` already
+    subscribes when a component appears and unsubscribes when it goes away,
+    so the tap knows when its work is needed.
 
 ## When things run
-
-Removal and shutdown always happen in this order:
-
-1. effect cleanups and `use_unmount` callbacks;
-2. `on_unmount`, container first, then its children;
-3. the native widgets are destroyed.
 
 When a component first appears, children's `on_mount` always runs before
 their container's.
 
-Do not rely on whether an effect runs before or after `on_mount` on the first
-render. Write each one so it works either way. If both need to share
-something, make each one cope with the other not having run yet. The next
-example shows how.
+Removal and shutdown always happen in this order:
 
-`root.close()` runs every cleanup, `use_unmount` and `on_unmount` before it
-returns. (The order can differ between PyRolyze's
-[runtime modes](../user/Runtime_Modes.md), if you are curious.)
+1. `on_unmount`, container first, then its children;
+2. the native widgets are destroyed.
+
+`root.close()` runs every `on_unmount` before it returns. (The order can
+differ between PyRolyze's [runtime modes](../user/Runtime_Modes.md), if you
+are curious.)
+
+A tap's work follows its readers, not the widgets. When the last component
+that reads a stream tap's grip goes away, the stream stops after
+`cleanup_delay_ms` (1000 ms by default; the example above uses 0). Closing
+the Grok with `grok.close()` stops every stream that is still running.
 
 ## Wrap a third-party widget
 
@@ -360,26 +384,23 @@ empty `Qt.CQWidget` as a placeholder and put your widget inside it in
 `on_mount`.
 
 Here `Sparkline` stands in for that third-party widget. The `sparkline`
-component wraps it so the rest of the app can treat it like any other
-component that takes a value:
+component wraps it, and the widget takes its values straight from a grip:
 
 ```python
 #@pyrolyze
 import math
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QObject, QPointF, Signal
 from PySide6.QtGui import QPainter, QPolygonF
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from grip_core import Grip, Grok, create_atom_value_tap
-from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, use_grip
-from pyrolyze.api import pyrolyze, use_effect, use_memo
+from grip_pyrolyze import GRIP_DEFAULT_REGISTRY, define_grip, install_grip_session, use_grip
+from pyrolyze.api import pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 from pyrolyze_qt6.native_host import mount_root
 
 
-# Sparkline stands in for the third-party widget. ChartModel is the same
-# pattern as in the State page. The lifecycle part is the sparkline component.
 class Sparkline(QWidget):
     """Stands in for a third-party widget that PyRolyze knows nothing about."""
 
@@ -409,15 +430,29 @@ class Sparkline(QWidget):
         QPainter(self).drawPolyline(QPolygonF(points))
 
 
-class ChartGrips:
-    VALUES: Grip[tuple] = define_grip("Chart.Values", ())
+class GripFeed(QObject):
+    """Sends each new value of a grip to a widget method, on the UI thread."""
+
+    arrived = Signal(object)
+
+    def __init__(self, drip, method, parent: QObject) -> None:
+        super().__init__(parent)
+        # GRIP can report changes from its own thread. A Qt signal hands
+        # them to the widget on the UI thread.
+        self.arrived.connect(method)
+        self._unsubscribe = drip.subscribe(self.arrived.emit)
+
+    def stop(self) -> None:
+        self._unsubscribe()
+
+
+VALUES: Grip[tuple] = define_grip("Chart.Values", ())
 
 
 class ChartModel:
     def __init__(self) -> None:
         self.grok = Grok(GRIP_DEFAULT_REGISTRY)
-        self.context = self.grok.main_presentation_context
-        self.values_tap = create_atom_value_tap(ChartGrips.VALUES, initial=(0.0, 1.0))
+        self.values_tap = create_atom_value_tap(VALUES, initial=(0.0, 1.0))
         self.grok.main_home_context.register_tap(self.values_tap)
 
     def add_point(self) -> None:
@@ -428,43 +463,38 @@ class ChartModel:
 
 
 @pyrolyze
-def sparkline(values: tuple[float, ...]) -> None:
-    holder = use_memo(dict, deps=())  # one dict for the component's lifetime
-
+def sparkline(model: ChartModel, grip: Grip[tuple]) -> None:
     def attach(host: QWidget) -> None:
         chart = Sparkline()
-        chart.set_values(values)
         layout = QVBoxLayout(host)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(chart)
-        holder["chart"] = chart
+        GripFeed(model.grok.query(grip), chart.set_values, parent=chart)
 
     def detach(host: QWidget) -> None:
-        holder.pop("chart", None)
+        host.findChild(GripFeed).stop()
 
-    def push_values() -> None:
-        chart = holder.get("chart")
-        if chart is not None:
-            chart.set_values(values)
-
-    use_effect(push_values, deps=(values,))
     Qt.CQWidget(objectName="sparkline:host", on_mount=attach, on_unmount=detach)
 
 
 @pyrolyze
 def chart_window(model: ChartModel) -> None:
-    values = use_grip(ChartGrips.VALUES, model.context)
+    values = use_grip(VALUES)
     with Qt.CQMainWindow(windowTitle="Sparkline"):
         with Qt.CQWidget():
             with Qt.CQVBoxLayout():
                 Qt.CQLabel(f"{len(values)} points", objectName="chart:count")
-                sparkline(values)
+                sparkline(model, VALUES)
                 Qt.CQPushButton("Add point", objectName="chart:add", on_clicked=model.add_point)
 
 
 def main() -> int:
     model = ChartModel()
-    root = mount_root(chart_window, model)
+    root = mount_root(
+        chart_window,
+        model,
+        configure_store=lambda store: install_grip_session(store, model.grok),
+    )
     try:
         return root.host.exec()
     finally:
@@ -476,28 +506,30 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-Save it as `sparkline_app.py` and run it with `python -m sparkline_app`. Click "Add point". The line grows,
-and the same `Sparkline` object is updated each time; it is not rebuilt.
+Save it as `sparkline_app.py` and run it with `python -m sparkline_app`. Click
+"Add point". The line grows, and the same `Sparkline` object is updated each
+time; it is not rebuilt.
 
 How the `sparkline` component works:
 
-- **`use_memo(dict, deps=())`** gives the component one private dict for as
-  long as it is on screen. PyRolyze has no `use_ref` hook, so a memoized
-  dict is the simplest place to keep a reference to a native widget between
-  renders. Use it for widget references only; application data still
-  belongs in GRIP.
-- **`attach` (on_mount)** creates the `Sparkline`, gives it the current
-  values, puts it in the placeholder's layout and remembers it.
-- **`push_values` (an effect with `deps=(values,)`)** sends new values to the
-  widget whenever they change. It checks that the widget exists, because on
-  the first render the effect can run before `on_mount` (see
-  [When things run](#when-things-run)). That is also why `attach` sets the
-  first values itself.
-- **`detach` (on_unmount)** forgets the widget. Qt deletes it together with
-  the placeholder, because it is a child of the placeholder.
+- **`attach` (on_mount)** creates the `Sparkline`, puts it in the
+  placeholder's layout, and connects it to the grip with a `GripFeed`.
+- **`GripFeed`** asks GRIP for the grip's live value with
+  `model.grok.query(grip)` and subscribes to it. The subscription calls
+  `chart.set_values` once straight away with the current value, then again
+  each time the value changes. GRIP can report a change from its own
+  background thread, so the feed sends the value through a Qt signal, which
+  delivers it on the UI thread. The feed is a child of the chart, so Qt
+  deletes it with the chart.
+- **`detach` (on_unmount)** finds the feed and stops the subscription.
+  The chart is a child of the placeholder, so Qt deletes it together with
+  the placeholder.
 
-The parent passes `values` like any other argument, and they come from GRIP.
-Nothing outside `sparkline` knows that a hand-made widget is involved.
+The component holds no data of its own. The values live in a tap, and the
+widget follows the grip directly, so `sparkline` never re-renders when a
+point is added. Any other part of the app can read or change `VALUES` too:
+here the label above the chart reads the same grip. Nothing outside
+`sparkline` knows that a hand-made widget is involved.
 
 !!! note "A deeper integration"
     You can also teach the Qt backend about a new widget class, so it gets
@@ -543,11 +575,91 @@ This is mostly useful in tests; see [Testing](testing.md).
   you need.
 - Do not delete, re-parent or re-layout widgets that PyRolyze created. It
   owns them. Add your own widgets inside them instead, as `sparkline` does.
-- Do not keep a widget after its `on_unmount` has run.
-- Every effect that starts something (a timer, a thread, a subscription)
-  should return a cleanup that stops it.
-- Keep application data in GRIP. Handlers, effects and `on_mount` code
-  should call model methods rather than hold data of their own.
+- Do not keep a widget after its `on_unmount` has run. If `on_mount`
+  subscribed the widget to something, stop that subscription in
+  `on_unmount`.
+- Put all state in GRIP taps, including timers, subscriptions and data
+  loading. Don't use `use_state` or `use_effect`.
+- Handlers and `on_mount` code call model methods or tap setters. They
+  don't hold data of their own.
+- Anything a tap starts (a timer, a stream, a connection) stops in the
+  `finally` block of its generator.
+
+## Not recommended: `use_effect`, `use_mount`, `use_unmount`
+
+PyRolyze still has these hooks, and you may find them in existing code. We
+don't recommend them, for the reasons in
+[Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state):
+work started inside a component is tied to that component, no other view
+can share it, and you can't swap it for mock data. This section tells you
+what they do, so you can read that code and move it to GRIP.
+
+All three import from `pyrolyze.api` and run on the UI thread.
+
+### `use_effect`
+
+`use_effect(fn, deps=...)` runs `fn` after the component renders. If `fn`
+returns a function, PyRolyze calls it to clean up. `deps=` says when `fn`
+runs again:
+
+| Code you may see | `fn` runs | The cleanup runs |
+| --- | --- | --- |
+| `use_effect(fn)` | after every render of the component | before each re-run, and on removal |
+| `use_effect(fn, deps=())` | once, when the component first appears | on removal |
+| `use_effect(fn, deps=(a, b))` | when it first appears, and again whenever `a` or `b` changes | before each re-run, and on removal |
+
+A typical use is a timer that a component starts and stops. In existing code
+it looks like this fragment:
+
+```python
+def start_timer():
+    timer = QTimer()
+    timer.timeout.connect(model.refresh)
+    timer.start(interval_ms)
+    return timer.stop  # cleanup
+
+use_effect(start_timer, deps=(interval_ms,))
+```
+
+**Use instead:**
+
+- For a timer, a poll or a subscription: an async stream tap, as in
+  [Timers, polling and subscriptions](#timers-polling-and-subscriptions-put-them-in-a-tap).
+  The cleanup goes in the generator's `finally` block. What was in `deps=`
+  goes into `request_key_of`, read from home or destination param grips.
+- For loading data: an async tap (`create_async_tap`). See
+  [Loading data in the background](state.md#loading-data-in-the-background).
+- For a value computed from other values: a function tap. See
+  [Derived values](state.md#derived-values).
+- For pushing values into a native widget: subscribe the widget to the grip
+  in `on_mount`, as in [Wrap a third-party widget](#wrap-a-third-party-widget).
+
+### `use_mount`
+
+`use_mount(fn)` is the same as `use_effect(fn, deps=())`: it runs `fn` once,
+when the component first appears, and calls the function `fn` returns, if
+any, when the component goes away.
+
+**Use instead:** `on_mount` if the work needs a widget. Otherwise a tap: an
+async tap to load something once, or a stream tap to start something that
+runs until nobody needs it.
+
+### `use_unmount`
+
+`use_unmount(fn)` runs `fn` only when the component is removed. The latest
+`fn` you passed is the one that runs, so it sees current values. Existing
+code uses it for "do this once when I go away" work, such as saving a draft.
+
+**Use instead:** keep the draft (or whatever needs saving) in a tap while the
+user edits it, so it is never only inside a component. Save it from a model
+method, for example when the user closes the window or presses a button.
+Cleanup for something running in the background goes in the `finally` block
+of a stream tap's generator. If the work needs the widget itself, use
+`on_unmount`.
+
+On removal and shutdown, effect cleanups and `use_unmount` callbacks run
+before `on_unmount`. On the first render, do not rely on whether an effect
+runs before or after `on_mount`.
 
 For the full details behind this page, see
 [Hooks and state](../user/Hooks_And_State.md) and

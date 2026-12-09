@@ -688,12 +688,13 @@ if __name__ == "__main__":
   when it is done (see
   [Loading data in the background](state.md#loading-data-in-the-background)).
 
-!!! note "What about `use_state`?"
-    For a purely visual detail that no other part of the app cares about,
-    such as whether a panel is expanded, a component can keep private state
-    with `use_state`. Read the caveats in
-    [Local UI state with `use_state`](state.md#escape-hatch-private-visual-state-with-use_state)
-    first. For anything a user enters, use GRIP as shown on this page.
+!!! note "Why not `use_state` or `use_effect`?"
+    We recommend you do not use `use_state` or `use_effect` at all, even for
+    a purely visual detail such as whether a panel is expanded. Keep that in a
+    tap too, and let the handler call a model method, as shown on this page.
+    See [Why we recommend GRIP for all state](state.md#why-we-recommend-grip-for-all-state),
+    and [Instead of `use_state` and `use_effect`](state.md#instead-of-use_state-and-use_effect)
+    for a per-instance toggle.
 
 ## Learn more
 
