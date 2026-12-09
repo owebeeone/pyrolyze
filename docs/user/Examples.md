@@ -1,4 +1,9 @@
-# Examples
+# Backend Examples
+
+These examples focus on backend widgets, layouts and authored `mount(...)`.
+For complete applications that keep their state in GRIP, start with the
+[Demos](../Demos.md), the [Quick Start](../Quick_Start.md) and the
+[Tutorial](../Tutorial.md).
 
 ## Dynamic grid example
 

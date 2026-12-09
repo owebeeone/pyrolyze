@@ -16,6 +16,14 @@ In the current package, PyRolyze includes:
   released as `pyrolyze-qt6` and `pyrolyze-tk`
 - source-backed golden tests and versioned Python test runs
 
+Two companions complete it:
+
+- **GRIP** (`grip-pyrolyze`) holds application state as named values that
+  components subscribe to. See [../user/State_With_Grip.md](../user/State_With_Grip.md).
+- **Two runtimes** run the same compiled code: Transactional Mode (the
+  default) and the faster Direct Mode. See
+  [../user/Runtime_Modes.md](../user/Runtime_Modes.md).
+
 What it is good for:
 
 - building reactive UI code in Python without manually wiring update logic

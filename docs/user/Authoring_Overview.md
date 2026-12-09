@@ -12,7 +12,9 @@ Typical author flow:
 
 1. write declarative component functions
 2. use `@pyrolyze_slotted` for value helpers that should rerun only when their inputs change
-3. use hooks such as `use_state(...)` inside `@pyrolyze` bodies
+3. read application state from GRIP with `use_grip(...)`, and keep small
+   view-only details in hooks such as `use_state(...)` (see
+   [State_With_Grip.md](State_With_Grip.md))
 4. emit UI through component calls, containers, generated UI libraries, or `call_native(...)`
 5. use `mount(...)` when a backend requires an explicit attachment site
 
@@ -52,10 +54,11 @@ A compile error is a `PyRolyzeCompileError` reported as `path:line: CODE: messag
 
 ## Running in Direct Mode
 
-The same compiled source runs in either of PyRolyze's two runtimes. Set
-`PYROLYZE_RUNTIME_MODE=direct`, or call `pyrolyze.configure_runtime(...)`, to
-use the faster Direct Mode with a backend's `mount_root`. See
-[Runtime_Modes.md](Runtime_Modes.md).
+The same compiled source runs in either of PyRolyze's two runtimes.
+Transactional Mode is the default. Set `PYROLYZE_RUNTIME_MODE=direct`, or call
+`pyrolyze.configure_runtime(pyrolyze.DirectRuntimeMode())` before the first
+`mount_root`, to use the faster Direct Mode. See
+[Runtime_Modes.md](Runtime_Modes.md) for how an app sets its default.
 
 Read next:
 

@@ -48,7 +48,9 @@ Hooks (defined in `src/pyrolyze/hooks.py`, also importable from
 - `use_effect`
 - `use_mount`
 - `use_unmount`
-- `use_grip`
+- `use_grip` (the low-level external-store hook; to read a GRIP value use
+  `grip_pyrolyze.use_grip(GRIP, context)`, see
+  [../user/State_With_Grip.md](../user/State_With_Grip.md))
 - `use_app_context`
 
 Types and values:
@@ -138,10 +140,11 @@ in `pyrolyze.runtime.*` submodules and is internal.
   `set_flush_poster(post)`, `committed_ui()`, `unmount()` (retire the whole
   tree now), `close_app_contexts()`
 - Direct Mode render root: `DirectRenderContext(engine=..., app_context_store=...,
-  on_root_replaced=...)` — `mount(component, *args, **kwargs)` (returns the
-  mounted root node), `root_mounted`, `run_pending_invalidations()`,
-  `set_flush_poster(post)`, `unmount()`, `close_app_contexts()`. It has no
-  `committed_ui()`.
+  on_root_replaced=..., on_retired=...)` — `mount(component, *args, **kwargs)`
+  (returns the mounted root node), `root_mounted`, `retired`,
+  `retired_on_fault`, `set_on_retired(callback)`, `run_pending_invalidations()`,
+  `set_flush_poster(post)`, `post_if_off_render_thread(callback)`, `unmount()`,
+  `close_app_contexts()`. It has no `committed_ui()`.
 - Runtime mode: `configure_runtime`, `active_runtime_mode`, `is_direct_mode`,
   `DirectRuntimeMode`, `TransactionalRuntimeMode`, `PYROLYZE_RUNTIME_MODE_ENV`.
   `pyrolyze.api` and the `pyrolyze` package also re-export the mode names. The

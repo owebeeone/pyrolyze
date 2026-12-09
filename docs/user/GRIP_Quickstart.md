@@ -1,8 +1,11 @@
-# Use GRIP with PyRolyze
+# Swapping Data Sources
 
-PyRolyze renders reactive Python components as native widgets. Pair it with
-[GRIP–PyRolyze](https://github.com/owebeeone/grip-pyrolyze) when components
-need application data. A **grip** names a value the view needs. A **tap**
+This example shows one of GRIP's strengths: the same view, fed by different
+data sources. It assumes the [Quick Start](../Quick_Start.md) and
+[State with GRIP](State_With_Grip.md).
+
+[GRIP–PyRolyze](https://github.com/owebeeone/grip-pyrolyze) connects
+components to application data. A **grip** names a value the view needs. A **tap**
 provides that value. `use_grip` subscribes the component to the value so it
 can re-render when the tap publishes a change.
 

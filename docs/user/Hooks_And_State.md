@@ -1,4 +1,11 @@
-# Hooks And State
+# Hooks and Local State
+
+!!! tip "Application state belongs in GRIP"
+    Keep the state your app is about in GRIP and read it with
+    `grip_pyrolyze.use_grip`; see [State with GRIP](State_With_Grip.md). The
+    hooks on this page are for what stays inside one component: small view
+    details (`use_state`), cached computations (`use_memo`) and side effects
+    (`use_effect`).
 
 The public hooks live in `src/pyrolyze/hooks.py` and are re-exported through
 `pyrolyze.api`:
@@ -21,22 +28,30 @@ from pyrolyze.api import UIElement, call_native, pyrolyze, use_effect, use_memo,
 
 
 @pyrolyze
-def counter(label: str) -> None:
-    count, set_count = use_state(0)
+def section(label: str) -> None:
+    # Whether this section is open is a detail of this view: local state.
+    expanded, set_expanded = use_state(False)
     title = use_memo(lambda: label.upper(), deps=(label,))
 
-    def subscribe():
-        print("count is now", count)
-        return lambda: print("leaving", count)
+    def announce():
+        print(title, "expanded" if expanded else "collapsed")
+        return lambda: print("leaving", title)
 
-    use_effect(subscribe, deps=(count,))
+    use_effect(announce, deps=(expanded,))
     call_native(UIElement)(
         kind="button",
-        props={"label": f"{title}: {count}", "on_press": lambda: set_count(lambda n: n + 1)},
+        props={
+            "label": f"{'▾' if expanded else '▸'} {title}",
+            "on_press": lambda: set_expanded(lambda e: not e),
+        },
     )
 ```
 
 ## `use_state`
+
+Use `use_state` for details of one view that nothing else needs, such as
+whether a section is expanded. For anything other components, the model or
+tests care about, use a grip.
 
 `use_state(initial)` returns the current value and a setter. The setter takes
 either a replacement value or an updater function `old -> new`. A write that
@@ -79,9 +94,15 @@ run after the widgets are patched, so an effect sees the updated widgets. See
   passed on the latest render is the one that runs, so it sees the latest
   values it closes over.
 
-## `use_grip`
+## `use_grip` (low-level)
 
-`use_grip(source)` expects an `ExternalStoreRef` or an object whose `ref()`
+!!! note "Reading a grip? Use `grip_pyrolyze.use_grip`"
+    This is the low-level hook in `pyrolyze.api`. To read a GRIP value, use
+    `from grip_pyrolyze import use_grip` and write
+    `value = use_grip(GRIP, context)`; see [State with GRIP](State_With_Grip.md).
+    The two have the same name but different signatures.
+
+`pyrolyze.api.use_grip(source)` expects an `ExternalStoreRef` or an object whose `ref()`
 returns one. The runtime subscribes to that store and re-renders the slot when
 it changes. A store's `subscribe` must return a callable that unsubscribes;
 returning anything else is an error in the render that subscribed.
@@ -149,8 +170,9 @@ These rules describe Transactional Mode. Direct Mode differs:
 - A failure while native widgets are being changed retires the root. The
   original error is raised and later updates are ignored, so the application
   needs a new root.
-- An effect or effect cleanup that raises does not retire the root. Its error
-  is raised after the flush, and the root keeps rendering.
+- An effect, effect cleanup, unsubscribe or `on_mount`/`on_unmount` handler
+  that raises does not retire the root. Its error is raised after the flush,
+  and the root keeps rendering.
 
 See [Runtime_Modes.md](Runtime_Modes.md).
 

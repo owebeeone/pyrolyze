@@ -13,3 +13,4 @@ tests/actual_test_results/
 diagnostics/
 scratch/
 *-old.py
+site/

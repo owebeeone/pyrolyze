@@ -1,8 +1,29 @@
 # Testing PyRolyze Code
 
+## Testing an application
+
+Test a PyRolyze app in two layers:
+
+1. **The model, without a UI.** Call its intents and read grips with
+   `grok.query(GRIP, context).get()`. Values derived on GRIP's worker thread
+   arrive shortly after their inputs change, so wait for them with a deadline.
+   [`examples/docs/tutorial/test_board_model.py`](../../examples/docs/tutorial/test_board_model.py)
+   is a complete example.
+2. **The UI, headless.** Set `QT_QPA_PLATFORM=offscreen` before Qt loads, mount
+   the app with `mount_root`, find widgets by `objectName`, act on them, and
+   process events until the expected text appears.
+   [`tests/test_doc_examples.py`](../../tests/test_doc_examples.py) does this
+   for the Quick Start and Tutorial apps.
+
+The runtime mode is fixed per process, so to test both modes run each mode's
+scenario in its own process with `PYROLYZE_RUNTIME_MODE` set, as
+`tests/test_doc_examples.py` does. See [Testing Direct Mode](#testing-direct-mode).
+
+## Testing PyRolyze itself
+
 Use more than one test layer.
 
-## Good test layers
+### Good test layers
 
 - compiler/golden tests
   - verify transformed source
@@ -13,7 +34,7 @@ Use more than one test layer.
 - integrated source-backed tests
   - verify real `@pyrolyze` source through compile + runtime
 
-## Useful places in this repo
+### Useful places in this repo
 
 - golden source and expected output
   - `tests/data/gold_src/`
@@ -34,7 +55,7 @@ Use more than one test layer.
 - shared test helpers for this repository's own suite
   - `tests/testsupport/`
 
-## `pyrolyze.testing` is provisional
+### `pyrolyze.testing` is provisional
 
 `pyrolyze.testing` and its submodules (`generic_backend`,
 `comprehensive_backend`, `hydo`) ship in the wheel so backend packages can
@@ -42,7 +63,7 @@ reuse them in their own tests, but they are not part of PyRolyze's stable
 public API. They may change or be removed in any release without a deprecation
 period.
 
-## Running the suite
+### Running the suite
 
 The `pyrolyze` pytest plugin is registered through the `pytest11` entry point
 and installs the import hook, so `#@pyrolyze` modules imported by tests are
