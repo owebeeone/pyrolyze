@@ -4,20 +4,20 @@ This is the current package shape.
 
 ```mermaid
 flowchart TD
-    A["Author Source\n#@pyrolyze + @pyrolyze"] --> B["Compiler Facade\nsrc/pyrolyze/compiler/facade.py"]
-    B --> C["Kernel Loader\nselect exact or fallback AST kernel"]
-    C --> D["Versioned Kernel\nsrc/pyrolyze/compiler/kernels/v3_14/"]
+    A["Author Source<br/>#@pyrolyze + @pyrolyze"] --> B["Compiler Facade<br/>src/pyrolyze/compiler/facade.py"]
+    B --> C["Kernel Loader<br/>select exact or fallback AST kernel"]
+    C --> D["Versioned Kernel<br/>src/pyrolyze/compiler/kernels/v3_14/"]
     D --> E["Transformed Python / AST / Debug Artifacts"]
-    E --> F["Runtime Context Graph\nsrc/pyrolyze/runtime/context.py"]
-    F --> G["Committed UI\nUIElement tuples"]
-    G --> H["Mountable Engine\nsrc/pyrolyze/backends/mountable_engine.py"]
-    H --> I["Backend Packages\npyrolyze_qt6 / pyrolyze_tk / pyrolyze_dearpygui"]
+    E --> F["Runtime Context Graph<br/>src/pyrolyze/runtime/context.py"]
+    F --> G["Committed UI<br/>UIElement tuples"]
+    G --> H["Mountable Engine<br/>src/pyrolyze/backends/mountable_engine.py"]
+    H --> I["Backend Packages<br/>pyrolyze_qt6 / pyrolyze_tk / pyrolyze_dearpygui"]
 
-    F --> J["App Context Store\nGeneration tracking, app-scoped values"]
-    F --> K["Visitor Tools\nCommitted graph capture and diff"]
-    B --> L["Golden Tests and Version Harness\ntests/"]
-    M["Import Hook\nsrc/pyrolyze/import_hook.py"] --> B
-    M --> N["Bytecode Cache\n__pycache__/name.tag.pyrolyze.pyc"]
+    F --> J["App Context Store<br/>Generation tracking, app-scoped values"]
+    F --> K["Visitor Tools<br/>Committed graph capture and diff"]
+    B --> L["Golden Tests and Version Harness<br/>tests/"]
+    M["Import Hook<br/>src/pyrolyze/import_hook.py"] --> B
+    M --> N["Bytecode Cache<br/>__pycache__/name.tag.pyrolyze.pyc"]
 ```
 
 ## Main pieces
