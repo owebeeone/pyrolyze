@@ -176,7 +176,19 @@ plain Python.
 
 !!! warning "Don't change taps while drawing"
     Create taps in the model, and change them in event handlers or background
-    work. Never call `tap.set(...)` in the body of a component.
+    work, not in the body of a component. Setting a tap there does not break
+    anything immediately, because PyRolyze queues the change notification
+    instead of acting on it at once. But the body runs again every time the
+    component redraws, so:
+
+    - If the new value depends on something the component read, the change
+      redraws the component, which sets the tap again, and so on forever. The
+      UI stops responding.
+    - Components that already drew in this pass show the old value first, then
+      draw a second time with the new one.
+
+    To compute one value from others, use a [function tap](#derived-values)
+    instead; it updates only when its inputs change.
 
 ### 3. Read values with `use_grip`
 

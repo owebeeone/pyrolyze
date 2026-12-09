@@ -335,8 +335,11 @@ When a value a component reads changes (a grip it uses, or one of its
 arguments), PyRolyze runs that component again. Child components that get the
 same arguments as last time are usually skipped. The widgets themselves are kept: a
 label whose text changed is the same `QLabel` with new text, not a new label.
-Widgets are only created or destroyed when an `if` branch switches or a keyed
-item comes or goes. So write a component body as a cheap description of the
+Widgets are normally created or destroyed only when an `if` branch switches or
+a keyed item comes or goes. (A few props that Qt can only set when a widget is
+created, such as a combo box's `items`, also replace the widget when they
+change.) See [How PyRolyze works](../concepts/how-it-works.md) for the full
+picture. So write a component body as a cheap description of the
 screen, and keep slow work and side effects (file or network access, changing
 state) out of it; put them in event handlers, your model, or the hooks on
 [Lifecycle and native widgets](lifecycle-and-native-widgets.md).

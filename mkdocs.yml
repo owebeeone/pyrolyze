@@ -73,6 +73,9 @@ nav:
       - Qt and Tk backends: guide/backends.md
       - Testing your UI: guide/testing.md
       - Troubleshooting and FAQ: guide/troubleshooting.md
+  - How it works:
+      - How PyRolyze works: concepts/how-it-works.md
+      - How PyRolyze compares: concepts/compared.md
   - Reference:
       - reference/README.md
       - Public API: reference/Public_API_Surface.md
