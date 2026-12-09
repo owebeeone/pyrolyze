@@ -699,4 +699,6 @@ if __name__ == "__main__":
 Want the same app in Tk instead? The ideas carry over directly; see
 [Backends](../guide/backends.md).
 
+For complete applications built the same way, see the [Demos](demos.md).
+
 **Next:** [Components](../guide/components.md)

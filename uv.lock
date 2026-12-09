@@ -3,15 +3,17 @@ revision = 3
 requires-python = ">=3.12"
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-02T13:26:59.158571Z"
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
 astichi = false
-compat-sentinel = false
-yidl = false
-yidl-cache = false
+grip-pyrolyze = false
 yidl-lifecycle = false
+yidl = false
+grip-core-py = false
+compat-sentinel = false
+yidl-cache = false
 
 [[package]]
 name = "astichi"
@@ -157,6 +159,33 @@ wheels = [
 ]
 
 [[package]]
+name = "grip-core-py"
+version = "0.1.0"
+source = { editable = "../grip-py" }
+
+[package.metadata]
+requires-dist = [{ name = "pyside6", marker = "extra == 'debug'", specifier = ">=6.6,<7" }]
+provides-extras = ["debug"]
+
+[[package]]
+name = "grip-pyrolyze"
+version = "0.1.0"
+source = { editable = "../grip-pyrolyze" }
+dependencies = [
+    { name = "grip-core-py" },
+    { name = "pyrolyze" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "grip-core-py", editable = "../grip-py" },
+    { name = "pyrolyze", editable = "." },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pyrolyze-qt6", editable = "../pyrolyze-qt6" }]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -203,7 +232,7 @@ wheels = [
 
 [[package]]
 name = "pyrolyze"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "compat-sentinel" },
@@ -219,6 +248,8 @@ test = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "grip-core-py" },
+    { name = "grip-pyrolyze" },
     { name = "pyrolyze-dearpygui" },
     { name = "pyrolyze-qt6" },
     { name = "pyrolyze-tk" },
@@ -236,6 +267,8 @@ provides-extras = ["test"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "grip-core-py", editable = "../grip-py" },
+    { name = "grip-pyrolyze", editable = "../grip-pyrolyze" },
     { name = "pyrolyze-dearpygui", editable = "../pyrolyze-dearpygui" },
     { name = "pyrolyze-qt6", editable = "../pyrolyze-qt6" },
     { name = "pyrolyze-tk", editable = "../pyrolyze-tk" },
@@ -260,7 +293,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-qt6"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../pyrolyze-qt6" }
 dependencies = [
     { name = "frozendict" },

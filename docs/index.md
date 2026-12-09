@@ -132,6 +132,7 @@ Start here and read in order:
    and pick a backend.
 2. [Your first app](getting-started/first-app.md): build and run a small app step
    by step.
+3. [Demos](getting-started/demos.md): complete GRIP apps to run and read.
 
 Then use the guide when you need it:
 

@@ -57,18 +57,23 @@ dev = [
   "pyrolyze-dearpygui",
   "pyrolyze-qt6",
   "pyrolyze-tk",
+  # The documentation code (docs/, examples/docs/) uses GRIP for state.
+  "grip-core-py",
+  "grip-pyrolyze",
 ]
 
 [tool.uv]
 exclude-newer = "1 week"
 # First-party packages are released and verified by us; skip the cooldown.
-exclude-newer-package = { yidl-lifecycle = false, yidl = false, yidl-cache = false, astichi = false, compat-sentinel = false }
+exclude-newer-package = { yidl-lifecycle = false, yidl = false, yidl-cache = false, astichi = false, compat-sentinel = false, grip-core-py = false, grip-pyrolyze = false }
 
 [tool.uv.sources]
 yidl-lifecycle = { path = "../yidl-lifecycle", editable = true }
 pyrolyze-dearpygui = { path = "../pyrolyze-dearpygui", editable = true }
 pyrolyze-qt6 = { path = "../pyrolyze-qt6", editable = true }
 pyrolyze-tk = { path = "../pyrolyze-tk", editable = true }
+grip-core-py = { path = "../grip-py", editable = true }
+grip-pyrolyze = { path = "../grip-pyrolyze", editable = true }
 
 [tool.pyrolyze.test-matrix]
 python = ["3.12", "3.13", "3.14", "3.15"]

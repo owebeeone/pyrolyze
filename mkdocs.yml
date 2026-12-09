@@ -44,6 +44,11 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.highlight
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -64,6 +69,7 @@ nav:
   - Getting started:
       - Installation: getting-started/installation.md
       - Your first app: getting-started/first-app.md
+      - Demos: getting-started/demos.md
   - Guide:
       - Components and composition: guide/components.md
       - State with GRIP: guide/state.md

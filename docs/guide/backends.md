@@ -570,6 +570,9 @@ components itself.
 The mode is chosen once per process, at the first mount (or the first
 `configure_runtime` call). Choosing a different mode after that raises
 `RuntimeError`, so call `configure_runtime` before anything mounts.
+To make Direct or Transactional Mode your app's default while still letting
+`PYROLYZE_RUNTIME_MODE` override it, or to add a `--runtime` flag, see
+[Setting your app's default](../user/Runtime_Modes.md#setting-your-apps-default).
 [Runtime Modes](../user/Runtime_Modes.md) has the full comparison.
 
 ## Next

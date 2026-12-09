@@ -14,32 +14,121 @@ either mode. They differ in how a render reaches the native widgets.
 Direct Mode is new in PyRolyze 0.1.2 and is provisional: its behavior and its
 API may change in a later 0.1.x release. Transactional Mode stays the default.
 
-## Choosing a mode
+## Which mode am I running?
 
-Set the mode once per process, before the first root is mounted:
+**Transactional Mode, unless something chooses Direct Mode.** Two things can
+choose the mode, and the first one wins:
+
+1. the application calls `pyrolyze.configure_runtime(...)` before the mode is
+   first read;
+2. otherwise, the `PYROLYZE_RUNTIME_MODE` environment variable, read when the
+   mode is first needed.
+
+| `configure_runtime` called first? | `PYROLYZE_RUNTIME_MODE` | Mode |
+| --- | --- | --- |
+| No | unset, empty, or `transactional` | Transactional |
+| No | `direct` | Direct |
+| No | anything else | `ValueError` |
+| Yes, with `DirectRuntimeMode()` | ignored | Direct |
+| Yes, with `TransactionalRuntimeMode()` | ignored | Transactional |
+
+The mode is fixed for the whole process the first time it is read, normally by
+the first `mount_root`. After that, calling `configure_runtime` with the same
+mode does nothing, and with a different mode raises `RuntimeError`. A process
+runs one mode. To compare the two, run separate processes.
+
+### Print the mode at start-up
+
+Make the choice visible. Print or log the mode once the app has mounted:
+
+```python
+--8<-- "examples/docs/runtime_mode/mode_patterns.py:report"
+```
+
+```python
+root = mount_root(app, model)
+print("PyRolyze runtime mode:", runtime_mode_name())
+```
+
+```text
+PyRolyze runtime mode: DirectRuntimeMode
+```
+
+`pyrolyze.runtime.is_direct_mode()` gives the same answer as a `bool`. Both
+read the mode, so call them after the app has chosen it, not before.
+
+## Setting your app's default
+
+Call one of these at the very start of `main()`, before `mount_root`. Each is
+tested in
+[`examples/docs/runtime_mode/mode_patterns.py`](../../examples/docs/runtime_mode/mode_patterns.py).
+They need these imports:
+
+```python
+--8<-- "examples/docs/runtime_mode/mode_patterns.py:imports"
+```
+
+=== "Default to Direct"
+
+    Direct Mode, unless `PYROLYZE_RUNTIME_MODE` is set. This is the usual
+    choice for an app that wants Direct Mode's speed but should still be
+    switchable for debugging.
+
+    ```python
+    --8<-- "examples/docs/runtime_mode/mode_patterns.py:default_direct"
+    ```
+
+=== "Default to Transactional"
+
+    Transactional Mode, unless `PYROLYZE_RUNTIME_MODE` is set. This is also
+    what happens if you do nothing; writing it down tells the next reader the
+    choice was deliberate.
+
+    ```python
+    --8<-- "examples/docs/runtime_mode/mode_patterns.py:default_transactional"
+    ```
+
+=== "Always Direct"
+
+    Direct Mode, whatever the environment says.
+
+    ```python
+    --8<-- "examples/docs/runtime_mode/mode_patterns.py:always_direct"
+    ```
+
+=== "Always Transactional"
+
+    Transactional Mode, whatever the environment says.
+
+    ```python
+    --8<-- "examples/docs/runtime_mode/mode_patterns.py:always_transactional"
+    ```
+
+=== "Command-line flag"
+
+    `--runtime direct` or `--runtime transactional`; without the flag, the
+    environment decides.
+
+    ```python
+    --8<-- "examples/docs/runtime_mode/mode_patterns.py:flag"
+    ```
+
+The two defaults test whether the variable is *present*, not whether it is
+non-empty. `PYROLYZE_RUNTIME_MODE=` (set but empty) therefore means
+Transactional Mode, as it does without any app code.
+
+For a single run, set the variable on the command line:
 
 ```sh
 PYROLYZE_RUNTIME_MODE=direct python -m app
+PYROLYZE_RUNTIME_MODE=transactional python -m app
 ```
 
-or in code, before anything mounts:
+On Windows, in PowerShell:
 
-```python
-import pyrolyze
-
-pyrolyze.configure_runtime(pyrolyze.DirectRuntimeMode())
+```powershell
+$env:PYROLYZE_RUNTIME_MODE = "direct"; python -m app
 ```
-
-- `PYROLYZE_RUNTIME_MODE` accepts `direct` or `transactional`. Unset or empty
-  means Transactional Mode, and any other value raises `ValueError`.
-- `configure_runtime(...)` takes precedence over the environment variable.
-- The mode is fixed the first time it is read, normally by the first
-  `mount_root` call. After that, `configure_runtime` with the same mode does
-  nothing, and with a different mode raises `RuntimeError`.
-- `pyrolyze.active_runtime_mode()` and `pyrolyze.runtime.is_direct_mode()`
-  report the current mode.
-
-A process runs one mode. To compare the two, run separate processes.
 
 ## Which entry points use the mode
 
@@ -63,30 +152,10 @@ frame. In both modes, run the frame loop with `root.host.run()`, or call
 `root.host.run_frame_callbacks()` once per frame if you drive the loop
 yourself. With `dearpygui.start_dearpygui()` those updates are never applied.
 
-```python
-#@pyrolyze
-from pyrolyze.api import pyrolyze, use_state
-from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
-from pyrolyze_qt6.native_host import mount_root
-
-
-@pyrolyze
-def counter() -> None:
-    count, set_count = use_state(0)
-    with Qt.CQMainWindow(windowTitle="PyRolyze counter"):
-        with Qt.CQWidget():
-            with Qt.CQVBoxLayout():
-                Qt.CQLabel(f"Clicked {count} times")
-                Qt.CQPushButton("Click me", on_clicked=lambda: set_count(lambda n: n + 1))
-
-
-def main() -> int:
-    root = mount_root(counter)
-    try:
-        return root.host.exec()
-    finally:
-        root.close()
-```
+For `mount_root` in a complete app, see
+[Your first app](../getting-started/first-app.md) and
+[State with GRIP](../guide/state.md). [Qt and Tk backends](../guide/backends.md)
+lists each backend's `mount_root` options.
 
 ## Using `DirectRenderContext` directly
 

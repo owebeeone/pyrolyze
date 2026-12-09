@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
+      - "examples/docs/**"
       - "tools/mkdocs/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
