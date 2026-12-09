@@ -117,7 +117,7 @@ python -m temperature
 | | |
 | --- | --- |
 | **[Native widgets](guide/lifecycle-and-native-widgets.md)** | Every widget is a real `PySide6` or `tkinter` widget. Native look, native behaviour, and you can still reach the widget object when you need it. |
-| **[Reactive state with GRIP](guide/state.md)** | Keep application state in named grips. Values can be plain, derived from other values, or fetched in the background, and the UI follows automatically, even when updates come from another thread. GRIP also has React and Vue versions in TypeScript with almost the same model, so you learn it once and use it on the desktop and the web. |
+| **[Reactive state with GRIP](guide/state.md)** | Keep application state in named grips. Values can be plain, derived from other values, or fetched in the background, and the UI follows automatically, even when updates come from another thread. GRIP also has [React](https://github.com/owebeeone/grip-react) and [Vue](https://github.com/owebeeone/grip-vue) versions in TypeScript with almost the same model, so you learn it once and use it on the desktop and the web. |
 | **[Plain Python control flow](guide/components.md#showing-and-hiding-parts-if)** | Use `if` to show or hide parts of the UI and keyed `for` loops to render lists that keep their widgets when items move. |
 | **[Qt and Tk backends](guide/backends.md)** | Write the same style of code for Qt 6 (through PySide6) or for Tk. |
 | **[Mount points for layouts](guide/layout-and-mount-points.md)** | Place children into grid cells, tabs, menu bars, status bars and other slots with a single `with mount(...)` line. |
