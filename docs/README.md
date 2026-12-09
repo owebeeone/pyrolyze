@@ -4,7 +4,12 @@ This docs tree describes the `pyrolyze` package. PyRolyze 0.1.0 supports Qt 6
 (`pyrolyze-qt6`) and Tkinter (`pyrolyze-tk`) as separate backend packages.
 AppKit and Dear PyGui are works in progress.
 
-It is organized by reader and task:
+The published site is at <https://owebeeone.github.io/pyrolyze/>. New users
+should start with its home page ([index.md](index.md)),
+[getting-started/installation.md](getting-started/installation.md) and the
+[guide](guide/components.md).
+
+The rest of this tree is organized by reader and task:
 
 - [overview/What_Is_PyRolyze.md](overview/What_Is_PyRolyze.md)
   - quick orientation

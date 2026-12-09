@@ -6,10 +6,21 @@ repo_name: owebeeone/pyrolyze
 edit_uri: edit/main/docs/
 docs_dir: docs
 
+# docs/README.md is the index for people browsing the repository on GitHub;
+# the site's home page is docs/index.md.
+exclude_docs: |
+  /README.md
+
+not_in_nav: |
+  /DocumentationPlan.md
+  /reference/Generated_UI_Library_Reference_Doc_Spec.md
+
 theme:
   name: material
   features:
+    - navigation.tabs
     - navigation.sections
+    - navigation.footer
     - navigation.indexes
     - navigation.top
     - search.highlight
@@ -28,6 +39,7 @@ theme:
 
 markdown_extensions:
   - admonition
+  - pymdownx.details
   - tables
   - toc:
       permalink: true
@@ -46,3 +58,73 @@ validation:
 
 hooks:
   - tools/mkdocs/github_links.py
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Your first app: getting-started/first-app.md
+  - Guide:
+      - Components and composition: guide/components.md
+      - State with GRIP: guide/state.md
+      - Events and input: guide/events-and-input.md
+      - Layout and mount points: guide/layout-and-mount-points.md
+      - Lifecycle and native widgets: guide/lifecycle-and-native-widgets.md
+      - Qt and Tk backends: guide/backends.md
+      - Testing your UI: guide/testing.md
+      - Troubleshooting and FAQ: guide/troubleshooting.md
+  - Reference:
+      - reference/README.md
+      - Public API: reference/Public_API_Surface.md
+      - Runtime modes: user/Runtime_Modes.md
+      - Glossary: reference/Glossary.md
+      - Widget reference:
+          - reference/generated/README.md
+          - Qt (PySide6) widgets: reference/generated/pyside6/entities.md
+          - Qt (PySide6) properties: reference/generated/pyside6/properties.md
+          - Tk widgets: reference/generated/tkinter/entities.md
+          - Tk properties: reference/generated/tkinter/properties.md
+          - DearPyGui widgets (unreleased): reference/generated/dearpygui/entities.md
+          - DearPyGui properties (unreleased): reference/generated/dearpygui/properties.md
+      - Unified native methods: reference/Unified_Native_Methods.md
+      - Topic details:
+          - user/README.md
+          - Authoring overview: user/Authoring_Overview.md
+          - Components, containers and functions: user/Components_Containers_And_Function_Semantics.md
+          - Decorators and annotations: user/Decorators_And_Annotations.md
+          - Hooks and state: user/Hooks_And_State.md
+          - GRIP quickstart: user/GRIP_Quickstart.md
+          - Mount and mount points: user/Mount_And_Mount_Points.md
+          - Native UI and UIElement: user/Native_UI_And_UIElement.md
+          - Testing PyRolyze code: user/Testing_Pyrolyze_Code.md
+          - Building a UI library: user/Building_A_UI_Library.md
+          - Examples: user/Examples.md
+  - Internals:
+      - What is PyRolyze: overview/What_Is_PyRolyze.md
+      - Why PyRolyze: overview/Why_PyRolyze.md
+      - System map: overview/System_Map.md
+      - Design:
+          - Architecture: design/Architecture.md
+          - Transform and structural model: design/Pyrolyze_Transform_And_Structural_Model.md
+          - Compiler and kernels: design/Compiler_And_Kernels.md
+          - Loader and import hook: design/Loader_And_Import_Hook.md
+          - Runtime context graph: design/Runtime_Context_Graph.md
+          - App context framework: design/App_Context_Framework.md
+          - Event management and scheduler: design/Event_Management_And_Scheduler.md
+          - Reconciler and UI node model: design/Reconciler_And_UI_Node_Model.md
+          - UI libraries and backend adapters: design/UI_Libraries_And_Backend_Adapters.md
+          - UI interface schema: design/UI_Interface_Schema.md
+          - Packed kwds optimization: design/Packed_Kwds_UI_Interface_Optimization.md
+          - Python version support: design/Python_Version_Support_And_AST_Kernel_Strategy.md
+          - Integrated test environment: design/Integrated_Test_Environment.md
+      - Contributing:
+          - contributor/README.md
+          - Testing and goldens: contributor/Testing_And_Goldens.md
+          - Versioned test runs: contributor/Versioned_Test_Runs.md
+          - Adding an AST kernel: contributor/Adding_A_New_AST_Kernel.md
+          - Diagnosing AST regressions: contributor/Diagnosing_AST_Regressions.md
+          - Backend generation and learnings: contributor/Backend_Generation_And_Learnings.md
+          - Generic backend testing: contributor/Generic_Backend_Testing.md
+          - Backend and shape visualization: contributor/Comprehensive_Backend_And_Shape_Visualization.md
+          - Runtime call resolution: contributor/Runtime_Call_Resolution_And_Site_Metadata.md
+          - Tracing and debugging: contributor/Tracing_And_Debugging.md
