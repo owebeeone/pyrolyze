@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from pyrolyze.api import UIElement
 from pyrolyze.runtime.slot_identity import ModuleId
 
+from .component_call_slot_context import ComponentCallSlotContextStateMgr
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
 from .lifecycle_adapter import local_store, managed, managed_context
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
@@ -50,6 +52,72 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         slot_id = self.current_slot_id()
         if self._helper_scope_depth == 0:
             return slot_id.key_path
-        return slot_id.key_path + (
-            ContainerScopeKey(module_id=slot_id.module_id, slot_index=slot_id.slot_index),
+        return slot_id.key_path + (self._helper_scope_key(),)
+
+    def _helper_scope_key(self) -> ContainerScopeKey:
+        slot_id = self.current_slot_id()
+        return ContainerScopeKey(module_id=slot_id.module_id, slot_index=slot_id.slot_index)
+
+    def _is_helper_child(self, child_slot_id: Any) -> bool:
+        """Whether ``child_slot_id`` was created inside the helper's pass scope."""
+        depth = len(self.current_slot_id().key_path)
+        key_path = child_slot_id.key_path
+        return len(key_path) > depth and key_path[depth] == self._helper_scope_key()
+
+    def _helper_children(self) -> list[Any]:
+        return [
+            child
+            for child_slot_id, child in self.children_state.items()
+            if self._is_helper_child(child_slot_id)
+        ]
+
+    def helper_root(self) -> UIElement:
+        """The single root element the helper body produced.
+
+        The root is emitted by the helper itself or comes from one nested
+        component call (or container), recursively. A root that only comes out
+        of a structural slot (a keyed loop, ``mount(...)``, an app context
+        override) is not a container root, as in Direct Mode.
+        """
+        helper_children = self._helper_children()
+        elements = self.own_ui_state + self.child_ui(helper_children)
+        if len(elements) != 1 or not all(_yields_root_directly(c) for c in helper_children):
+            raise RuntimeError("native container helpers must emit exactly one root UIElement")
+        return elements[0]
+
+    def build_committed_ui(self) -> tuple[Any, ...]:
+        if not (self._expects_native_root or self._committed_native_root):
+            return ContextBaseStateMgr.build_committed_ui(self)
+        root = self.helper_root()
+        body_elements = self.child_ui(
+            child
+            for child_slot_id, child in self.children_state.items()
+            if not self._is_helper_child(child_slot_id)
         )
+        if not body_elements:
+            return (root,)
+        # The with-body follows any children the helper placed inside the root.
+        return (
+            UIElement(
+                kind=root.kind,
+                props=root.props,
+                children=tuple(root.children) + body_elements,
+                call_site_id=root.call_site_id,
+                slot_id=root.slot_id,
+            ),
+        )
+
+
+def _yields_root_directly(child: Any) -> bool:
+    """Whether ``child``'s UI, if any, is emitted directly or by component calls."""
+    if not ContextBaseStateMgr.child_ui((child,)):
+        return True
+    if isinstance(child, ContainerSlotContextStateMgr):
+        return True
+    if isinstance(child, ComponentCallSlotContextStateMgr):
+        # The called component's body runs in its own child context.
+        body = child._child_context_state_mgr
+        return body is None or all(
+            _yields_root_directly(c) for c in body.children_state.values()
+        )
+    return False

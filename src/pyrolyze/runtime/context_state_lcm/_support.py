@@ -613,8 +613,7 @@ class _NativeContainerCallHandle(AbstractContextManager[Any]):
             result = self.container_fn(self.slot, *bound_args, **bound_kwargs)
             if result is not None:
                 raise TypeError("@pyrolyze functions must return None")
-            if self.slot.staged_ui_len() != 1:
-                raise RuntimeError("native container helpers must emit exactly one root UIElement")
+            self.slot.helper_root()
         except BaseException as error:
             _finish_context_pass(self.slot, commit=False, cause=error)
             self.slot.expects_native_root = False
@@ -686,8 +685,7 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
                     )
             if result is not None:
                 raise TypeError("@pyrolyze functions must return None")
-            if self.slot.staged_ui_len() != 1:
-                raise RuntimeError("native container helpers must emit exactly one root UIElement")
+            self.slot.helper_root()
         except BaseException:
             self.slot._rollback_scope_pass()
             self.slot.expects_native_root = False

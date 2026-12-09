@@ -16,7 +16,29 @@ checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
 github_notes = """
-PyRolyze {tag}: the reactive UI compiler and runtime core, lifecycle-managed through yidl-lifecycle. Install a backend package such as pyrolyze-qt6 or pyrolyze-tk to render native widgets.
+PyRolyze {tag}: the reactive UI compiler and runtime core. Install a backend
+package such as pyrolyze-qt6 or pyrolyze-tk to render native widgets.
+
+Documentation: https://owebeeone.github.io/pyrolyze/
+
+What's new in 0.1.2:
+- Direct Mode (opt-in, provisional): a second runtime that patches native
+  widgets as each component renders, without a transaction. Transactional Mode
+  stays the default. Select it with PYROLYZE_RUNTIME_MODE=direct or
+  pyrolyze.configure_runtime(pyrolyze.DirectRuntimeMode()). New public names:
+  configure_runtime, active_runtime_mode, DirectRuntimeMode,
+  TransactionalRuntimeMode, PYROLYZE_RUNTIME_MODE_ENV, DirectRenderContext and
+  is_direct_mode. Direct Mode needs pyrolyze-qt6 0.1.2 or pyrolyze-tk 0.1.1.
+- Your own @pyrolyze component can be a "with" container when its body makes
+  exactly one widget; the with-block's contents go inside it, after anything
+  the component placed there.
+- Transactional-path changes: undeclared or MISSING value props are no longer
+  reasserted, a mount method no longer runs when none of its props are set,
+  and a widget left half-built by a failed create is disposed.
+- New user documentation site with a getting-started guide, a task-oriented
+  guide (GRIP recommended for all state) and an explanation of how the
+  reactive model works.
+
 The GitHub Release starts .github/workflows/publish.yml, which reruns the
 release checks and uploads through PyPI trusted publishing.
 """

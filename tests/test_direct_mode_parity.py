@@ -359,7 +359,7 @@ record("current setter", snap())
 
 
 def test_paired_authored_container_must_emit_one_native_root() -> None:
-    """R15: an authored container that does not emit exactly one native root raises."""
+    """R15: an authored container's root may come from one nested component call."""
 
     source = _BOX_PRELUDE + """
 @pyrolyze
@@ -382,9 +382,500 @@ else:
     record("mounted", snap())
 """
     assert _run_paired(source, driver) == [
-        ["error", "native container helpers must emit exactly one root UIElement"],
+        ["mounted", ["root", [["panel:t", [["inner", []]]]]]],
     ]
 
+
+def test_paired_authored_container_without_exactly_one_root_raises() -> None:
+    """R15b: an authored container whose body yields zero or two native roots raises."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def Nothing():
+    use_state(0)
+
+
+@pyrolyze
+def EmptyPanel():
+    Nothing()
+
+
+@pyrolyze
+def TwinPanel():
+    CBox(text="one")
+    CBox(text="two")
+
+
+@pyrolyze
+def empty_app():
+    with CBox(text="root"):
+        with EmptyPanel():
+            CBox(text="inner")
+
+
+@pyrolyze
+def twin_app():
+    with CBox(text="root"):
+        with TwinPanel():
+            CBox(text="inner")
+"""
+    driver = """
+for name in ("empty_app", "twin_app"):
+    try:
+        mount(name)
+    except RuntimeError as exc:
+        record(name, str(exc))
+    else:
+        record(name, snap())
+"""
+    assert _run_paired(source, driver) == [
+        ["empty_app", "native container helpers must emit exactly one root UIElement"],
+        ["twin_app", "native container helpers must emit exactly one root UIElement"],
+    ]
+
+
+_PANEL_SOURCE = _BOX_PRELUDE + """
+@pyrolyze
+def Panel(title, ctrl):
+    n, set_n = use_state(0)
+    ctrl["set_panel_n"] = set_n
+    ctrl["log"].append(f"panel:{title}:{n}")
+    with CBox(text=f"panel:{title}:{n}"):
+        CBox(text="header")
+
+
+@pyrolyze
+def Item(label, ctrl):
+    v, set_v = use_state(0)
+    ctrl["set_item_" + label] = set_v
+    CBox(text=f"{label}:{v}")
+
+
+@pyrolyze
+def app(ctrl):
+    title, set_title = use_state("t")
+    body, set_body = use_state("b0")
+    extra, set_extra = use_state(False)
+    items, set_items = use_state(("x", "y"))
+    ctrl.update(set_title=set_title, set_body=set_body, set_extra=set_extra, set_items=set_items)
+    with CBox(text="root"):
+        with Panel(title, ctrl):
+            CBox(text=body)
+            if extra:
+                CBox(text="extra")
+            for it in keyed(items, lambda x: x):
+                Item(it, ctrl)
+        CBox(text="tail")
+"""
+
+
+def test_paired_authored_container_with_nested_root_rerenders() -> None:
+    """R15c: the with-body follows the helper's own children and every re-render path is kept."""
+
+    driver = """
+def step(label, action):
+    action()
+    flush()
+    record(label, snap())
+
+
+ctrl = {"log": []}
+mount("app", ctrl)
+record("mount", snap())
+step("helper props", lambda: ctrl["set_title"]("t2"))
+step("body change", lambda: ctrl["set_body"]("b1"))
+step("extra on", lambda: ctrl["set_extra"](True))
+step("reorder", lambda: ctrl["set_items"](("y", "z", "x")))
+step("item state", lambda: ctrl["set_item_y"](3))
+step("helper state", lambda: ctrl["set_panel_n"](1))
+step("extra off", lambda: ctrl["set_extra"](False))
+step("drop item", lambda: ctrl["set_items"](("z",)))
+"""
+
+    def tree(title: str, n: int, body: list[object]) -> list[object]:
+        return ["root", [[f"panel:{title}:{n}", [["header", []], *body]], ["tail", []]]]
+
+    def leaf(text: str) -> list[object]:
+        return [text, []]
+
+    assert _run_paired(_PANEL_SOURCE, driver) == [
+        ["mount", tree("t", 0, [leaf("b0"), leaf("x:0"), leaf("y:0")])],
+        ["helper props", tree("t2", 0, [leaf("b0"), leaf("x:0"), leaf("y:0")])],
+        ["body change", tree("t2", 0, [leaf("b1"), leaf("x:0"), leaf("y:0")])],
+        ["extra on", tree("t2", 0, [leaf("b1"), leaf("extra"), leaf("x:0"), leaf("y:0")])],
+        ["reorder", tree("t2", 0, [leaf("b1"), leaf("extra"), leaf("y:0"), leaf("z:0"), leaf("x:0")])],
+        ["item state", tree("t2", 0, [leaf("b1"), leaf("extra"), leaf("y:3"), leaf("z:0"), leaf("x:0")])],
+        ["helper state", tree("t2", 1, [leaf("b1"), leaf("extra"), leaf("y:3"), leaf("z:0"), leaf("x:0")])],
+        ["extra off", tree("t2", 1, [leaf("b1"), leaf("y:3"), leaf("z:0"), leaf("x:0")])],
+        ["drop item", tree("t2", 1, [leaf("b1"), leaf("z:0")])],
+    ]
+
+
+def test_paired_nested_authored_containers_toggle() -> None:
+    """R15d: an authored container rooted in another authored container, toggled by an if."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def Panel(title):
+    with CBox(text=f"panel:{title}"):
+        CBox(text="header")
+
+
+@pyrolyze
+def Section(title):
+    with Panel(title=f"sec:{title}"):
+        CBox(text="sec-header")
+
+
+@pyrolyze
+def app(ctrl):
+    show, set_show = use_state(True)
+    label, set_label = use_state("a")
+    ctrl.update(set_show=set_show, set_label=set_label)
+    with CBox(text="root"):
+        if show:
+            with Section(title=label):
+                with Panel(title="inner"):
+                    CBox(text=label)
+        CBox(text="tail")
+"""
+    driver = """
+def step(label, action):
+    action()
+    flush()
+    record(label, snap())
+
+
+ctrl = {}
+mount("app", ctrl)
+record("mount", snap())
+step("label", lambda: ctrl["set_label"]("b"))
+step("hide", lambda: ctrl["set_show"](False))
+step("show", lambda: ctrl["set_show"](True))
+"""
+
+    def tree(label: str) -> list[object]:
+        inner = ["panel:inner", [["header", []], [label, []]]]
+        section = [f"panel:sec:{label}", [["header", []], ["sec-header", []], inner]]
+        return ["root", [section, ["tail", []]]]
+
+    assert _run_paired(source, driver) == [
+        ["mount", tree("a")],
+        ["label", tree("b")],
+        ["hide", ["root", [["tail", []]]]],
+        ["show", tree("b")],
+    ]
+
+
+def test_paired_authored_container_failure_keeps_committed_ui() -> None:
+    """R15e: a raising helper or with-body leaves the committed container UI in place."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def Panel(title, ctrl):
+    if title == "bad" and ctrl["boom"]:
+        raise RuntimeError("helper boom")
+    with CBox(text=f"panel:{title}"):
+        CBox(text="header")
+
+
+@pyrolyze
+def app(ctrl):
+    title, set_title = use_state("t")
+    body, set_body = use_state("b")
+    ctrl.update(set_title=set_title, set_body=set_body)
+    with CBox(text="root"):
+        with Panel(title, ctrl):
+            if body == "bad" and ctrl["boom"]:
+                raise RuntimeError("body boom")
+            CBox(text=body)
+"""
+    driver = """
+def attempt(label, action):
+    action()
+    try:
+        flush()
+    except RuntimeError as exc:
+        record(label, [str(exc), snap()])
+    else:
+        record(label, ["ok", snap()])
+
+
+ctrl = {"boom": True}
+mount("app", ctrl)
+attempt("body raises", lambda: ctrl["set_body"]("bad"))
+ctrl["boom"] = False
+attempt("body recovers", lambda: ctrl["set_body"]("b2"))
+ctrl["boom"] = True
+attempt("helper raises", lambda: ctrl["set_title"]("bad"))
+ctrl["boom"] = False
+attempt("helper recovers", lambda: ctrl["set_title"]("t2"))
+"""
+
+    def tree(title: str, body: str) -> list[object]:
+        return ["root", [[f"panel:{title}", [["header", []], [body, []]]]]]
+
+    assert _run_paired(source, driver) == [
+        ["body raises", ["body boom", tree("t", "b")]],
+        ["body recovers", ["ok", tree("t", "b2")]],
+        ["helper raises", ["helper boom", tree("t", "b2")]],
+        ["helper recovers", ["ok", tree("t2", "b2")]],
+    ]
+
+
+def test_paired_authored_container_root_switch_keeps_body() -> None:
+    """R15f: the with-body, its state and its effects survive a helper that changes its root."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def A(t):
+    with CBox(text=f"A:{t}"):
+        CBox(text="a-hdr")
+
+
+@pyrolyze
+def B(t):
+    CBox(text=f"B:{t}")
+
+
+@pyrolyze
+def Leaf(label, ctrl):
+    v, set_v = use_state(0)
+    ctrl["set_" + label] = set_v
+
+    def eff():
+        ctrl["log"].append("mount")
+        return lambda: ctrl["log"].append("unmount")
+
+    use_effect(eff, deps=())
+    CBox(text=f"{label}:{v}")
+
+
+@pyrolyze
+def Switch(f, ctrl):
+    own, set_own = use_state(None)
+    ctrl["set_own"] = set_own
+    pick = f if own is None else own
+    if pick == "a":
+        A("x")
+    elif pick == "b":
+        B("x")
+    else:
+        call_native(box)(text="direct")
+
+
+@pyrolyze
+def app(ctrl):
+    f, set_f = use_state("a")
+    body, set_body = use_state("b0")
+    ctrl.update(set_f=set_f, set_body=set_body)
+    with CBox(text="root"):
+        with Switch(f, ctrl):
+            Leaf("leaf", ctrl)
+            CBox(text=body)
+        CBox(text="tail")
+"""
+    driver = """
+def step(label, action):
+    action()
+    flush()
+    record(label, [snap(), list(ctrl["log"])])
+    ctrl["log"].clear()
+
+
+ctrl = {"log": []}
+mount("app", ctrl)
+record("mount", [snap(), list(ctrl["log"])])
+ctrl["log"].clear()
+step("leaf state", lambda: ctrl["set_leaf"](1))
+step("caller picks b", lambda: ctrl["set_f"]("b"))
+step("leaf state 2", lambda: ctrl["set_leaf"](2))
+step("body change", lambda: ctrl["set_body"]("b1"))
+step("helper picks direct", lambda: ctrl["set_own"]("direct"))
+step("leaf state 3", lambda: ctrl["set_leaf"](3))
+step("helper picks a", lambda: ctrl["set_own"]("a"))
+step("helper defers to caller", lambda: ctrl["set_own"](None))
+step("body change 2", lambda: ctrl["set_body"]("b2"))
+"""
+
+    def tree(root: str, body: list[str], hdr: bool = False) -> list[object]:
+        children = [[text, []] for text in (["a-hdr"] if hdr else []) + body]
+        return ["root", [[root, children], ["tail", []]]]
+
+    assert _run_paired(source, driver) == [
+        ["mount", [tree("A:x", ["leaf:0", "b0"], hdr=True), ["mount"]]],
+        ["leaf state", [tree("A:x", ["leaf:1", "b0"], hdr=True), []]],
+        ["caller picks b", [tree("B:x", ["leaf:1", "b0"]), []]],
+        ["leaf state 2", [tree("B:x", ["leaf:2", "b0"]), []]],
+        ["body change", [tree("B:x", ["leaf:2", "b1"]), []]],
+        ["helper picks direct", [tree("direct", ["leaf:2", "b1"]), []]],
+        ["leaf state 3", [tree("direct", ["leaf:3", "b1"]), []]],
+        ["helper picks a", [tree("A:x", ["leaf:3", "b1"], hdr=True), []]],
+        ["helper defers to caller", [tree("B:x", ["leaf:3", "b1"]), []]],
+        ["body change 2", [tree("B:x", ["leaf:3", "b2"]), []]],
+    ]
+
+
+def test_paired_authored_container_helper_render_after_failed_body_update() -> None:
+    """R15g: a helper's own render after a failed update attaches the caller's latest body."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def Inner(ctrl):
+    n, set_n = use_state(1)
+    ctrl["set_inner"] = set_n
+    if n >= 1:
+        CBox(text="inner0")
+    if n >= 2:
+        CBox(text="inner1")
+
+
+@pyrolyze
+def Panel(ctrl):
+    with Inner(ctrl):
+        CBox(text="ph")
+
+
+@pyrolyze
+def app(ctrl):
+    b, set_b = use_state("b0")
+    ctrl["set_b"] = set_b
+    with CBox(text="root"):
+        with Panel(ctrl):
+            CBox(text=b)
+"""
+    driver = """
+def attempt(label, action):
+    action()
+    try:
+        flush()
+    except RuntimeError as exc:
+        record(label, [str(exc), snap()])
+    else:
+        record(label, ["ok", snap()])
+
+
+ctrl = {}
+mount("app", ctrl)
+attempt("two roots", lambda: ctrl["set_inner"](2))
+attempt("body while broken", lambda: ctrl["set_b"]("b2"))
+attempt("one root", lambda: ctrl["set_inner"](1))
+"""
+    error = "native container helpers must emit exactly one root UIElement"
+
+    def tree(body: str) -> list[object]:
+        return ["root", [["inner0", [["ph", []], [body, []]]]]]
+
+    assert _run_paired(source, driver) == [
+        ["two roots", [error, tree("b0")]],
+        ["body while broken", [error, tree("b0")]],
+        ["one root", ["ok", tree("b2")]],
+    ]
+
+
+def test_paired_authored_container_root_from_structural_slot_raises() -> None:
+    """R15h: a root that comes out of a keyed loop or a context override is not a container root."""
+
+    source = _BOX_PRELUDE + """
+THEME = AppContextKey(debug_name="theme", factory=lambda _h: "default")
+
+
+@pyrolyze
+def KeyedPanel():
+    for k in keyed(("only",), lambda x: x):
+        CBox(text="panel-" + k)
+
+
+@pyrolyze
+def OverridePanel():
+    with app_context_override[THEME]("dark"):
+        CBox(text="panel")
+
+
+@pyrolyze
+def NestedKeyedPanel():
+    KeyedPanel()
+
+
+@pyrolyze
+def keyed_app():
+    with CBox(text="root"):
+        with KeyedPanel():
+            CBox(text="inner")
+
+
+@pyrolyze
+def override_app():
+    with CBox(text="root"):
+        with OverridePanel():
+            CBox(text="inner")
+
+
+@pyrolyze
+def nested_keyed_app():
+    with CBox(text="root"):
+        with NestedKeyedPanel():
+            CBox(text="inner")
+"""
+    driver = """
+for name in ("keyed_app", "override_app", "nested_keyed_app"):
+    try:
+        mount(name)
+    except RuntimeError as exc:
+        record(name, str(exc))
+    else:
+        record(name, snap())
+"""
+    error = "native container helpers must emit exactly one root UIElement"
+    assert _run_paired(source, driver) == [
+        ["keyed_app", error],
+        ["override_app", error],
+        ["nested_keyed_app", error],
+    ]
+
+
+def test_paired_authored_container_body_rejects_raw_call_native() -> None:
+    """R15i: a raw call_native written directly in an authored container's with-body raises."""
+
+    source = _BOX_PRELUDE + """
+@pyrolyze
+def NativePanel():
+    call_native(box)(text="panel")
+
+
+@pyrolyze
+def NestedPanel():
+    CBox(text="panel")
+
+
+@pyrolyze
+def native_app():
+    with CBox(text="root"):
+        with NativePanel():
+            call_native(box)(text="raw")
+
+
+@pyrolyze
+def nested_app():
+    with CBox(text="root"):
+        with NestedPanel():
+            call_native(box)(text="raw")
+
+"""
+    driver = """
+for name in ("native_app", "nested_app"):
+    try:
+        mount(name)
+    except RuntimeError as exc:
+        record(name, str(exc))
+    else:
+        record(name, snap())
+"""
+    error = "native container helpers must emit exactly one root UIElement"
+    assert _run_paired(source, driver) == [
+        ["native_app", error],
+        ["nested_app", error],
+    ]
 
 
 def test_paired_effect_runs_when_component_renders_again_in_the_same_flush() -> None:
