@@ -5,19 +5,21 @@ landed; use its status and the recorded acceptance scope.
 
 ## Direct Mode (Runtime Performance Proposal)
 
-The [Direct Mode design proposal](DirectModeDesign.md) (Revision 3) specifies
+The [Direct Mode design proposal](DirectModeDesign.md) (Revision 4) specifies
 an opt-in, **single-mode-per-process** Direct Mode runtime
 (`DirectRuntimeMode`) alongside the default Transactional Mode, retaining
 mandatory `#@pyrolyze` compilation with explicit local frame passing and
-routing native creation, patching, layout placement, and child-only remounts
-through `MountableEngine`'s adapter-owned seam. Its initial implementation
-scope is Qt-first (`pyrolyze` core, `grip-pyrolyze`, `pyrolyze-qt6`), with Tk
-and DearPyGui deferred to later backend-admission slices and pre-native-write
-staging isolated as a non-normative research appendix. Prior review verdicts
-are filed in [DirectModeDesign-ReviewVerdict.md](DirectModeDesign-ReviewVerdict.md)
-and [DirectModeDesign-ReviewVerdict-2.md](DirectModeDesign-ReviewVerdict-2.md).
-Status: revised design proposal (not implemented in production; awaiting focused
-re-review).
+routing native creation, patching, layout placement, child-only remounts, and
+shown top-level root replacement through `MountableEngine`'s adapter-owned seam
+and `QtRoot`. Its initial implementation scope is Qt-first (`pyrolyze` core,
+`grip-pyrolyze`, `pyrolyze-qt6`), with Tk and DearPyGui deferred to later
+backend-admission slices and pre-native-write staging isolated as a
+non-normative research appendix. Prior review verdicts are filed in
+[DirectModeDesign-ReviewVerdict.md](DirectModeDesign-ReviewVerdict.md),
+[DirectModeDesign-ReviewVerdict-2.md](DirectModeDesign-ReviewVerdict-2.md), and
+[DirectModeDesign-ReviewVerdict-3.md](DirectModeDesign-ReviewVerdict-3.md).
+Status: revised design proposal (not implemented in production; awaiting final
+focused re-review).
 
 ## Native Backend Repository Split
 
