@@ -30,11 +30,13 @@ from typing import Any, Callable, Iterable, Mapping
 
 from pyrolyze.api import (
     MISSING,
+    _PYROLYZE_INTRINSIC_CAST,
     ComponentMetadata,
     PyrolyzeMountAdvertisement,
     PyrolyzeMountAdvertisementRequest,
     SlotSelector,
     UIElement,
+    _resolve_intrinsic_cast_call,
     mount as _mount_fn,
     validate_mount_selectors,
 )
@@ -1094,6 +1096,11 @@ class _DirectScopeCtx:
         **kwargs: Any,
     ) -> None:
         self._mark_body_entered()
+        is_cast = getattr(callee, _PYROLYZE_INTRINSIC_CAST, False)
+        if is_cast:
+            callee, args, kwargs = _resolve_intrinsic_cast_call(callee, args, kwargs)
+        if callee is None:
+            return None
         raw_fn = getattr(callee, "__func__", callee)
         widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
         if widget_desc is not None:
@@ -1112,7 +1119,8 @@ class _DirectScopeCtx:
 
         meta = getattr(callee, "_pyrolyze_meta", None)
         if isinstance(meta, ComponentMetadata):
-            resolved_dirty = _resolve_call_dirty_state(
+            # Cast-site dirt can be keyed to component()'s signature rather than the target's.
+            resolved_dirty = _EMPTY_DIRTY_STATE if is_cast else _resolve_call_dirty_state(
                 meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
             )
             self.emit_target.append(
@@ -1141,8 +1149,13 @@ class _DirectScopeCtx:
         _pyr_args_dirty: tuple[Any, ...] | None = None,
         _pyr_kwargs_dirty: dict[str, Any] | None = None,
         **kwargs: Any,
-    ) -> _ScopeWrapperCM:
+    ) -> _ScopeWrapperCM | None:
         self._mark_body_entered()
+        is_cast = getattr(callee, _PYROLYZE_INTRINSIC_CAST, False)
+        if is_cast:
+            callee, args, kwargs = _resolve_intrinsic_cast_call(callee, args, kwargs)
+        if callee is None:
+            return None
         # 1. mount(*selectors)
         if callee is _mount_fn:
             if kwargs:
@@ -1213,7 +1226,7 @@ class _DirectScopeCtx:
         # 3. Authored @pyrolyze container component (e.g., CBox calling call_native)
         meta = getattr(callee, "_pyrolyze_meta", None)
         if isinstance(meta, ComponentMetadata):
-            resolved_dirty = _resolve_call_dirty_state(
+            resolved_dirty = _EMPTY_DIRTY_STATE if is_cast else _resolve_call_dirty_state(
                 meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
             )
             slot_children: list[_EmitItem] = []

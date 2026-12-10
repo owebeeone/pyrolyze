@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import textwrap
 
+import pytest
+
 from tests.test_direct_mode import FAKE_ENGINE_PREAMBLE, _run_py
 
 # Shared driver for both modes. ``SCENARIO_SOURCE`` and ``SCENARIO_DRIVER`` are
@@ -109,6 +111,7 @@ from pyrolyze.api import (
     UIElement,
     app_context_override,
     call_native,
+    component,
     keyed,
     pyrolyze,
     pyrolyze_slotted,
@@ -383,6 +386,59 @@ else:
 """
     assert _run_paired(source, driver) == [
         ["mounted", ["root", [["panel:t", [["inner", []]]]]]],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("invocation", "children"),
+    [
+        pytest.param('component(frame, title, suffix="!")', [], id="call"),
+        pytest.param(
+            'with component(frame, title, suffix="!"):\n        CBox(text="Caller content")',
+            [["Caller content", []]],
+            id="with",
+        ),
+    ],
+)
+def test_paired_explicit_component_cast(invocation: str, children: list[object]) -> None:
+    source = _BOX_PRELUDE + f"""
+@pyrolyze
+def Panel(title, *, suffix):
+    CBox(text=title + suffix)
+
+
+@pyrolyze
+def Show(frame, title):
+    {invocation}
+
+
+@pyrolyze
+def app(ctrl):
+    title, set_title = use_state("Settings")
+    visible, set_visible = use_state(True)
+    ctrl.update(set_title=set_title, set_visible=set_visible)
+    with CBox(text="root"):
+        Show(Panel if visible else None, title)
+"""
+    driver = """
+ctrl = {}
+mount("app", ctrl)
+record("mounted", snap())
+ctrl["set_title"]("Preferences")
+flush()
+record("updated", snap())
+ctrl["set_visible"](False)
+flush()
+record("absent", snap())
+ctrl["set_visible"](True)
+flush()
+record("restored", snap())
+"""
+    assert _run_paired(source, driver) == [
+        ["mounted", ["root", [["Settings!", children]]]],
+        ["updated", ["root", [["Preferences!", children]]]],
+        ["absent", ["root", []]],
+        ["restored", ["root", [["Preferences!", children]]]],
     ]
 
 
