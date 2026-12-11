@@ -57,7 +57,10 @@ from pyrolyze.runtime.authored_mounts import (
     fallback_selectors,
     is_forward_declaration,
     mount_anchor,
+    native_role_changes,
     native_selector,
+    recovery_role_groups,
+    rejected_native_roles,
     resolve_forward,
     route_error,
     select_public_mount,
@@ -2141,11 +2144,19 @@ class DirectRenderContext:
             attempt.body_errors.extend(placement_errors)
             accepted = list(stages)
             if placement_errors:
-                accepted = []
+                survivors = {
+                    fiber for fiber, emitted in neutral_candidates.items()
+                    if self._keeps_attachments(fiber, emitted)
+                }
+                if host is not None:
+                    changes = {
+                        fiber: proposals[fiber] for fiber in neutral_candidates.keys() - survivors
+                    }
+                    survivors.update(self._recover_disjoint_roles(host, changes, placement_errors))
                 # Discard the rejected preparation before committing the survivors.
+                accepted = []
                 for fiber, steps in stages.items():
-                    emitted = neutral_candidates.get(fiber)
-                    if emitted is not None and self._keeps_attachments(fiber, emitted):
+                    if fiber in survivors:
                         accepted.append(fiber)
                     else:
                         steps.close()
@@ -2159,6 +2170,34 @@ class DirectRenderContext:
                 steps.close()
             for preparation in prepared:
                 preparation.steps.close()
+
+    def _recover_disjoint_roles(
+        self, host: _NativeFiber, proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]],
+        errors: list[AuthoredMountError],
+    ) -> set[_ComponentFiber]:
+        blocked = set()
+        for error in errors:
+            rejection = error.native_roles
+            if rejection is None or rejection.host is not host.mounted.element:
+                return set()
+            blocked.update(rejection.roles)
+        accepted = replace(host.mounted.element, children=tuple(self._proposed_attachments(host.child_fibers, {})))
+        disjoint = {}
+        for fiber, nodes in proposals.items():
+            proposed = replace(accepted, children=tuple(self._proposed_attachments(host.child_fibers, {fiber: nodes})))
+            roles = native_role_changes(self.engine, accepted, proposed)
+            if roles and roles.isdisjoint(blocked):
+                disjoint[fiber] = roles
+
+        recovered = set()
+        for group in recovery_role_groups(disjoint):
+            projected = tuple(self._proposed_attachments(host.child_fibers, {fiber: proposals[fiber] for fiber in group}))
+            try:
+                validate_attachments(self.engine, replace(accepted, children=projected))
+            except (TypeError, ValueError, RuntimeError):
+                continue
+            recovered.update(group)
+        return recovered
 
     def _keeps_attachments(self, owner: _OwnerFiber, emitted: list[_EmitItem]) -> bool:
         """Recognize prepared work that can apply against the accepted placement."""
@@ -3066,9 +3105,30 @@ class DirectRenderContext:
                 if not roots:
                     raise ValueError("authored container must emit a native root")
                 requests = []
-                self._route_prepared_container(
-                    fiber, roots, slot_children, attempt, prepared_children, moves, requests
-                )
+                try:
+                    self._route_prepared_container(
+                        fiber, roots, slot_children, attempt, prepared_children, moves, requests
+                    )
+                except AuthoredMountError:
+                    raise
+                except ValueError as error:
+                    roles = None
+                    host = fiber.parent_native
+                    if host is not None:
+                        roles = rejected_native_roles(
+                            self.engine,
+                            host.mounted.element,
+                            tuple(
+                                node.element for node, _ in self._collect_native_entries(fiber.child_fibers, None)
+                                if isinstance(node, MountedMountableNode)
+                            ),
+                            tuple(
+                                _with_mount_selector(UIElement(kind=root.kind, props=root.props), root.mount_selectors)
+                                for root in roots
+                            ),
+                            host_children=tuple(self._proposed_attachments(host.child_fibers, {})),
+                        )
+                    raise route_error(fiber.meta.name, requests, error, native_roles=roles) from error
                 self._preflight_authored_roots(
                     fiber, roots, attempt, prepared_children,
                     independent=prepared_call is None and not shared_host,

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from threading import get_ident
 from typing import Any, Callable
 
 from .lifecycle_adapter import TransactionManager
 from pyrolyze.api import UIElement
-from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE, AuthoredMountError, seal_exposed_mounts
+from pyrolyze.runtime.authored_mounts import (
+    AUTHORED_MOUNT_ENGINE, AuthoredMountError, RejectedNativeRoles, recovery_role_groups, seal_exposed_mounts,
+)
 from pyrolyze.runtime.render_state import hold_render_state
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
@@ -21,6 +24,16 @@ from ._support import DuplicateMountAdvertisementError, MountAdvertisementContex
 
 class _DependentPlacement(Exception):
     """A recovery attempt changes attachments and must stay with its group."""
+
+    def __init__(self, roles: frozenset[str] = frozenset()) -> None:
+        super().__init__("recovery changes native attachments")
+        self.roles = roles
+
+
+@dataclass(frozen=True, slots=True)
+class _PlacementRecovery:
+    rejection: RejectedNativeRoles | None
+    allowed_roles: frozenset[str] = frozenset()
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -409,7 +422,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                         participant for participant, _ in group if participant is not body_failure
                                     ]
                                     candidates.extend(child for child in covered if child not in separate)
-                                    recovered = self._recover_unchanged_attachments(
+                                    recovered = self._recover_independent_placements(
                                         candidates,
                                         rejection,
                                         failures,
@@ -478,7 +491,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             )
         return None
 
-    def _recover_unchanged_attachments(
+    def _recover_independent_placements(
         self,
         boundaries: Iterable[RenderContextStateMgr],
         rejection: AuthoredMountError,
@@ -487,13 +500,23 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         """Try independent work against accepted output within the original input hold."""
         completion = _require_completion(self._scheduler_root_state_mgr)
         published = set()
-        for boundary in boundaries:
-            if not boundary._is_installed_boundary() or not boundary._invoke_dirty:
-                continue
+        changes = {}
+
+        def attempt(
+            group: tuple[RenderContextStateMgr, ...], recovery: _PlacementRecovery,
+        ) -> frozenset[str]:
+            attempted = [
+                boundary for boundary in group
+                if boundary._is_installed_boundary() and boundary._invoke_dirty
+            ]
+            if not attempted:
+                return frozenset()
             previous = completion.last
             try:
-                with completion.attempt_scope(keep_attachments=True):
-                    boundary._run_boundary()
+                with completion.attempt_scope(recovery=recovery):
+                    for boundary in attempted:
+                        if boundary._is_installed_boundary() and boundary._invoke_dirty:
+                            boundary._run_boundary()
             except Exception as error:
                 finished = completion.last
                 if (
@@ -502,11 +525,22 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 ):
                     raise ExceptionGroup("placement and recovery failed", [rejection, error]) from None
                 if finished.published:
-                    published.add(boundary)
-                if not isinstance(error, (_DependentPlacement, AuthoredMountError)):
+                    published.update(attempted)
+                if isinstance(error, _DependentPlacement):
+                    return error.roles
+                if not isinstance(error, AuthoredMountError):
                     failures.append(error)
             else:
-                published.add(boundary)
+                published.update(attempted)
+            return frozenset()
+
+        for boundary in boundaries:
+            roles = attempt((boundary,), _PlacementRecovery(rejection.native_roles))
+            if roles:
+                changes[boundary] = roles
+        for group in recovery_role_groups(changes):
+            roles = frozenset(role for boundary in group for role in changes[boundary])
+            attempt(group, _PlacementRecovery(rejection.native_roles, roles))
         return published
 
     @staticmethod

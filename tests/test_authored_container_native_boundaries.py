@@ -106,9 +106,10 @@ finally:
 
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("external", [False, True])
+@pytest.mark.parametrize("retained_owner", [False, True])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_app_owned_authored_exchange_applies_complete_native_roles(
-    mode: str, external: bool, reverse: bool,
+def test_authored_exchange_applies_complete_native_roles(
+    mode: str, external: bool, retained_owner: bool, reverse: bool,
 ) -> None:
     source = f"""
 from pyrolyze.api import pyrolyze, use_effect, use_grip, use_state
@@ -122,7 +123,7 @@ def observe(control):
 def panel(control):
     use_effect(lambda: observe(control), deps=())
     if {external!r} and control.pop("late", False):
-        control["store"].publish(False)
+        control["store"].publish({"latest" if retained_owner else False!r})
     Qt.CQLabel("panel", objectName="panel")
     Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
 
@@ -134,12 +135,12 @@ def plain(control):
         moved, set_moved = use_state(False)
         control["plain"] = set_moved
     if moved:
-        Qt.CQStatusBar(objectName="status")
+        Qt.CQStatusBar(objectName="latest" if moved == "latest" else "status")
     else:
         Qt.CQLabel("plain", objectName="plain")
 
 @pyrolyze
-def app(control):
+def {"window" if retained_owner else "app"}(control):
     opened, set_opened = use_state(False)
     control["gate"] = set_opened
     with Qt.CQMainWindow():
@@ -151,6 +152,8 @@ def app(control):
             Qt.CQMenuBar(objectName="old menu", nativeMenuBar=False)
         plain(control)
 """
+    if retained_owner:
+        source += "\n@pyrolyze\ndef app(control):\n    window(control)\n"
     _run_qt(mode, f"""
 from pyrolyze.compiler import load_transformed_namespace
 from pyrolyze.runtime import ExternalStoreRef
@@ -189,13 +192,13 @@ try:
     try:
         root.context.run_pending_invalidations()
     except ValueError as error:
-        assert {external!r} and "central_widget" in str(error), str(error)
+        assert {external and not retained_owner!r} and "central_widget" in str(error), str(error)
     else:
-        assert not {external!r}, "later duplicate central widget was accepted"
+        assert not {external and not retained_owner!r}, "later duplicate central widget was accepted"
     root.reconcile()
     assert not root.closed and root.widget is window
     assert window.centralWidget().objectName() == "panel"
-    assert window.statusBar().objectName() == "status"
+    assert window.statusBar().objectName() == {"latest" if external and retained_owner else "status"!r}
     assert window.menuBar().objectName() == "menu"
     assert control["panel_lifetime"] == ["mount"]
     if not {external!r}:
@@ -214,6 +217,8 @@ try:
         control["gate"](True)
         root.context.run_pending_invalidations()
         root.reconcile()
+        update_plain(False)
+    if {external and retained_owner!r}:
         update_plain(False)
     control["gate"](False)
     root.context.run_pending_invalidations()

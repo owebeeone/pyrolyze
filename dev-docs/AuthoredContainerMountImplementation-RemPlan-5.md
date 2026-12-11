@@ -33,3 +33,15 @@ covers that case and leaves the other rejection behaviors in scope.
 The new verdict applies to the revised implementation and to the explicit
 scope above. The reviewers should assess that scope against the operator's
 clarification independently.
+
+## Notification replay after rejection
+
+The posted Qt probe also tested a latest notification whose proposed
+placement conflicts with the host. Both runtimes received and handled
+the notification. After Direct rejected the enclosing proposal, a fresh
+notification on the subscriber ran its refresh against the accepted
+layout and found a second slot conflict. The enclosing boundary was
+still awaiting its next invalidation under the existing retry rule.
+This trace distinguishes notification delivery from automatically
+retrying an earlier rejected ancestor. The review should assess any
+requirement for that retry against the clarified contract.

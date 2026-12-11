@@ -1428,12 +1428,15 @@ class MountableEngine:
         """Whether one boundary can change the validity of a sibling attachment."""
         spec = self._spec_for(kind)
         return (
-            type(self)._validate_planned_host is not MountableEngine._validate_planned_host
+            self._has_cross_role_attachment_constraints()
             or any(
                 point.min_children or point.max_children is not None
                 for point in spec.mount_points.values()
             )
         )
+
+    def _has_cross_role_attachment_constraints(self) -> bool:
+        return type(self)._validate_planned_host is not MountableEngine._validate_planned_host
 
     def _build_natural_mount_inputs(
         self,

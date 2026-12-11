@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pyrolyze.api import (
     MISSING,
@@ -23,7 +23,9 @@ from pyrolyze.runtime.app_context import AppContextKey
 
 
 if TYPE_CHECKING:
-    from pyrolyze.backends.mountable_engine import MountableEngine
+    from pyrolyze.backends.mountable_engine import MountableEngine, _FlattenedMountAttachment
+
+_Participant = TypeVar("_Participant")
 
 
 AUTHORED_MOUNT_ENGINE = AppContextKey["MountableEngine | None"](
@@ -45,14 +47,27 @@ ON_APPLICATION_ROOT_EMPTIED = AppContextKey[Callable[[], None] | None](
 )
 
 
+@dataclass(frozen=True, slots=True)
+class RejectedNativeRoles:
+    """Roles a failed authored invocation can affect on a retained native host."""
+
+    host: UIElement
+    roles: frozenset[str]
+    read_host: Callable[[], UIElement | None] | None = None
+
+
 class AuthoredMountError(ValueError):
     """An authored invocation could not place its contributions."""
+
+    native_roles: RejectedNativeRoles | None = None
 
 
 def route_error(
     component: str,
     requests: Sequence[tuple[SlotSelector, ...] | None],
     error: ValueError,
+    *,
+    native_roles: RejectedNativeRoles | None = None,
 ) -> AuthoredMountError:
     descriptions = []
     for request in requests:
@@ -67,7 +82,9 @@ def route_error(
         if terms not in descriptions:
             descriptions.append(terms)
     selected = ", ".join(descriptions) if descriptions else "enclosing placement"
-    return AuthoredMountError(f"{component} [{selected}]: {error}")
+    result = AuthoredMountError(f"{component} [{selected}]: {error}")
+    result.native_roles = native_roles
+    return result
 
 
 def requested_mounts(
@@ -258,6 +275,8 @@ def _collect_exposed(
 
 def same_attachment_tree(
     engine: MountableEngine, accepted: Sequence[EmittedNode], proposed: Sequence[EmittedNode],
+    *,
+    check_children: Callable[[UIElement, UIElement], bool | None] | None = None,
 ) -> bool:
     """Compare placement facts while allowing updates to existing native properties."""
     if len(accepted) != len(proposed):
@@ -282,16 +301,175 @@ def same_attachment_tree(
                 )
                 if requires_remount and values_changed(old.props.get(name, MISSING), value):
                     return False
-            if not same_attachment_tree(engine, old.children, new.children):
+            checked = None if check_children is None else check_children(old, new)
+            if checked is None:
+                checked = same_attachment_tree(engine, old.children, new.children, check_children=check_children)
+            if not checked:
                 return False
         elif isinstance(old, MountDirective) and isinstance(new, MountDirective):
-            if old.selectors != new.selectors or not same_attachment_tree(engine, old.children, new.children):
+            if old.selectors != new.selectors or not same_attachment_tree(
+                engine, old.children, new.children, check_children=check_children,
+            ):
                 return False
         else:
             # Advertisement identity includes its owner and terminal anchor.
             # Keep recovery conservative if an advertisement was recomputed.
             return False
     return True
+
+
+def rejected_native_roles(
+    engine: MountableEngine,
+    host: UIElement,
+    accepted: Sequence[UIElement],
+    proposed: Sequence[EmittedNode],
+    *,
+    host_children: tuple[EmittedNode, ...] | None = None,
+    read_host: Callable[[], UIElement | None] | None = None,
+) -> RejectedNativeRoles | None:
+    """Resolve both sets of a rejected contribution's enclosing roles.
+
+    The failed content can have an invalid inner route. Its outer roots still
+    resolve through the accepted host's selectors without mounting anything.
+    """
+    if not accepted or engine._has_cross_role_attachment_constraints():
+        return None
+    contents = host.children if host_children is None else host_children
+    remaining = {id(node) for node in accepted}
+    placements: list[tuple[SlotSelector, ...] | None] = []
+
+    def replace_contribution(
+        nodes: tuple[EmittedNode, ...], selectors: tuple[SlotSelector, ...] | None,
+    ) -> tuple[EmittedNode, ...]:
+        result = []
+        for node in nodes:
+            if isinstance(node, MountDirective):
+                result.append(replace(node, children=replace_contribution(node.children, node.selectors)))
+            elif id(node) in remaining:
+                if not placements:
+                    result.extend(proposed)
+                placements.append(selectors)
+                remaining.remove(id(node))
+            else:
+                result.append(node)
+        return tuple(result)
+
+    candidate = replace_contribution(contents, None)
+    if remaining or any(selectors != placements[0] for selectors in placements):
+        return None
+    try:
+        before = _attachments_by_role(engine, replace(host, children=contents))
+        after = _attachments_by_role(engine, replace(host, children=candidate))
+    except (TypeError, ValueError, RuntimeError):
+        return None
+    def roots(nodes: Sequence[EmittedNode]) -> Iterable[UIElement]:
+        for node in nodes:
+            if isinstance(node, UIElement):
+                yield node
+            elif isinstance(node, MountDirective):
+                yield from roots(node.children)
+
+    proposed_ids = {id(node) for node in roots(proposed)}
+    accepted_ids = {id(node) for node in accepted}
+    for by_role, members in ((before, accepted_ids), (after, proposed_ids)):
+        resolved = {id(item.element) for items in by_role.values() for item in items}
+        if not members.issubset(resolved):
+            return None
+    roles = frozenset(
+        role
+        for by_role, members in ((before, accepted_ids), (after, proposed_ids))
+        for role, attachments in by_role.items()
+        if any(id(item.element) in members for item in attachments)
+    )
+    if not roles:
+        return None
+    return RejectedNativeRoles(host, roles, read_host=read_host)
+
+
+def native_role_changes(
+    engine: MountableEngine, accepted_host: UIElement, proposed_host: UIElement,
+) -> frozenset[str] | None:
+    """Compare resolved child sets without assuming different roles are coupled."""
+    accepted_ads = local_advertisements(accepted_host.children)
+    proposed_ads = local_advertisements(proposed_host.children)
+    if len(accepted_ads) != len(proposed_ads) or any(
+        old is not new for old, new in zip(accepted_ads, proposed_ads, strict=True)
+    ):
+        return None
+    try:
+        before = _attachments_by_role(engine, accepted_host)
+        after = _attachments_by_role(engine, proposed_host)
+    except (TypeError, ValueError, RuntimeError):
+        return None
+    changed = set()
+    for role in before.keys() | after.keys():
+        accepted = before.get(role, [])
+        proposed = after.get(role, [])
+        if len(accepted) != len(proposed) or any(
+            old.values != new.values
+            or not same_attachment_tree(engine, (old.element,), (new.element,))
+            for old, new in zip(accepted, proposed, strict=True)
+        ):
+            changed.add(role)
+    return frozenset(changed)
+
+
+def disjoint_recovery_roles(
+    engine: MountableEngine,
+    rejection: RejectedNativeRoles,
+    accepted: Sequence[EmittedNode],
+    proposed: Sequence[EmittedNode],
+) -> tuple[UIElement, frozenset[str]] | None:
+    """Recognize changes confined to unaffected roles on the rejected host."""
+    accepted_host = rejection.host if rejection.read_host is None else rejection.read_host()
+    scope: tuple[UIElement, frozenset[str]] | None = None
+
+    def check_children(old: UIElement, new: UIElement) -> bool | None:
+        nonlocal scope
+        if old is not accepted_host:
+            return None
+        changes = native_role_changes(engine, old, new)
+        if changes is None or not changes.isdisjoint(rejection.roles):
+            return False
+        scope = new, changes
+        return True
+
+    if not same_attachment_tree(engine, accepted, proposed, check_children=check_children):
+        return None
+    return scope
+
+
+def recovery_role_groups(
+    changes: dict[_Participant, frozenset[str]],
+) -> tuple[tuple[_Participant, ...], ...]:
+    """Keep participants with overlapping resolved roles in one recovery."""
+    groups: list[tuple[set[str], set[_Participant]]] = []
+    for participant, roles in changes.items():
+        members = {participant}
+        merged_roles = set(roles)
+        separate = []
+        for prior_roles, prior_members in groups:
+            if roles.isdisjoint(prior_roles):
+                separate.append((prior_roles, prior_members))
+            else:
+                members.update(prior_members)
+                merged_roles.update(prior_roles)
+        groups = [*separate, (merged_roles, members)]
+    order = {key: index for index, key in enumerate(changes)}
+    recovered = [tuple(sorted(members, key=order.__getitem__)) for _, members in groups]
+    return tuple(sorted(recovered, key=lambda group: order[group[0]]))
+
+
+def _attachments_by_role(
+    engine: MountableEngine, host: UIElement,
+) -> dict[str, list[_FlattenedMountAttachment]]:
+    spec = engine._spec_for(host.kind)
+    inputs = engine._build_natural_mount_inputs(host.children)
+    routed = engine._build_mount_advert_dag(spec, inputs)
+    roles: dict[str, list[_FlattenedMountAttachment]] = {}
+    for attachment in engine._flatten_native_mount_attachments(spec, routed):
+        roles.setdefault(attachment.mount_point.name, []).append(attachment)
+    return roles
 
 
 def validate_attachments(

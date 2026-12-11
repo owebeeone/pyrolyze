@@ -11,6 +11,7 @@ from pyrolyze.runtime.authored_mounts import (
     AuthoredMountError,
     has_exposed_mounts,
     place_authored_children,
+    rejected_native_roles,
     requested_mounts,
     route_error,
 )
@@ -115,6 +116,10 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
         return roots[0]
 
+    def _accepted_native_root(self) -> UIElement | None:
+        accepted = self.current.ui_state
+        return accepted[0] if len(accepted) == 1 and isinstance(accepted[0], UIElement) else None
+
     def build_committed_ui(self) -> tuple[Any, ...]:
         if not (self._expects_native_root or self._committed_native_root):
             return ContextBaseStateMgr.build_committed_ui(self)
@@ -159,7 +164,16 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             except AuthoredMountError:
                 raise
             except ValueError as error:
-                raise route_error(self._authored_component_name, requests, error) from error
+                roles = None
+                host = enclosing_native_host(self)
+                if host is not None:
+                    accepted_host = host._accepted_native_root()
+                    accepted_roots = self.current.ui_state
+                    if accepted_host is not None and all(isinstance(node, UIElement) for node in accepted_roots):
+                        roles = rejected_native_roles(
+                            engine, accepted_host, accepted_roots, roots, read_host=host._accepted_native_root,
+                        )
+                raise route_error(self._authored_component_name, requests, error, native_roles=roles) from error
         if self._authored_invocation and has_exposed_mounts((*roots, *body_elements)):
             raise ValueError(
                 f"{self._authored_component_name} requires a host with authored mount planning"

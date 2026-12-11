@@ -27,6 +27,7 @@ from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AUTHORED_MOUNT_ROOT_LIMIT,
     ON_APPLICATION_ROOT_EMPTIED,
+    disjoint_recovery_roles,
     route_error,
     same_attachment_tree,
     validate_attachments,
@@ -89,7 +90,7 @@ from .expression_execution import (
 from .mount_binding import _MountAdvertisementBinding
 from .override_lookup import _OverrideRead, _OverrideSelection
 from .render_attempt import _LocalRenderScope, _RenderAttempt, _raise_with_cleanup
-from .render_context import RenderContextStateMgr, _DependentPlacement
+from .render_context import RenderContextStateMgr, _DependentPlacement, _PlacementRecovery
 from .resource_ownership import _ResourceOwner
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
 from .slot_expr_slot_context import SlotExprSlotContextStateMgr
@@ -457,7 +458,7 @@ class _RenderCompletion:
             raise
 
     @contextmanager
-    def attempt_scope(self, *, keep_attachments: bool = False) -> Iterator[None]:
+    def attempt_scope(self, *, recovery: _PlacementRecovery | None = None) -> Iterator[None]:
         outer = self.active is None
         if outer:
             self._start()
@@ -480,7 +481,7 @@ class _RenderCompletion:
                 self._completion_requested = True
             self._execution_depth -= 1
             if self._execution_depth == 0 and self._completion_requested:
-                self._complete(error, keep_attachments=keep_attachments)
+                self._complete(error, recovery=recovery)
 
     @contextmanager
     def pass_scope(self, context: ContextBaseStateMgr) -> Iterator[None]:
@@ -1168,7 +1169,7 @@ class _RenderCompletion:
                     self._projecting_authored = None
 
     def _complete(
-        self, propagating: BaseException | None, *, keep_attachments: bool = False,
+        self, propagating: BaseException | None, *, recovery: _PlacementRecovery | None = None,
     ) -> None:
         self._snapshots = _CompletionSnapshots()
         self._in_completion = True
@@ -1180,12 +1181,8 @@ class _RenderCompletion:
                 try:
                     self._prepare_authored_projections()
                     self._note_departing_authored_hosts()
-                    if keep_attachments and not same_attachment_tree(
-                        self.root.get_app_context(AUTHORED_MOUNT_ENGINE),
-                        self.root.current.ui_state,
-                        self.root.ui_state,
-                    ):
-                        raise _DependentPlacement
+                    if recovery is not None:
+                        self._validate_recovered_attachments(recovery)
                     if (
                         not self.root._retiring_root and not self._authored_mount_plans
                         and self.authored_invocations_seen
@@ -1209,6 +1206,25 @@ class _RenderCompletion:
             self._new_states = {}
             self._selected_slot_calls = {}
             self._evaluated_expressions = {}
+
+    def _validate_recovered_attachments(self, recovery: _PlacementRecovery) -> None:
+        engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
+        before = self.root.current.ui_state
+        after = self.root.ui_state
+        if same_attachment_tree(engine, before, after):
+            return
+        if recovery.rejection is None:
+            raise _DependentPlacement
+        candidate = disjoint_recovery_roles(engine, recovery.rejection, before, after)
+        if candidate is None:
+            raise _DependentPlacement
+        host, roles = candidate
+        if not roles or not roles.issubset(recovery.allowed_roles):
+            raise _DependentPlacement(roles)
+        try:
+            validate_attachments(engine, host)
+        except (TypeError, ValueError, RuntimeError) as error:
+            raise _DependentPlacement from error
 
     def _complete_post_commit(self, propagating: BaseException | None) -> None:
         # Post-commit callbacks run last and observe only the accepted graph.
