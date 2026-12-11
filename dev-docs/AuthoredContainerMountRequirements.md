@@ -50,22 +50,28 @@ theme-aware children use the same theme schema on every backend.
 - **Default destination.** An exposed advertisement with `default=True`
   selects the destination for unqualified caller children and matches the
   caller's `default` selector. For a multi-root invocation without an
-  exposed default, the default can be inferred only when exactly one root
-  has a native default child attachment. Use that attachment directly for
-  an inferred default. A sole root uses its existing native attachment
-  rules for any fallback.
+  exposed default, infer the host only when exactly one root offers
+  native default attachment rules. Apply that root's ordinary implicit
+  native attachment rules to each caller child, so different child types
+  can use different default attachments. This applies to unqualified
+  children and to a `default` selector that reaches inference. A sole
+  root uses its existing native attachment rules for any fallback.
 - **Selector order.** Try advertised alternatives in the order supplied
   to `mount(...)`, including unpacked lists. For each selector, look
   for a matching public route first, then a native-local advert on the
-  sole root if applicable. Use the first matching term. A missing term
-  falls through. Multiple eligible targets for one term at the selected
-  scope are ambiguous. If no advertisement matches, use the existing
-  native selector fallback for a sole root. With several roots, a
-  requested `default` can use the inferred attachment if available.
+  sole root if applicable. Use the first matching term. An absent
+  advertisement lets lookup continue. A matching forwarding declaration
+  selects that term even when its terminal target has disappeared. The
+  invalid target rejects the candidate before any later alternative.
+  Multiple eligible targets for one term at the selected scope are
+  ambiguous. If no advertisement matches, use the existing native
+  selector fallback for a sole root. With several roots, a requested
+  `default` can use the inferred host if available.
 - **Ambiguity and errors.** Before publishing or applying a candidate
   invocation's attachment changes, including root placement, validate
-  all affected caller routes against known backend child type and capacity
-  constraints. Include live routes that reach the changed invocation
+  all affected caller routes against known backend constraints, including
+  child type, capacity, and determinable conflicts within the host's final
+  set of attachments. Include live routes that reach the changed invocation
   through one or more forwarding declarations, even when the forwarding
   components and the caller do not rerender. Count children sharing an
   attachment, including children arriving through different keys. When a
@@ -319,9 +325,11 @@ Tk and run the theming scenario on both.
    parent that accepts siblings. Title accessories and actions reach their
    separate nested hosts, default content goes into the main area, and footer
    content reaches the footer. Both action buttons retain their order.
-3. A multi-root component with exactly one native root default accepts
-   unqualified content without a separate declaration. An exposed default
-   takes precedence for unqualified content and caller-side `mount(default)`.
+3. An authored component emits a leaf and one root that offers different
+   native default attachments for two distinct child types. With no exposed
+   default, send both types as unqualified children and repeat using
+   `mount(default)`. Both calls use the native attachment for each type.
+   An exposed default takes precedence when supplied for either caller form.
    A component receiving only named content works without a default.
    Compare a valid sibling-root invocation with zero roots, roots supplied
    by a disallowed structural slot, and a mix of eligible and disallowed roots.
@@ -335,14 +343,21 @@ Tk and run the theming scenario on both.
    that cannot accept its child type. Repeat with different public keys
    exceeding capacity at one attachment. Each failed update preserves
    the previously committed roots, placement, order, and caller state.
-   A later valid update recovers.
+   A later valid update recovers. On Tk in both modes, start with packed
+   and gridded caller children in separate frames and move the gridded route
+   into the packed frame. Verify that the [geometry manager conflict] is
+   diagnosed before applying the candidate, leaving both old placements
+   and child states intact, and that a later valid placement recovers.
 7. An outer component forwards an actions mount from one of two nested
    invocations advertising it. An unforwarded name produces a routing
    diagnostic. Mount a stateful child through the forwarded name, then
    invalidate only the chosen invocation and make its target disappear.
-   Verify that the old host and child survive with the original binding.
-   Change that invocation to offer the same mount at a valid new host and
-   verify that the same Pyrolyze child recovers there with its state.
+   Run this once with a viable later selector in the caller's list and
+   once with the forwarded selector alone. In both cases the declared
+   forward still matches. Verify rejection and retention of the old host,
+   child, and binding. Change that invocation to offer the same mount at
+   a valid new host and verify that the same Pyrolyze child recovers there
+   with its state.
 8. On Qt 6 and Tk, mount themed and unthemed peers together using the same
    portable widget source and theme data across backends. Change the routed
    button's local state, edit one supported theme parameter through Grip,
@@ -376,3 +391,4 @@ Tk and run the theming scenario on both.
 [mount point reference]: ../docs/user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount
 [runtime mode rules]: ../docs/user/Runtime_Modes.md
 [paired-mode tests]: ../tests/test_direct_mode_parity.py
+[geometry manager conflict]: ../docs/guide/troubleshooting.md
