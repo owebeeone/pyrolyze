@@ -5,6 +5,9 @@ implementation. The review loop stopped at its architectural limit.**
 
 Review completed 12 December 2026 (Australia/Sydney). The implementation
 commits and review record are local. The push was contingent on approval.
+The operator later reopened the review. See the
+[round 3 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-3.md)
+for the current verdict.
 
 | Repository | Round 1 revision | Round 2 revision |
 | --- | --- | --- |
