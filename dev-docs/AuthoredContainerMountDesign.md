@@ -128,17 +128,37 @@ node was absent from the previous winning route. Use stable invocation and
 slot identities for these dependencies. Publish dependency changes with
 the corresponding accepted routes and remove them when their owners retire.
 
-For the affected scope, combine proposed emissions with retained inputs.
-Evaluate the proposed declarations and caller content together when both
-are part of the update. Replay each affected request from its first term
-against the candidate, using retained contributions when its caller stays
-clean. An absent declaration can give way to a later alternative. If a
-forwarding declaration still matches but its terminal target disappears,
-the candidate fails at that term. Adding a mount and its first child
-together or removing a mount and its last child together produces a valid
-candidate. An unresolved request reports the container and requested
-selector through the normal render error path. A later valid update can
-recover.
+### Candidate membership
+
+Start with the revisions already pending for one render root when
+preparation begins. For work that can change authored routes or
+attachments, collect pending emissions that can affect the same lookup
+scopes or final host attachments. Discover them through authored
+invocation ownership, the caller-body slots, root contributors, and
+existing forwarding and placement dependencies. Include pending
+contributors to those scopes even if no accepted request uses the
+particular mount they are about to create. As prepared output reveals
+another affected scope, include its pending contributors before deciding
+whether to publish or apply the group. Resolve a shared route or
+attachment against this complete set of participating emissions.
+
+For example, a provider can replace the `old` mount with `new` while its
+caller changes the request to `new` from the same state update. If both
+renders are pending, prepare them together in either queue order. Use
+retained contributions for clean callers and retained layout for clean
+providers. Independent work keeps its own prepare and apply boundary.
+Revisions that arrive during preparation remain pending for a later
+pass. An invalid group uses the existing failure and retry rule for its
+pending revisions and leaves other groups eligible to complete.
+
+### Route and attachment checks
+
+Replay each affected request from its first term against the candidate.
+An absent declaration can give way to a later alternative. If a forwarding
+declaration still matches but its terminal target disappears, the
+candidate fails at that term. Adding a mount and its first child together
+or removing a mount and its last child together succeeds when the
+proposed layout has valid destinations for the remaining requests.
 
 Check the enclosing placement of the emitted roots and the full proposed
 attachment set at each affected host, including authored children and
@@ -155,6 +175,14 @@ owns it. For example, a one-to-two-root update under a single-root host
 must fail during preparation, before Transactional publication or Direct
 native reconciliation. The hosts should supply their existing policy as
 read-only input to the same preparation that checks native attachments.
+Carry the authored invocation and original selector request through
+translation and native preflight. On a missing, ambiguous, or
+incompatible route, report that authored context through the shared
+preparation error path in both modes. If several caller routes contribute
+to a capacity or host-layout conflict, identify the implicated requests
+and keep the native validation details as the cause. This keeps an error
+such as an incompatible child under `actions` understandable from the
+caller even when the native mount has a different name.
 Reject invalid candidates before publishing runtime changes or mutating
 native widgets. Discard candidate bindings and resources through the
 runtime's existing failure path. After native application starts,
@@ -172,6 +200,12 @@ publishes fields, routes, and resolved roots. Keep caller slots under their
 original authored owner and place each contribution once in the projected
 UI. The native reconciler then receives the accepted UI at the usual
 boundary.
+
+The scheduler currently opens an attempt for each queued boundary.
+Prototype opening one outer completion attempt for the affected group and
+running its pending boundaries inside it, using the existing nested
+`attempt_scope()` behavior. Validate the combined emitted changes at the
+outer finish. Preserve independent attempts for other queued boundaries.
 
 The native host currently holds the mount engine, while the Transactional
 context is constructed with an app context store and reconciled later.
@@ -200,6 +234,12 @@ for application so its body runs once. The current body staging succeeds
 before recursive reconciliation, and `direct_sync_children()` receives
 already mounted entries. Moving these particular checks ahead of both
 steps is the main Direct feasibility question.
+
+Use the dirty fiber batch as the starting set for candidate membership.
+Prepare the dependent fibers and their required nested emissions into
+one group before committing any of their frames or patching a shared host.
+Keep pending work outside the group on the existing path and retain the
+normal ordering of effect delivery after native updates.
 
 Match surviving caller fibers by their original slot identity and key
 path before retiring their previous hosts. When the caller body runs again,
@@ -256,6 +296,13 @@ choices are made.
    Validate a legitimate host move and a rejected move with the same
    stateful caller child. Include changes that affect different hosts in
    the same update and confirm that unrelated work can still complete.
+   Queue a provider renaming a mount and its caller changing the selector
+   from the same state update. Test both queue orders and both modes. The
+   group succeeds with the same stateful child. Either change by itself
+   rejects and preserves the committed placement and state. Also check
+   type and aggregate capacity failures after route selection. Both modes
+   report the authored container and implicated selector requests, retain
+   the last placements, and recover on a valid update.
    With a clean caller, add and remove the first choice in a selector list
    and observe backup, primary, then backup placement with the same child.
    Repeat the removal by breaking the terminal target of a still-declared
@@ -281,6 +328,8 @@ When the feature is implemented, update the authored `with` single-widget
 examples and module rule in the [component guide][components], and extend
 the [mount reference][mount-reference] to describe authored exposure and
 typed forwarding alongside native-local advertisements.
+Update the nearest-native-owner descriptions in the [transform model][model]
+and the [comprehensive backend guide][shape] with the same distinction.
 
 [requirements]: AuthoredContainerMountRequirements.md
 [checkpoint]: AuthoredContainerMountRequirements-ReviewCheckpoint.md
@@ -291,3 +340,5 @@ typed forwarding alongside native-local advertisements.
 [paired]: ../tests/test_direct_mode_parity.py
 [components]: ../docs/guide/components.md#your-own-with-containers
 [mount-reference]: ../docs/user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount
+[model]: ../docs/design/Pyrolyze_Transform_And_Structural_Model.md
+[shape]: ../docs/contributor/Comprehensive_Backend_And_Shape_Visualization.md
