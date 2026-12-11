@@ -237,3 +237,37 @@ print("LIFETIME:" + json.dumps(control["lifetime"]))
     )
     [line] = [line for line in result.stdout.splitlines() if line.startswith("LIFETIME:")]
     assert json.loads(line.removeprefix("LIFETIME:")) == ["mount", "cleanup"]
+
+
+def test_direct_property_only_leaf_skips_nested_mount_preparation() -> None:
+    from tests.test_authored_container_mounts import DRIVER, SOURCE
+    from tests.test_direct_mode import FAKE_ENGINE_PREAMBLE, _run_py
+
+    source = SOURCE.split("@pyrolyze\ndef heading", 1)[0] + """
+@pyrolyze
+def row(control):
+    text, update = use_state("before")
+    control["update"] = update
+    Leaf(text=text)
+
+@pyrolyze
+def app(control):
+    with Box(text="host"):
+        row(control)
+"""
+    driver = DRIVER.split("def update(", 1)[0] + """
+def unexpected_nested_preparation(*args, **kwargs):
+    raise AssertionError("unchanged leaf entered nested mount preparation")
+
+DirectRenderContext._prepare_nested_mounts = unexpected_nested_preparation
+child = node.mountable.children[0]
+control["update"]("after")
+context.run_pending_invalidations()
+assert node.mountable.children[0] is child and child.text == "after"
+context.unmount()
+"""
+    _run_py(
+        f"SOURCE = {source!r}\n" + driver,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
+    )

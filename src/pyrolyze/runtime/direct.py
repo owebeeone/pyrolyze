@@ -3102,8 +3102,6 @@ class DirectRenderContext:
         owns_preparation = (
             (not self._mounting_root or prepare_mounts) and prepared_call is None
         )
-        if owns_preparation and mount_preparation is None:
-            mount_preparation = _MountPreparation()
         # Take the dirt this render consumes. Invalidations made while the body
         # runs (a setter called during render, a store that notifies at once)
         # collect in a fresh set and keep the fiber scheduled after the commit.
@@ -3247,7 +3245,7 @@ class DirectRenderContext:
                 raise RuntimeError("native container helpers must emit exactly one root UIElement")
             elif (
                 slot_children is None and frame.has_authored_call and (prepare_mounts or self._mounting_root)
-                and mount_preparation is None
+                and not owns_preparation and mount_preparation is None
             ):
                 self._preflight_enclosing_layout(
                     fiber, emitted, attempt, prepared_children,
@@ -3269,6 +3267,24 @@ class DirectRenderContext:
                     assert isinstance(root, _ComponentEmit)
                     root.slot_children = [*(root.slot_children or ()), *slot_children]
                     root.body_host = body_host
+            if owns_preparation and mount_preparation is None:
+                # A retained native leaf has no nested placement to prepare.
+                # Shared hosts provide their own preparation and still validate
+                # the complete attachment set before applying any changes.
+                if (
+                    not is_initial and fiber.parent_native is not None
+                    and slot_children is None and not frame.has_authored_call
+                    and not frame.staged_provider_updates
+                    and len(emitted) == len(fiber.child_fibers) == 1
+                    and isinstance(leaf := emitted[0], _NativeEmit) and not leaf.children
+                    and isinstance(old := fiber.child_fibers[0], _NativeFiber)
+                    and not old.child_fibers and not old.authored_roots_seen
+                    and old.slot_id == leaf.slot_id and old.key_path == leaf.key_path
+                    and old.kind == leaf.kind and old.mount_selectors == leaf.mount_selectors
+                ):
+                    owns_preparation = False
+                else:
+                    mount_preparation = _MountPreparation()
             if mount_preparation is not None and frame.staged_provider_updates:
                 mount_preparation.changed_providers.update(
                     provider for provider, _ in frame.staged_provider_updates if provider.subscribers
