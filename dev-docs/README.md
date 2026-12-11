@@ -272,7 +272,8 @@ not been established. In particular, the mount/surface, backend, widget, and
 developer-tool work is not declared complete by this cleanup.
 
 - [Mount/surface placement](mount-surface-placement/HostSurfacePlacementDesign.md)
-- [Authored container mount requirements](AuthoredContainerMountRequirements.md) (draft)
+- [Authored container mount requirements](AuthoredContainerMountRequirements.md)
+  ([review checkpoint](AuthoredContainerMountRequirements-ReviewCheckpoint.md))
 - [Mount/style expansion](mount-style-expansion/ContainerStyleGeneratorDesign.md)
 - [Widget reconciliation](widget-reconcile/README.md)
 - [Developer-documentation tool](active/dev-docs-tool/README.md)
