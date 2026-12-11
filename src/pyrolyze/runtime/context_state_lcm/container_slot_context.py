@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pyrolyze.api import MountDirective, UIElement
+from pyrolyze.runtime._equality import values_equal
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AuthoredMountError,
@@ -233,8 +234,21 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
             if slot not in parent.children_state and isinstance(child, ContextBaseStateMgr):
                 displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
         for slot, child in parent.children_state.items():
-            if child is not state and slot not in current.children_state and isinstance(child, ContextBaseStateMgr):
-                adjacent.extend(node for node in child.ui_state if isinstance(node, (UIElement, MountDirective)))
+            if child is state or not isinstance(child, ContextBaseStateMgr):
+                continue
+            previous = current.children_state.get(slot)
+            if previous is child:
+                # Retained calls with unchanged inputs own their own dirty
+                # revisions. Only attribute owner-driven changes to this site.
+                if not isinstance(child, ComponentCallSlotContextStateMgr) or all(
+                    values_equal(getattr(child.current, name), getattr(child, name))
+                    for name in ("_call_args", "_call_kwargs", "_call_author_args", "_call_author_kwargs")
+                ):
+                    continue
+                if child.current.ui_state is child.ui_state:
+                    continue
+                displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
+            adjacent.extend(node for node in child.ui_state if isinstance(node, (UIElement, MountDirective)))
         old_slots = {
             entry.element.slot_id for entry in current.own_ui_entries_state if isinstance(entry.element, UIElement)
         }

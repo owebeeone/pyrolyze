@@ -388,10 +388,9 @@ class PlacementPlan:
                     yield replace(node, children=tuple(project(node.children)))
                 elif id(node) in remaining:
                     if id(node) in retained and not inserted:
-                        # A retained invocation already has its enclosing
-                        # directives at this point in the projection.
-                        yield from proposed
-                        inserted = True
+                        # The retained interval determines order. The proposed
+                        # directive overrides its old keyed destination.
+                        yield from insertion()
                     remaining.remove(id(node))
                 else:
                     yield node

@@ -126,9 +126,9 @@ def app(control):
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("valid", [False, True])
-@pytest.mark.parametrize("app_owned", [False, True])
+@pytest.mark.parametrize("owner", ["siblings", "app", "wrapper"])
 def test_superseding_placement_reconsiders_its_rejected_group(
-    mode: str, reverse: bool, valid: bool, app_owned: bool,
+    mode: str, reverse: bool, valid: bool, owner: str,
 ) -> None:
     source = f"""
 from pyrolyze.api import pyrolyze, use_state, use_effect
@@ -172,7 +172,10 @@ def app(control):
         left(control)
         right(control)
 """
-    if app_owned:
+    if owner == "wrapper":
+        source = source.replace("        left(control)\n        right(control)", "        left(control)")
+        source = source.replace("        pass\n", "        pass\n    right(control)\n", 1)
+    if owner == "app":
         source = source.split("@pyrolyze\ndef app", 1)[0] + """
 @pyrolyze
 def app(control):

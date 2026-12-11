@@ -27,6 +27,7 @@ from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AUTHORED_MOUNT_ROOT_LIMIT,
     ON_APPLICATION_ROOT_EMPTIED,
+    AuthoredMountError,
     NativeCapacityError,
     disjoint_recovery_roles,
     route_error,
@@ -91,7 +92,7 @@ from .expression_execution import (
 from .mount_binding import _MountAdvertisementBinding
 from .override_lookup import _OverrideRead, _OverrideSelection
 from .render_attempt import _LocalRenderScope, _RenderAttempt, _raise_with_cleanup
-from .render_context import RenderContextStateMgr, _DependentPlacement, _PlacementRecovery
+from .render_context import RenderContextStateMgr, _DependentPlacement, _PlacementRecovery, _ProjectionFailures
 from .resource_ownership import _ResourceOwner
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
 from .slot_expr_slot_context import SlotExprSlotContextStateMgr
@@ -1154,6 +1155,10 @@ class _RenderCompletion:
         return True
 
     def _prepare_authored_projections(self) -> None:
+        if not self._authored_projections:
+            return
+        problems = []
+        blocked = set()
         while self._authored_projections:
             paths = [
                 (path, context)
@@ -1161,13 +1166,24 @@ class _RenderCompletion:
                 if (path := self._graph_path(context, current=False)) is not None
             ]
             self._authored_projections.clear()
-            for _, context in sorted(paths, key=lambda pair: len(pair[0]), reverse=True):
+            for path, context in sorted(paths, key=lambda pair: len(pair[0]), reverse=True):
                 self._authored_projections.pop(id(context), None)
+                if path in blocked:
+                    continue
                 self._projecting_authored = context
                 try:
                     context.refresh_committed_ui_from_children()
+                except AuthoredMountError as error:
+                    # Keep collecting independent placements before rollback.
+                    # An enclosing call depends on this missing projection.
+                    problems.append((_nearest_render_state(context), error))
+                    blocked.update(path[:depth] for depth in range(len(path) + 1))
                 finally:
                     self._projecting_authored = None
+        if len(problems) == 1:
+            raise problems[0][1]
+        if problems:
+            raise _ProjectionFailures(problems)
 
     def _complete(
         self, propagating: BaseException | None, *, recovery: _PlacementRecovery | None = None,
@@ -1224,6 +1240,8 @@ class _RenderCompletion:
             raise _DependentPlacement(roles)
         try:
             validate_attachments(engine, host)
+        except NativeCapacityError as error:
+            raise route_error(", ".join(self._authored_mount_plans) or host.kind, (), error) from error
         except (TypeError, ValueError, RuntimeError) as error:
             raise _DependentPlacement from error
 

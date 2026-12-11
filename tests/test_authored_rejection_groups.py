@@ -7,7 +7,7 @@ from tests.test_authored_mount_revisions import _run_posted, pytestmark as pytes
 
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("case", ["central", "menu", "successor", "same-name"])
+@pytest.mark.parametrize("case", ["central", "menu", "successor", "same-name", "capacity"])
 def test_independent_failures_keep_their_claims_and_retry_only_changed_inputs(
     mode: str, reverse: bool, case: str,
 ) -> None:
@@ -51,7 +51,11 @@ def right(control):
     if phase == 1:
         if {successor!r} and control.pop("advance", False):
             update(2)
-        invalid(False, "private")
+        if {case == "capacity"!r}:
+            with panel(False):
+                pass
+        else:
+            invalid(False, "private")
     elif phase == 2:
         Qt.CQGroupBox(objectName="accepted")
 
@@ -80,9 +84,14 @@ def app(control):
     for update in reversed(changes) if {reverse!r} else changes:
         update(1)
     drain()
-    assert len(errors) == 2 and all("no exposed mount matched" in e for e in errors), errors
-    if {case != "same-name"!r}:
-        assert sum("local" in e for e in errors) == 1 and sum("private" in e for e in errors) == 1, errors
+    assert len(errors) == 2, errors
+    if {case == "capacity"!r}:
+        assert sum("no exposed mount matched" in e and "local" in e for e in errors) == 1, errors
+        assert sum("central_widget" in e and "exceeds" in e for e in errors) == 1, errors
+    else:
+        assert all("no exposed mount matched" in e for e in errors), errors
+        if {case != "same-name"!r}:
+            assert sum("local" in e for e in errors) == 1 and sum("private" in e for e in errors) == 1, errors
     assert control["effects"] == [0] and control["left"] == [0], control
     assert not window.findChildren(QStatusBar) and not window.findChildren(QMenuBar)
     assert control["right"] == {[0, 2] if successor else [0]}, control
@@ -95,4 +104,78 @@ def app(control):
     drain()
     assert len(errors) == 2 and control["right"] == [0, 2], (errors, control)
     assert control["effects"] == [0] and control["left"] == [0], control
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("single_owner", [False, True])
+def test_two_failed_invocations_under_one_queued_ancestor(
+    mode: str, reverse: bool, single_owner: bool,
+) -> None:
+    source = f"""
+from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def status():
+    Qt.CQStatusBar()
+
+@pyrolyze
+def box():
+    Qt.CQGroupBox()
+
+@pyrolyze
+def child(control, phase):
+    if not {single_owner!r}:
+        phase, update = use_state(0)
+        control["set_right"] = update
+    use_effect(lambda: control["right"].append(phase), deps=(phase,))
+    if phase == 1:
+        with box():
+            with mount(mount_key("box-slot")):
+                Qt.CQVBoxLayout()
+    elif phase == 2:
+        Qt.CQGroupBox(objectName="accepted")
+
+@pyrolyze
+def competitor(control):
+    active, update = use_state(0)
+    control["compete"] = update
+    use_effect(lambda: control.setdefault("effects", []).append(active), deps=(active,))
+    if active:
+        Qt.CQStatusBar(objectName="competitor")
+
+@pyrolyze
+def app(control):
+    value, update = use_state(0)
+    control["set_left"] = update
+    use_effect(lambda: control["left"].append(value), deps=(value,))
+    with Qt.CQMainWindow():
+        if value == 1:
+            with status():
+                with mount(mount_key("status-slot")):
+                    Qt.CQLabel("unroutable")
+        child(control, value if {single_owner!r} else 0)
+        competitor(control)
+"""
+    _run_posted(mode, reverse, source, f"""
+    updates = [control["set_left"], control["compete"]]
+    if not {single_owner!r}:
+        updates.insert(1, control["set_right"])
+    for update in reversed(updates) if {reverse!r} else updates:
+        update(1)
+    drain()
+    assert len(errors) == 2, (errors, control)
+    assert sum("status-slot" in e for e in errors) == 1 and sum("box-slot" in e for e in errors) == 1, errors
+    assert not window.findChildren(QStatusBar) and window.centralWidget() is None
+    assert control["effects"] == control["left"] == control["right"] == [0], control
+    if {single_owner!r}:
+        control["compete"](0)
+    control[{"set_left" if single_owner else "set_right"!r}](2)
+    drain()
+    assert window.centralWidget().objectName() == "accepted"
+    assert not window.findChildren(QStatusBar)
+    drain()
+    assert len(errors) == 2 and control["effects"] == [0] and control["right"] == [0, 2], (errors, control)
 """)

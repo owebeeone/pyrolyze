@@ -23,6 +23,15 @@ from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
 
+class _ProjectionFailures(AuthoredMountError):
+    """Keep independent invocation errors and their writers across rollback."""
+
+    def __init__(self, problems: list[tuple[RenderContextStateMgr, AuthoredMountError]]) -> None:
+        super().__init__("\n".join(str(problem) for _, problem in problems))
+        self.problems = problems
+        self.native_roles = problems[0][1].native_roles
+
+
 class _DependentPlacement(Exception):
     """A recovery attempt changes attachments and must stay with its group."""
 
@@ -465,7 +474,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         if failures:
                             raise ExceptionGroup("render failures", [*failures, error]) from None
                         raise
-                    failures.append(error)
+                    if isinstance(error, _ProjectionFailures):
+                        failures.extend(problem for _, problem in error.problems)
+                    else:
+                        failures.append(error)
                     if isinstance(error, AuthoredMountError) and separate_hosts is None and finished.published is False:
                         separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
                     unresolved = []
@@ -564,9 +576,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         published = set()
         changes = {}
         claims = {}
-        blocked = set(rejection.native_roles.roles) if rejection.native_roles is not None else set()
-        reported = {rejection.invocation}
-        unknown_claim = rejection.native_roles is None
+        blocked: set[AttachmentKey] = set()
+        reported = set()
+        unknown_claim = False
         # Index only actual ancestry. Replaying an ancestor can consume a
         # queued child's change and include it in the ancestor's projection.
         descendants: dict[RenderContextStateMgr, list[RenderContextStateMgr]] = {}
@@ -579,10 +591,33 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     descendants.setdefault(ancestor, []).append(child)
                 owner = ancestor._owner_slot_state_mgr
 
+        def record(
+            error: AuthoredMountError, fallback: RenderContextStateMgr | None = None,
+        ) -> None:
+            nonlocal unknown_claim
+            problems = error.problems if isinstance(error, _ProjectionFailures) else [(fallback, error)]
+            for writer, problem in problems:
+                if problem.invocation not in reported and error is not rejection:
+                    failures.append(problem)
+                reported.add(problem.invocation)
+                if problem.native_roles is None:
+                    unknown_claim = True
+                    continue
+                roles = problem.native_roles.roles
+                blocked.update(roles)
+                # A helper can have its own render without its own request.
+                # Charge its claim to the nearest admitted owner.
+                while writer is not None and writer not in owners:
+                    slot = writer._owner_slot_state_mgr
+                    writer = slot._render_context_state_mgr if slot is not None else None
+                if writer is not None:
+                    claims[writer] = claims.get(writer, frozenset()) | roles
+
+        record(rejection)
+
         def attempt(
             group: tuple[RenderContextStateMgr, ...], recovery: _PlacementRecovery,
         ) -> frozenset[AttachmentKey]:
-            nonlocal unknown_claim
             attempted = [
                 boundary for boundary in group
                 if boundary._is_installed_boundary() and boundary._invoke_dirty
@@ -616,17 +651,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if isinstance(error, _DependentPlacement):
                     return error.roles
                 if isinstance(error, AuthoredMountError):
-                    # Complete host validation reports one combined failure.
-                    # Distinct invocations can fail earlier with identical text.
-                    if error.invocation is not None and error.invocation not in reported:
+                    if recovery.allowed_roles:
+                        # This is the final disjoint group, beyond the
+                        # provisional probes used to discover its writers.
                         failures.append(error)
-                        reported.add(error.invocation)
-                    if error.native_roles is None:
-                        unknown_claim = True
                     else:
-                        blocked.update(error.native_roles.roles)
-                        if len(attempted) == 1:
-                            claims[attempted[0]] = error.native_roles.roles
+                        record(error, attempted[0])
                 else:
                     failures.append(error)
             else:

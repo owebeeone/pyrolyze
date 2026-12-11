@@ -113,8 +113,16 @@ try:
         setter(value)
     try:
         root.context.run_pending_invalidations()
+    except ExceptionGroup as error:
+        # The invalid route and the two independent menu writers form
+        # separate failing groups. Both diagnostics must survive recovery.
+        assert {competing_recovery!r} and len(error.exceptions) == 2, error
+        assert all(isinstance(problem, ValueError) for problem in error.exceptions)
+        messages = [str(problem) for problem in error.exceptions]
+        assert sum("no exposed mount matched" in message for message in messages) == 1, messages
+        assert sum("'menu_bar' exceeds max_children=1" in message for message in messages) == 1, messages
     except ValueError as error:
-        assert "no exposed mount matched" in str(error), error
+        assert not {competing_recovery!r} and "no exposed mount matched" in str(error), error
     else:
         raise AssertionError("the live authored route must be rejected")
     root.reconcile()

@@ -412,7 +412,8 @@ class _MountPreparation:
     # The path exists only during nested preparation. Resolve the interval
     # lazily, so ordinary updates never scan sibling lists for placement data.
     path: list[_SitePath] = field(default_factory=list)
-    failed: _PendingRejection | None = None
+    failed: list[_PendingRejection] | None = None
+    covered: list[_PreparedRoot] | None = None
     changed_providers: set[_ContextProvider] = field(default_factory=set)
     prepared_subscribers: dict[_ContextProvider, set[_ComponentFiber]] = field(default_factory=dict)
     retained_components: list[tuple[_ComponentFiber, _ComponentEmit]] = field(default_factory=list)
@@ -2140,6 +2141,7 @@ class DirectRenderContext:
         proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]] = {}
         neutral_candidates: dict[_ComponentFiber, list[_EmitItem]] = {}
         placement_errors: list[AuthoredMountError] = []
+        covered: dict[_ComponentFiber, list[_PreparedRoot]] = {}
         revisions = {fiber: fiber.scheduled_revision for fiber in group}
         claims: dict[_ComponentFiber, frozenset[AttachmentKey]] = {}
         try:
@@ -2169,6 +2171,8 @@ class DirectRenderContext:
                         revisions.pop(fiber)
                         attempt.body_errors.append(failure.original)
                     continue
+                if preparation.covered:
+                    covered[fiber] = preparation.covered
                 stages[fiber] = steps
                 proposals[fiber] = self._project_candidate(
                     fiber, emitted, fiber, attempt, prepared, reuse_prepared=True,
@@ -2205,7 +2209,7 @@ class DirectRenderContext:
                     changes = {
                         fiber: proposals[fiber] for fiber in neutral_candidates.keys() - survivors
                     }
-                    survivors.update(self._recover_disjoint_roles(host, changes, placement_errors, claims))
+                    survivors.update(self._recover_disjoint_roles(host, changes, placement_errors, claims, attempt))
                 # Discard the rejected preparation before committing the survivors.
                 accepted = []
                 for fiber, steps in stages.items():
@@ -2213,6 +2217,16 @@ class DirectRenderContext:
                         accepted.append(fiber)
                         revisions.pop(fiber)
                     else:
+                        if fiber in covered:
+                            for problem in placement_errors:
+                                linked = self._covered_rejection(
+                                    fiber, revisions[fiber], problem, covered[fiber], attempt,
+                                )
+                                if linked:
+                                    revisions.update(linked)
+                                    if fiber in claims:
+                                        for child in linked:
+                                            claims[child] = claims[fiber]
                         steps.close()
                 if revisions.keys() <= claims.keys():
                     for related in recovery_role_groups({member: claims[member] for member in revisions}):
@@ -2262,6 +2276,7 @@ class DirectRenderContext:
         self, host: _NativeFiber, proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]],
         errors: list[AuthoredMountError],
         claims: dict[_ComponentFiber, frozenset[AttachmentKey]],
+        attempt: _AttemptResourceLog,
     ) -> set[_ComponentFiber]:
         blocked = set()
         for error in errors:
@@ -2283,6 +2298,17 @@ class DirectRenderContext:
             projected = tuple(self._proposed_attachments(host.child_fibers, {fiber: proposals[fiber] for fiber in group}))
             try:
                 validate_attachments(self.engine, replace(accepted, children=projected))
+            except NativeCapacityError as error:
+                # This is a final disjoint proposal, independent of the
+                # original failure. Preserve its own capacity diagnostic.
+                error.bind_host(accepted)
+                problem = route_error(
+                    ", ".join(dict.fromkeys(fiber.meta.name for fiber in group)),
+                    [fiber.mount_selectors for fiber in group], error,
+                )
+                problem.__cause__ = error
+                attempt.body_errors.append(problem)
+                continue
             except (TypeError, ValueError, RuntimeError):
                 continue
             recovered.update(group)
@@ -2954,6 +2980,17 @@ class DirectRenderContext:
             names = ", ".join(dict.fromkeys(plan.fiber.meta.name for plan in plans))
             raise route_error(names or fiber.meta.name, requests, error) from error
 
+    @staticmethod
+    def _owner_changed_call(old: _ChildFiber | None, item: _EmitItem) -> bool:
+        """Separate new owner inputs from an independently scheduled child."""
+        if not isinstance(item, _ComponentEmit):
+            return False
+        return (
+            not isinstance(old, _ComponentFiber) or not _compatible_fiber(old, item)
+            or not values_equal(old.args, item.args) or not values_equal(old.kwargs, item.kwargs)
+            or old.mount_selectors != item.mount_selectors
+        )
+
     def _placement_site(self, path: tuple[_SitePath, ...]) -> PlacementSite:
         displaced = []
         adjacent = []
@@ -2978,8 +3015,13 @@ class DirectRenderContext:
                     continue
                 old = None if owner is None else owner.child_by_key.get((item.slot_id, item.key_path))
                 if not isinstance(item, _NativeEmit):
-                    if old is None:
+                    if old is None or self._owner_changed_call(old, item):
                         adjacent.extend(outer_roots([item], None))
+                        if old is not None:
+                            displaced.extend(
+                                node.element for node, _ in self._collect_native_entries([old], None)
+                                if isinstance(node, MountedMountableNode)
+                            )
                     continue
                 if not isinstance(old, _NativeFiber) or old.kind != item.kind or old.mount_selectors != item.mount_selectors:
                     adjacent.append(_with_mount_selector(
@@ -3032,7 +3074,7 @@ class DirectRenderContext:
                     parent_native=native_host, mount_preparation=mount_preparation,
                 )
             except _BodyExecutionError as failure:
-                if mount_preparation.failed is not None and mount_preparation.failed.error is failure.original:
+                if mount_preparation.failed and mount_preparation.failed[-1].error is failure.original:
                     # Finish collecting adjacent emissions before resolving
                     # this owner's failed placement. No frame will be applied.
                     return
@@ -3088,8 +3130,9 @@ class DirectRenderContext:
                 previous = None if owner is None else owner.child_by_key.get(key)
                 if previous is None and adoption is not None and key in adoption.keys:
                     previous = adoption.host.child_by_key.get(key)
-                if mount_preparation.failed is not None and (
-                    previous is not None or not isinstance(entry, (_ComponentEmit, _GroupEmit))
+                if (
+                    mount_preparation.failed and not isinstance(entry, _GroupEmit)
+                    and not self._owner_changed_call(previous, entry)
                 ):
                     # Existing, independently dirty owners get their own attempt.
                     continue
@@ -3136,13 +3179,19 @@ class DirectRenderContext:
             at_application_host=fiber.parent_native is None,
         )
 
-        failed = mount_preparation.failed
-        if failed is not None:
-            failed.error.native_roles = failed.plan.rejected_roles(
-                self.engine, host_children=tuple(self._proposed_attachments(failed.host.child_fibers, {})),
-                site=self._placement_site(failed.path),
-            )
-            raise failed.error
+        if mount_preparation.failed:
+            first = mount_preparation.failed[0].error
+            for failure in mount_preparation.failed:
+                roles = failure.plan.rejected_roles(
+                    self.engine, host_children=tuple(self._proposed_attachments(failure.host.child_fibers, {})),
+                    site=self._placement_site(failure.path),
+                )
+                failure.error.native_roles = roles
+                if failure.error is not first:
+                    attempt.body_errors.append(failure.error)
+                    if roles is not None and first.native_roles is not None and first.native_roles.host is roles.host:
+                        first.native_roles = replace(roles, roles=first.native_roles.roles | roles.roles)
+            raise first
 
     @staticmethod
     def _has_exposure(entries: list[_EmitItem]) -> bool:
@@ -3323,10 +3372,12 @@ class DirectRenderContext:
                         fiber.meta.name, requests, error,
                     )
                     if placement is not None and host is not None and problem.native_roles is None:
-                        if mount_preparation is not None and mount_preparation.path and mount_preparation.failed is None:
-                            mount_preparation.failed = _PendingRejection(
+                        if mount_preparation is not None and mount_preparation.path:
+                            if mount_preparation.failed is None:
+                                mount_preparation.failed = []
+                            mount_preparation.failed.append(_PendingRejection(
                                 problem, placement, host, tuple(mount_preparation.path),
-                            )
+                            ))
                         else:
                             problem.native_roles = placement.rejected_roles(
                                 self.engine, host_children=tuple(self._proposed_attachments(host.child_fibers, {})),
@@ -3391,6 +3442,8 @@ class DirectRenderContext:
             if owns_preparation:
                 assert mount_preparation is not None
                 self._prepare_nested_mounts(fiber, emitted, attempt, prepared_children, mount_preparation)
+                if shared_host:
+                    mount_preparation.covered = prepared_children
                 check_accepted_root = (
                     prepare_mounts and self._root_fiber is not None and fiber.parent_native is None
                     and not shared_host and self._has_accepted_authored_root(self._root_fiber)

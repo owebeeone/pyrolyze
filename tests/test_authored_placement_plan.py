@@ -287,12 +287,16 @@ def test_adjacent_output_belongs_to_failed_owner(
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("after", [True, False])
 @pytest.mark.parametrize("compete", [True, False])
-def test_adjacent_component_shares_owner_placement(mode: str, after: bool, compete: bool) -> None:
-    _check_adjacent(mode, False, True, False, compete, after=after)
+@pytest.mark.parametrize("retained", [False, True])
+def test_adjacent_component_shares_owner_placement(
+    mode: str, after: bool, compete: bool, retained: bool,
+) -> None:
+    _check_adjacent(mode, False, True, False, compete, after=after, retained=retained)
 
 
 def _check_adjacent(
     mode: str, reverse: bool, app_owned: bool, central: bool, compete: bool, *, after: bool | None = None,
+    retained: bool = False,
 ) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
@@ -360,10 +364,69 @@ def app(control):
         owner(control)
         sibling(control)
 """
+    if retained:
+        source = source.replace("            adjacent()\n", "")
+        source = source.replace("def adjacent():\n    Qt.CQStatusBar()", """def adjacent(active):
+    if active:
+        Qt.CQStatusBar()""")
+        anchor = "        sibling(control)" if after else "        if show:"
+        source = source.replace(anchor, "        adjacent(show)\n" + anchor)
     _run_posted(mode, reverse, source, f"""
     request(1)
     assert len(errors) == 1 and "missing" in errors[0], errors
     assert window.centralWidget() is None and not window.findChildren(QStatusBar), control
     assert bool(window.findChildren(QMenuBar)) == {not compete!r}
     assert control["right"] == {[0] if compete else [0, 1]!r}, control
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("row", [1, 3])
+def test_retained_invocation_uses_proposed_grid_selector(mode: str, reverse: bool, row: int) -> None:
+    from tests.test_authored_mount_revisions import _run_posted
+
+    source = f"""
+from pyrolyze.api import pyrolyze, mount, mount_key, use_state, use_effect
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel():
+    Qt.CQGroupBox(objectName="panel")
+
+@pyrolyze
+def left(control):
+    move, update = use_state(0)
+    control["set_left"] = update
+    with mount(Qt.mounts.widget(row=move, column=0, rowSpan=1, columnSpan=1)):
+        with panel():
+            if move:
+                with mount(mount_key("missing")):
+                    Qt.CQVBoxLayout()
+
+@pyrolyze
+def right(control):
+    show, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(show), deps=(show,))
+    if show:
+        with mount(Qt.mounts.widget(row={row}, column=0, rowSpan=1, columnSpan=1)):
+            Qt.CQLabel("competitor")
+
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        with Qt.CQWidget():
+            with Qt.CQGridLayout():
+                left(control)
+                right(control)
+"""
+    _run_posted(mode, reverse, source, f"""
+    grid = window.centralWidget().layout()
+    box = grid.itemAtPosition(0, 0).widget()
+    request(1)
+    assert len(errors) == 1 and "missing" in errors[0], errors
+    assert grid.itemAtPosition(0, 0).widget() is box
+    assert (grid.itemAtPosition({row}, 0) is None) == {row == 1!r}, control
+    assert control["right"] == {[0] if row == 1 else [0, 1]!r}, control
 """)
