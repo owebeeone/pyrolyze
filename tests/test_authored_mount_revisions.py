@@ -126,8 +126,9 @@ def app(control):
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("valid", [False, True])
+@pytest.mark.parametrize("app_owned", [False, True])
 def test_superseding_placement_reconsiders_its_rejected_group(
-    mode: str, reverse: bool, valid: bool,
+    mode: str, reverse: bool, valid: bool, app_owned: bool,
 ) -> None:
     source = f"""
 from pyrolyze.api import pyrolyze, use_state, use_effect
@@ -169,6 +170,18 @@ def right(control):
 def app(control):
     with Qt.CQMainWindow():
         left(control)
+        right(control)
+"""
+    if app_owned:
+        source = source.split("@pyrolyze\ndef app", 1)[0] + """
+@pyrolyze
+def app(control):
+    phase, update = use_state(0)
+    control["set_left"] = update
+    use_effect(lambda: control["left"].append(phase), deps=(phase,))
+    with Qt.CQMainWindow():
+        with panel(phase):
+            pass
         right(control)
 """
     _run_posted(mode, reverse, source, f"""
@@ -218,4 +231,47 @@ def app(control):
     request(2)
     assert errors == ["child failed"], errors
     assert window.centralWidget().text() == "4"
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+def test_independent_notification_does_not_restart_covering_failure(mode: str) -> None:
+    source = """
+from pyrolyze.api import pyrolyze, use_state, use_effect
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(phase):
+    Qt.CQStatusBar()
+    Qt.CQAction("attached")
+    if phase:
+        Qt.CQLabel("second")
+
+@pyrolyze
+def right(control):
+    phase, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(phase), deps=(phase,))
+    if phase:
+        if phase == 1 and control.pop("advance", False):
+            update(2)
+        Qt.CQMenuBar(objectName=str(phase), nativeMenuBar=False)
+
+@pyrolyze
+def app(control):
+    phase, update = use_state(0)
+    control["set_left"] = update
+    with Qt.CQMainWindow():
+        Qt.CQLabel("retained")
+        with panel(phase):
+            pass
+        right(control)
+"""
+    _run_posted(mode, False, source, """
+    label = window.centralWidget()
+    request(1)
+    drain()
+    assert len(errors) == 1 and "central_widget" in errors[0], (errors, control)
+    assert window.centralWidget() is label and window.findChild(QMenuBar, "2")
+    assert control["right"] in ([0, 2], [0, 1, 2])
 """)

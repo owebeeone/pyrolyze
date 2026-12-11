@@ -178,9 +178,11 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             except ValueError as error:
                 roles = None
                 if placement is not None and host is not None:
-                    site = _placement_site(self, host) if not placement.accepted else None
+                    site = _placement_site(self, host)
                     roles = placement.rejected_roles(engine, site=site)
-                raise route_error(self._authored_component_name, requests, error, native_roles=roles) from error
+                problem = route_error(self._authored_component_name, requests, error, native_roles=roles)
+                problem.invocation = _invocation_path(self)
+                raise problem from error
         if self._authored_invocation and has_exposed_mounts((*roots, *body_elements)):
             raise ValueError(
                 f"{self._authored_component_name} requires a host with authored mount planning"
@@ -200,10 +202,23 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         )
 
 
+def _invocation_path(state: Any) -> tuple[Any, ...]:
+    # Slot ids include keys, but a helper can be called by multiple owners.
+    path = []
+    while state is not None:
+        if getattr(state, "_parent_state_mgr", None) is None:
+            state = getattr(state, "_owner_slot_state_mgr", None)
+        else:
+            path.append(state.current_slot_id())
+            state = state._parent_state_mgr
+    return tuple(reversed(path))
+
+
 def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> PlacementSite:
     from .directive_slot_context import DirectiveSlotContextStateMgr
 
     displaced = []
+    adjacent = []
     before = None
     selectors = None
     while state is not None and state is not host:
@@ -217,6 +232,16 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
         for slot, child in current.children_state.items():
             if slot not in parent.children_state and isinstance(child, ContextBaseStateMgr):
                 displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
+        for slot, child in parent.children_state.items():
+            if child is not state and slot not in current.children_state and isinstance(child, ContextBaseStateMgr):
+                adjacent.extend(node for node in child.ui_state if isinstance(node, (UIElement, MountDirective)))
+        old_slots = {
+            entry.element.slot_id for entry in current.own_ui_entries_state if isinstance(entry.element, UIElement)
+        }
+        adjacent.extend(
+            entry.element for entry in parent.own_ui_entries_state
+            if isinstance(entry.element, UIElement) and entry.element.slot_id not in old_slots
+        )
         kept = {entry.element.slot_id for entry in parent.own_ui_entries_state if isinstance(entry.element, UIElement)}
         displaced.extend(
             entry.element for entry in current.own_ui_entries_state
@@ -232,7 +257,7 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
                     if before is not None:
                         break
         state = parent
-    return PlacementSite(tuple(displaced), before, selectors)
+    return PlacementSite(tuple(displaced), before, tuple(adjacent), selectors)
 
 
 def enclosing_native_host(context: Any) -> ContainerSlotContextStateMgr | None:

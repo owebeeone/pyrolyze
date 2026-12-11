@@ -388,6 +388,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 previous = completion.last
                 body_failure = None
                 recovered: set[RenderContextStateMgr] = set()
+                claims = None
                 separate_hosts: tuple[RenderContextStateMgr, ...] | None = None
                 try:
                     # A boundary that raises is not re-queued at the same
@@ -442,11 +443,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                     candidates.extend(
                                         child for child in covered if child not in separate and child is not body_failure
                                     )
-                                    recovered = self._recover_independent_placements(
+                                    recovered, claims = self._recover_independent_placements(
                                         candidates,
                                         rejection,
                                         failures,
                                     )
+                                    if body_failure is not None and rejection.native_roles is not None:
+                                        claims[body_failure] = rejection.native_roles.roles
                                     published |= bool(recovered)
                                 raise
                 except Exception as error:
@@ -490,7 +493,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         if separate_hosts is not None:
                             unresolved.append((participant, attempted_revision))
                     if unresolved:
-                        rejected_groups.append(unresolved)
+                        # A shared host admitted these proposals, but a newer
+                        # input should revive only its placement dependencies.
+                        if claims and all(claims.get(member) for member, _ in unresolved):
+                            revisions = dict(unresolved)
+                            for linked in recovery_role_groups({member: claims[member] for member in revisions}):
+                                rejected_groups.append([(member, revisions[member]) for member in linked])
+                        else:
+                            # Unknown constraints keep the affected batch together.
+                            rejected_groups.append(unresolved)
                     published |= finished.published
                 else:
                     finished = completion.last
@@ -547,11 +558,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         boundaries: list[RenderContextStateMgr],
         rejection: AuthoredMountError,
         failures: list[Exception],
-    ) -> set[RenderContextStateMgr]:
-        """Try independent work against accepted output within the original input hold."""
+    ) -> tuple[set[RenderContextStateMgr], dict[RenderContextStateMgr, frozenset[AttachmentKey]]]:
+        """Recover independent work and retain placement claims for successor scheduling."""
         completion = _require_completion(self._scheduler_root_state_mgr)
         published = set()
         changes = {}
+        claims = {}
+        blocked = set(rejection.native_roles.roles) if rejection.native_roles is not None else set()
+        reported = {rejection.invocation}
+        unknown_claim = rejection.native_roles is None
         # Index only actual ancestry. Replaying an ancestor can consume a
         # queued child's change and include it in the ancestor's projection.
         descendants: dict[RenderContextStateMgr, list[RenderContextStateMgr]] = {}
@@ -567,6 +582,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         def attempt(
             group: tuple[RenderContextStateMgr, ...], recovery: _PlacementRecovery,
         ) -> frozenset[AttachmentKey]:
+            nonlocal unknown_claim
             attempted = [
                 boundary for boundary in group
                 if boundary._is_installed_boundary() and boundary._invoke_dirty
@@ -599,7 +615,19 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     published.update(attempted)
                 if isinstance(error, _DependentPlacement):
                     return error.roles
-                if not isinstance(error, AuthoredMountError):
+                if isinstance(error, AuthoredMountError):
+                    # Complete host validation reports one combined failure.
+                    # Distinct invocations can fail earlier with identical text.
+                    if error.invocation is not None and error.invocation not in reported:
+                        failures.append(error)
+                        reported.add(error.invocation)
+                    if error.native_roles is None:
+                        unknown_claim = True
+                    else:
+                        blocked.update(error.native_roles.roles)
+                        if len(attempted) == 1:
+                            claims[attempted[0]] = error.native_roles.roles
+                else:
                     failures.append(error)
             else:
                 published.update(attempted)
@@ -609,6 +637,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             roles = attempt((boundary,), _PlacementRecovery(rejection.native_roles))
             if roles:
                 changes[boundary] = roles
+                claims[boundary] = roles
+        if unknown_claim:
+            return published, {}
         # Attribute consumed keys to the child that changed them. Each
         # surviving group still has to pass validation on the retained host.
         for ancestor, children in descendants.items():
@@ -616,11 +647,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 changes[ancestor] = changes[ancestor].difference(
                     *(changes[child] for child in children if child in changes)
                 )
-        blocked = rejection.native_roles.roles if rejection.native_roles is not None else frozenset()
-        for group in recovery_role_groups(changes, blocked):
+        for group in recovery_role_groups(changes, frozenset(blocked)):
             roles = frozenset(role for boundary in group for role in changes[boundary])
             attempt(group, _PlacementRecovery(rejection.native_roles, roles))
-        return published
+        return published, claims
 
     @staticmethod
     def _independent_hosts(

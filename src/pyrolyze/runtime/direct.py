@@ -50,6 +50,7 @@ from pyrolyze.backends.lazy_library import DirectWidgetDescriptor
 from pyrolyze.backends.mountable_engine import MountableEngine, MountedMountableNode
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
+    AttachmentKey,
     ON_APPLICATION_ROOT_EMPTIED,
     AuthoredMountError,
     NativeCapacityError,
@@ -395,11 +396,23 @@ class _PreparedRoot:
     authored_requests: list[tuple[SlotSelector, ...] | None] | None = None
 
 
+_SitePath = tuple["_OwnerFiber | None", list["_EmitItem"], "_EmitItem"]
+
+
+@dataclass(slots=True)
+class _PendingRejection:
+    error: AuthoredMountError
+    plan: PlacementPlan
+    host: _NativeFiber
+    path: tuple[_SitePath, ...]
+
+
 @dataclass(slots=True)
 class _MountPreparation:
     # The path exists only during nested preparation. Resolve the interval
     # lazily, so ordinary updates never scan sibling lists for placement data.
-    path: list[tuple[_OwnerFiber | None, list[_EmitItem], _EmitItem]] = field(default_factory=list)
+    path: list[_SitePath] = field(default_factory=list)
+    failed: _PendingRejection | None = None
     changed_providers: set[_ContextProvider] = field(default_factory=set)
     prepared_subscribers: dict[_ContextProvider, set[_ComponentFiber]] = field(default_factory=dict)
     retained_components: list[tuple[_ComponentFiber, _ComponentEmit]] = field(default_factory=list)
@@ -2041,6 +2054,8 @@ class DirectRenderContext:
                             )
                 except _BodyExecutionError as wrapped:
                     attempt.body_errors.append(wrapped.original)
+                    if wrapped.rejected:
+                        rejected.append(wrapped.rejected)
 
             # Leaving the input hold delivers notifications queued during
             # preparation and cleanup. Only a newer input reopens a rejection.
@@ -2126,6 +2141,7 @@ class DirectRenderContext:
         neutral_candidates: dict[_ComponentFiber, list[_EmitItem]] = {}
         placement_errors: list[AuthoredMountError] = []
         revisions = {fiber: fiber.scheduled_revision for fiber in group}
+        claims: dict[_ComponentFiber, frozenset[AttachmentKey]] = {}
         try:
             for fiber in group:
                 preparation = _MountPreparation()
@@ -2145,6 +2161,9 @@ class DirectRenderContext:
                         raise
                     if isinstance(failure.original, AuthoredMountError):
                         placement_errors.append(failure.original)
+                        rejection = failure.original.native_roles
+                        if rejection is not None and host is not None and rejection.host is host.mounted.element:
+                            claims[fiber] = rejection.roles
                     else:
                         # An ordinary failure leaves its accepted contribution in place.
                         revisions.pop(fiber)
@@ -2186,7 +2205,7 @@ class DirectRenderContext:
                     changes = {
                         fiber: proposals[fiber] for fiber in neutral_candidates.keys() - survivors
                     }
-                    survivors.update(self._recover_disjoint_roles(host, changes, placement_errors))
+                    survivors.update(self._recover_disjoint_roles(host, changes, placement_errors, claims))
                 # Discard the rejected preparation before committing the survivors.
                 accepted = []
                 for fiber, steps in stages.items():
@@ -2195,7 +2214,12 @@ class DirectRenderContext:
                         revisions.pop(fiber)
                     else:
                         steps.close()
-                rejected.append(revisions)
+                if revisions.keys() <= claims.keys():
+                    for related in recovery_role_groups({member: claims[member] for member in revisions}):
+                        rejected.append({member: revisions[member] for member in related})
+                else:
+                    # Host-wide rules cannot be partitioned by mount keys.
+                    rejected.append(revisions)
             with self._defer_native_syncs({host}):
                 for fiber in accepted:
                     self._apply_component_render(stages[fiber])
@@ -2207,9 +2231,37 @@ class DirectRenderContext:
             for preparation in prepared:
                 preparation.steps.close()
 
+    def _covered_rejection(
+        self, owner: _ComponentFiber, revision: int, error: AuthoredMountError,
+        plans: list[_PreparedRoot], attempt: _AttemptResourceLog,
+    ) -> dict[_ComponentFiber, int] | None:
+        """Link the covering revision to staged children writing the failed slots."""
+        rejection = error.native_roles
+        if rejection is None:
+            return None
+        claims = {owner: rejection.roles}
+        for plan in plans:
+            child = plan.fiber
+            host = child.parent_native
+            if not child.dirty or host is None or host.mounted.element is not rejection.host:
+                continue
+            nodes = self._project_candidate(
+                child, plan.emitted, child, attempt, [], reuse_prepared=True,
+            )
+            before = replace(rejection.host, children=tuple(self._proposed_attachments(host.child_fibers, {})))
+            after = replace(before, children=tuple(self._proposed_attachments(host.child_fibers, {child: nodes})))
+            changed = native_role_changes(self.engine, before, after)
+            if changed is None or changed:
+                claims[child] = rejection.roles if changed is None else changed
+        if len(claims) == 1:
+            return None
+        linked = next(group for group in recovery_role_groups(claims) if owner in group)
+        return {member: revision if member is owner else member.scheduled_revision for member in linked}
+
     def _recover_disjoint_roles(
         self, host: _NativeFiber, proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]],
         errors: list[AuthoredMountError],
+        claims: dict[_ComponentFiber, frozenset[AttachmentKey]],
     ) -> set[_ComponentFiber]:
         blocked = set()
         for error in errors:
@@ -2224,6 +2276,7 @@ class DirectRenderContext:
             roles = native_role_changes(self.engine, accepted, proposed)
             if roles:
                 disjoint[fiber] = roles
+                claims[fiber] = roles
 
         recovered = set()
         for group in recovery_role_groups(disjoint, frozenset(blocked)):
@@ -2901,13 +2954,39 @@ class DirectRenderContext:
             names = ", ".join(dict.fromkeys(plan.fiber.meta.name for plan in plans))
             raise route_error(names or fiber.meta.name, requests, error) from error
 
-    def _placement_site(self, preparation: _MountPreparation) -> PlacementSite:
+    def _placement_site(self, path: tuple[_SitePath, ...]) -> PlacementSite:
         displaced = []
+        adjacent = []
         before = None
         selectors = None
-        for owner, entries, target in reversed(preparation.path):
+        def outer_roots(entries: list[_EmitItem], inherited: tuple[SlotSelector, ...] | None) -> Iterable[EmittedNode]:
+            for item in entries:
+                if isinstance(item, (_NativeEmit, _GroupEmit, _ComponentEmit)):
+                    effective = item.mount_selectors if item.mount_selectors is not None else inherited
+                    if isinstance(item, _NativeEmit):
+                        yield _with_mount_selector(UIElement(kind=item.kind, props=item.props), effective)
+                    elif isinstance(item, _GroupEmit):
+                        yield from outer_roots(item.children, effective)
+                    elif item.prepared_root is not None:
+                        yield from outer_roots(item.prepared_root.emitted, effective)
+
+        for owner, entries, target in reversed(path):
             if selectors is None:
                 selectors = target.mount_selectors
+            for item in entries:
+                if item is target:
+                    continue
+                old = None if owner is None else owner.child_by_key.get((item.slot_id, item.key_path))
+                if not isinstance(item, _NativeEmit):
+                    if old is None:
+                        adjacent.extend(outer_roots([item], None))
+                    continue
+                if not isinstance(old, _NativeFiber) or old.kind != item.kind or old.mount_selectors != item.mount_selectors:
+                    adjacent.append(_with_mount_selector(
+                        UIElement(kind=item.kind, props=item.props), item.mount_selectors,
+                    ))
+                    if isinstance(old, _NativeFiber):
+                        displaced.append(old.mounted.element)
             if owner is None:
                 continue
             keys = {(item.slot_id, item.key_path) for item in entries}
@@ -2932,7 +3011,7 @@ class DirectRenderContext:
                                 break
             if isinstance(owner, _NativeFiber):
                 break
-        return PlacementSite(tuple(displaced), before, selectors)
+        return PlacementSite(tuple(displaced), before, tuple(adjacent), selectors)
 
     def _prepare_nested_mounts(
         self,
@@ -2953,6 +3032,10 @@ class DirectRenderContext:
                     parent_native=native_host, mount_preparation=mount_preparation,
                 )
             except _BodyExecutionError as failure:
+                if mount_preparation.failed is not None and mount_preparation.failed.error is failure.original:
+                    # Finish collecting adjacent emissions before resolving
+                    # this owner's failed placement. No frame will be applied.
+                    return
                 if isinstance(failure.original, (AuthoredMountError, _MissingAuthoredMountPlanning)):
                     raise failure.original from failure
                 # Report the ordinary error at the child boundary on apply.
@@ -3005,6 +3088,11 @@ class DirectRenderContext:
                 previous = None if owner is None else owner.child_by_key.get(key)
                 if previous is None and adoption is not None and key in adoption.keys:
                     previous = adoption.host.child_by_key.get(key)
+                if mount_preparation.failed is not None and (
+                    previous is not None or not isinstance(entry, (_ComponentEmit, _GroupEmit))
+                ):
+                    # Existing, independently dirty owners get their own attempt.
+                    continue
                 if isinstance(entry, _NativeEmit):
                     matched_host = previous if isinstance(previous, _NativeFiber) else entry.previous
                     if matched_host is not None and matched_host.authored_roots_seen:
@@ -3047,6 +3135,14 @@ class DirectRenderContext:
             fiber, emitted, native_host=fiber.parent_native,
             at_application_host=fiber.parent_native is None,
         )
+
+        failed = mount_preparation.failed
+        if failed is not None:
+            failed.error.native_roles = failed.plan.rejected_roles(
+                self.engine, host_children=tuple(self._proposed_attachments(failed.host.child_fibers, {})),
+                site=self._placement_site(failed.path),
+            )
+            raise failed.error
 
     @staticmethod
     def _has_exposure(entries: list[_EmitItem]) -> bool:
@@ -3223,18 +3319,21 @@ class DirectRenderContext:
                         independent=prepared_call is None and not shared_host,
                     )
                 except ValueError as error:
-                    roles = None
-                    if placement is not None and host is not None:
-                        roles = placement.rejected_roles(
-                            self.engine, host_children=tuple(self._proposed_attachments(host.child_fibers, {})),
-                            site=self._placement_site(mount_preparation)
-                            if mount_preparation is not None and not placement.accepted else None,
-                        )
-                    if isinstance(error, AuthoredMountError):
-                        if roles is not None and error.native_roles is None:
-                            error.native_roles = roles
+                    problem = error if isinstance(error, AuthoredMountError) else route_error(
+                        fiber.meta.name, requests, error,
+                    )
+                    if placement is not None and host is not None and problem.native_roles is None:
+                        if mount_preparation is not None and mount_preparation.path and mount_preparation.failed is None:
+                            mount_preparation.failed = _PendingRejection(
+                                problem, placement, host, tuple(mount_preparation.path),
+                            )
+                        else:
+                            problem.native_roles = placement.rejected_roles(
+                                self.engine, host_children=tuple(self._proposed_attachments(host.child_fibers, {})),
+                            )
+                    if problem is error:
                         raise
-                    raise route_error(fiber.meta.name, requests, error, native_roles=roles) from error
+                    raise problem from error
                 routed_body = True
             elif slot_children is not None and not (
                 len(emitted) == 1 and isinstance(emitted[0], (_NativeEmit, _ComponentEmit))
@@ -3306,6 +3405,9 @@ class DirectRenderContext:
                         check_accepted_placement=check_accepted_root or check_accepted_host,
                     )
         except (Exception, GeneratorExit) as exc:
+            rejected = None
+            if isinstance(exc, AuthoredMountError) and prepared_children and owns_preparation:
+                rejected = self._covered_rejection(fiber, entry_revision, exc, prepared_children, attempt)
             for prepared in prepared_children:
                 prepared.steps.close()
             if frame.tentative_subscriptions:
@@ -3338,7 +3440,7 @@ class DirectRenderContext:
                 fiber.pending_dirty_state = effective_dirty_state
                 if fiber.scheduled_revision == entry_revision:
                     self._dirty_fibers.discard(fiber)
-            raise _BodyExecutionError(error) from error
+            raise _BodyExecutionError(error, rejected) from error
 
         try:
             yield emitted
@@ -4529,11 +4631,14 @@ def _call_collecting(fn: Callable[[], Any], errors: list[Exception]) -> None:
 
 
 class _BodyExecutionError(Exception):
-    __slots__ = ("original",)
+    __slots__ = ("original", "rejected")
 
-    def __init__(self, original: Exception) -> None:
+    def __init__(
+        self, original: Exception, rejected: dict[_ComponentFiber, int] | None = None,
+    ) -> None:
         super().__init__(str(original))
         self.original = original
+        self.rejected = rejected
 
 
 def _keyed_item_dirty(prev: Any, cur: Any, *, has_prev: bool) -> Any:

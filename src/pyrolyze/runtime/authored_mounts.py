@@ -76,6 +76,7 @@ class NativeCapacityError(ValueError):
 class AuthoredMountError(ValueError):
     """An authored invocation could not place its contributions."""
 
+    invocation: object | None = None
     native_roles: RejectedNativeRoles | None = None
 
 
@@ -339,10 +340,11 @@ def same_attachment_tree(
 
 @dataclass(frozen=True, slots=True)
 class PlacementSite:
-    """Accepted interval at a new call, bounded by the next retained root."""
+    """Accepted interval, insertion anchor and other claims of this revision."""
 
     displaced: tuple[UIElement, ...] = ()
     before: UIElement | None = None
+    adjacent: tuple[EmittedNode, ...] = ()
     selectors: tuple[SlotSelector, ...] | None = None
 
 
@@ -370,9 +372,10 @@ class PlacementPlan:
         host = self.host
         contents = host.children if host_children is None else host_children
         site = site or PlacementSite()
-        accepted = self.accepted or site.displaced
+        accepted = self.accepted + site.displaced
         proposed = self.proposed
-        remaining = {id(node) for node in accepted}
+        retained = {id(node) for node in self.accepted}
+        remaining = retained | {id(node) for node in site.displaced}
         inserted = False
         selectors = self.selectors if self.selectors is not None else site.selectors
 
@@ -384,7 +387,7 @@ class PlacementPlan:
                 if isinstance(node, MountDirective):
                     yield replace(node, children=tuple(project(node.children)))
                 elif id(node) in remaining:
-                    if self.accepted and not inserted:
+                    if id(node) in retained and not inserted:
                         # A retained invocation already has its enclosing
                         # directives at this point in the projection.
                         yield from proposed
@@ -401,6 +404,10 @@ class PlacementPlan:
         candidate = tuple(project(contents))
         if not self.accepted and site.before is None:
             candidate += insertion()
+        # Other roots owned by the same revision cannot publish separately.
+        # Resolve their outer attachment keys even if the call failed before
+        # those roots could be routed or their children validated.
+        candidate += site.adjacent
         if remaining or not inserted:
             return None
         try:
@@ -416,7 +423,7 @@ class PlacementPlan:
                 elif isinstance(node, MountDirective):
                     yield from roots(node.children)
 
-        proposed_ids = {id(node) for node in roots(proposed)}
+        proposed_ids = {id(node) for node in roots(proposed + site.adjacent)}
         accepted_ids = {id(node) for node in accepted}
         for by_role, members in ((before, accepted_ids), (after, proposed_ids)):
             resolved = {id(item.element) for items in by_role.values() for item in items}

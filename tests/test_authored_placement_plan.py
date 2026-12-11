@@ -271,3 +271,99 @@ context.unmount()
         preamble=FAKE_ENGINE_PREAMBLE,
         env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
     )
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("app_owned", [False, True])
+@pytest.mark.parametrize("central", [False, True])
+@pytest.mark.parametrize("compete", [False, True])
+def test_adjacent_output_belongs_to_failed_owner(
+    mode: str, reverse: bool, app_owned: bool, central: bool, compete: bool,
+) -> None:
+    _check_adjacent(mode, reverse, app_owned, central, compete)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("after", [True, False])
+@pytest.mark.parametrize("compete", [True, False])
+def test_adjacent_component_shares_owner_placement(mode: str, after: bool, compete: bool) -> None:
+    _check_adjacent(mode, False, True, False, compete, after=after)
+
+
+def _check_adjacent(
+    mode: str, reverse: bool, app_owned: bool, central: bool, compete: bool, *, after: bool | None = None,
+) -> None:
+    from tests.test_authored_mount_revisions import _run_posted
+
+    source = f"""
+from pyrolyze.api import pyrolyze, use_state, use_effect, mount, mount_key
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel():
+    if {central!r}:
+        Qt.CQStatusBar()
+        Qt.CQAction("attached")
+    else:
+        Qt.CQGroupBox()
+
+@pyrolyze
+def sibling(control):
+    show, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(show), deps=(show,))
+    if show:
+        if not {compete!r}:
+            Qt.CQMenuBar(nativeMenuBar=False)
+        elif {central!r}:
+            Qt.CQLabel("competitor")
+        else:
+            Qt.CQStatusBar()
+
+@pyrolyze
+def owner(control):
+    show, update = use_state(0)
+    control["set_left"] = update
+    if show:
+        if {central!r}:
+            Qt.CQLabel("adjacent")
+        else:
+            Qt.CQStatusBar()
+        with panel():
+            with mount(mount_key("missing")):
+                Qt.CQVBoxLayout()
+"""
+    if after is not None:
+        head, remaining = source.split('        if False:\n            Qt.CQLabel("adjacent")')
+        remaining = remaining.split("        with panel():", 1)[1]
+        call = "        adjacent()\n"
+        source = head + ("" if after else call) + "        with panel():" + remaining + (call if after else "")
+        source = source.replace("@pyrolyze\ndef owner", """@pyrolyze
+def adjacent():
+    Qt.CQStatusBar()
+
+@pyrolyze
+def owner""")
+    if app_owned:
+        from textwrap import indent
+
+        source = source.replace("def owner(control):", "def app(control):")
+        head, body = source.rsplit("    if show:", 1)
+        source = head + "    with Qt.CQMainWindow():\n" + indent("    if show:" + body, "    ")
+        source += "        sibling(control)\n"
+    else:
+        source += """
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        owner(control)
+        sibling(control)
+"""
+    _run_posted(mode, reverse, source, f"""
+    request(1)
+    assert len(errors) == 1 and "missing" in errors[0], errors
+    assert window.centralWidget() is None and not window.findChildren(QStatusBar), control
+    assert bool(window.findChildren(QMenuBar)) == {not compete!r}
+    assert control["right"] == {[0] if compete else [0, 1]!r}, control
+""")
