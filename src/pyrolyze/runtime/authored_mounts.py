@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from pyrolyze.backends.mountable_engine import MountableEngine, _FlattenedMountAttachment
 
 _Participant = TypeVar("_Participant")
+AttachmentKey = tuple[object, ...]
 
 
 AUTHORED_MOUNT_ENGINE = AppContextKey["MountableEngine | None"](
@@ -52,14 +53,14 @@ class RejectedNativeRoles:
     """Roles a failed authored invocation can affect on a retained native host."""
 
     host: UIElement
-    roles: frozenset[str]
+    roles: frozenset[AttachmentKey]
     read_host: Callable[[], UIElement | None] | None = None
 
 
 class NativeCapacityError(ValueError):
     """Retain all conflicting roles on the projected host until its owner is known."""
 
-    def __init__(self, error: ValueError, host: UIElement, roles: frozenset[str]) -> None:
+    def __init__(self, error: ValueError, host: UIElement, roles: frozenset[AttachmentKey]) -> None:
         super().__init__(str(error))
         self.host = host
         self.roles = roles
@@ -336,77 +337,105 @@ def same_attachment_tree(
     return True
 
 
-def rejected_native_roles(
-    engine: MountableEngine,
-    host: UIElement,
-    accepted: Sequence[UIElement],
-    proposed: Sequence[EmittedNode],
-    *,
-    host_children: tuple[EmittedNode, ...] | None = None,
-    read_host: Callable[[], UIElement | None] | None = None,
-) -> RejectedNativeRoles | None:
-    """Resolve both sets of a rejected contribution's enclosing roles.
+@dataclass(frozen=True, slots=True)
+class PlacementSite:
+    """Accepted interval at a new call, bounded by the next retained root."""
 
-    The failed content can have an invalid inner route. Its outer roots still
-    resolve through the accepted host's selectors without mounting anything.
+    displaced: tuple[UIElement, ...] = ()
+    before: UIElement | None = None
+    selectors: tuple[SlotSelector, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlacementPlan:
+    """Enclosing contribution captured before caller routing or inner validation.
+
+    Retain ordered roots and their enclosing directives independently of the
+    result of placing caller children. Only resolve the rejection projection
+    if validation fails. Successful preparation uses the full host projection.
     """
-    if not accepted or engine._has_cross_role_attachment_constraints():
-        return None
-    contents = host.children if host_children is None else host_children
-    remaining = {id(node) for node in accepted}
-    placements: list[tuple[SlotSelector, ...] | None] = []
 
-    def replace_contribution(
-        nodes: tuple[EmittedNode, ...], selectors: tuple[SlotSelector, ...] | None,
-    ) -> tuple[EmittedNode, ...]:
-        result = []
-        for node in nodes:
-            if isinstance(node, MountDirective):
-                result.append(replace(node, children=replace_contribution(node.children, node.selectors)))
-            elif id(node) in remaining:
-                if not placements:
-                    result.extend(proposed)
-                placements.append(selectors)
-                remaining.remove(id(node))
-            else:
-                result.append(node)
-        return tuple(result)
+    host: UIElement
+    accepted: tuple[UIElement, ...]
+    proposed: tuple[EmittedNode, ...]
+    selectors: tuple[SlotSelector, ...] | None = None
+    read_host: Callable[[], UIElement | None] | None = None
 
-    candidate = replace_contribution(contents, None)
-    if remaining or any(selectors != placements[0] for selectors in placements):
-        return None
-    try:
-        before = _attachments_by_role(engine, replace(host, children=contents))
-        after = _attachments_by_role(engine, replace(host, children=candidate))
-    except (TypeError, ValueError, RuntimeError):
-        return None
-    def roots(nodes: Sequence[EmittedNode]) -> Iterable[UIElement]:
-        for node in nodes:
-            if isinstance(node, UIElement):
-                yield node
-            elif isinstance(node, MountDirective):
-                yield from roots(node.children)
-
-    proposed_ids = {id(node) for node in roots(proposed)}
-    accepted_ids = {id(node) for node in accepted}
-    for by_role, members in ((before, accepted_ids), (after, proposed_ids)):
-        resolved = {id(item.element) for items in by_role.values() for item in items}
-        if not members.issubset(resolved):
+    def rejected_roles(
+        self, engine: MountableEngine, *, site: PlacementSite | None = None,
+        host_children: tuple[EmittedNode, ...] | None = None,
+    ) -> RejectedNativeRoles | None:
+        if engine._has_cross_role_attachment_constraints():
             return None
-    roles = frozenset(
-        role
-        for by_role, members in ((before, accepted_ids), (after, proposed_ids))
-        for role, attachments in by_role.items()
-        if any(id(item.element) in members for item in attachments)
-    )
-    if not roles:
-        return None
-    return RejectedNativeRoles(host, roles, read_host=read_host)
+        host = self.host
+        contents = host.children if host_children is None else host_children
+        site = site or PlacementSite()
+        accepted = self.accepted or site.displaced
+        proposed = self.proposed
+        remaining = {id(node) for node in accepted}
+        inserted = False
+        selectors = self.selectors if self.selectors is not None else site.selectors
+
+        def project(nodes: tuple[EmittedNode, ...]) -> Iterable[EmittedNode]:
+            nonlocal inserted
+            for node in nodes:
+                if not self.accepted and node is site.before:
+                    yield from insertion()
+                if isinstance(node, MountDirective):
+                    yield replace(node, children=tuple(project(node.children)))
+                elif id(node) in remaining:
+                    if self.accepted and not inserted:
+                        # A retained invocation already has its enclosing
+                        # directives at this point in the projection.
+                        yield from proposed
+                        inserted = True
+                    remaining.remove(id(node))
+                else:
+                    yield node
+
+        def insertion() -> tuple[EmittedNode, ...]:
+            nonlocal inserted
+            inserted = True
+            return proposed if selectors is None else (MountDirective(selectors, proposed),)
+
+        candidate = tuple(project(contents))
+        if not self.accepted and site.before is None:
+            candidate += insertion()
+        if remaining or not inserted:
+            return None
+        try:
+            before = _attachments_by_role(engine, replace(host, children=contents))
+            after = _attachments_by_role(engine, replace(host, children=candidate))
+        except (TypeError, ValueError, RuntimeError):
+            return None
+
+        def roots(nodes: Sequence[EmittedNode]) -> Iterable[UIElement]:
+            for node in nodes:
+                if isinstance(node, UIElement):
+                    yield node
+                elif isinstance(node, MountDirective):
+                    yield from roots(node.children)
+
+        proposed_ids = {id(node) for node in roots(proposed)}
+        accepted_ids = {id(node) for node in accepted}
+        for by_role, members in ((before, accepted_ids), (after, proposed_ids)):
+            resolved = {id(item.element) for items in by_role.values() for item in items}
+            if not members.issubset(resolved):
+                return None
+        roles = frozenset(
+            role
+            for by_role, members in ((before, accepted_ids), (after, proposed_ids))
+            for role, attachments in by_role.items()
+            if any(id(item.element) in members for item in attachments)
+        )
+        if not roles:
+            return None
+        return RejectedNativeRoles(host, roles, read_host=self.read_host)
 
 
 def native_role_changes(
     engine: MountableEngine, accepted_host: UIElement, proposed_host: UIElement,
-) -> frozenset[str] | None:
+) -> frozenset[AttachmentKey] | None:
     """Compare resolved child sets without assuming different roles are coupled."""
     accepted_ads = local_advertisements(accepted_host.children)
     proposed_ads = local_advertisements(proposed_host.children)
@@ -437,17 +466,17 @@ def disjoint_recovery_roles(
     rejection: RejectedNativeRoles,
     accepted: Sequence[EmittedNode],
     proposed: Sequence[EmittedNode],
-) -> tuple[UIElement, frozenset[str]] | None:
+) -> tuple[UIElement, frozenset[AttachmentKey]] | None:
     """Recognize changes confined to unaffected roles on the rejected host."""
     accepted_host = rejection.host if rejection.read_host is None else rejection.read_host()
-    scope: tuple[UIElement, frozenset[str]] | None = None
+    scope: tuple[UIElement, frozenset[AttachmentKey]] | None = None
 
     def check_children(old: UIElement, new: UIElement) -> bool | None:
         nonlocal scope
         if old is not accepted_host:
             return None
         changes = native_role_changes(engine, old, new)
-        if changes is None or not changes.isdisjoint(rejection.roles):
+        if changes is None:
             return False
         scope = new, changes
         return True
@@ -458,35 +487,48 @@ def disjoint_recovery_roles(
 
 
 def recovery_role_groups(
-    changes: dict[_Participant, frozenset[str]],
+    changes: dict[_Participant, frozenset[AttachmentKey]],
+    blocked: frozenset[AttachmentKey] = frozenset(),
 ) -> tuple[tuple[_Participant, ...], ...]:
-    """Keep participants with overlapping resolved roles in one recovery."""
-    groups: list[tuple[set[str], set[_Participant]]] = []
-    for participant, roles in changes.items():
-        members = {participant}
-        merged_roles = set(roles)
-        separate = []
-        for prior_roles, prior_members in groups:
-            if roles.isdisjoint(prior_roles):
-                separate.append((prior_roles, prior_members))
-            else:
-                members.update(prior_members)
-                merged_roles.update(prior_roles)
-        groups = [*separate, (merged_roles, members)]
-    order = {key: index for index, key in enumerate(changes)}
-    recovered = [tuple(sorted(members, key=order.__getitem__)) for _, members in groups]
-    return tuple(sorted(recovered, key=lambda group: order[group[0]]))
+    """Connect writers by keyed attachment, including both sides of moves."""
+    # Use an inverted index so independent siblings require no pairwise scans.
+    writers: dict[AttachmentKey, list[_Participant]] = {}
+    for member, keys in changes.items():
+        for key in keys:
+            writers.setdefault(key, []).append(member)
+    visited: set[_Participant] = set()
+    order = {member: index for index, member in enumerate(changes)}
+    groups = []
+    for member in changes:
+        if member in visited:
+            continue
+        pending = [member]
+        group = []
+        conflict = False
+        while pending:
+            current = pending.pop()
+            if current in visited:
+                continue
+            visited.add(current)
+            group.append(current)
+            for key in changes[current]:
+                conflict |= key in blocked
+                pending.extend(writers.pop(key, ()))
+        if not conflict:
+            groups.append(tuple(sorted(group, key=order.__getitem__)))
+    return tuple(groups)
 
 
 def _attachments_by_role(
     engine: MountableEngine, host: UIElement,
-) -> dict[str, list[_FlattenedMountAttachment]]:
+) -> dict[AttachmentKey, list[_FlattenedMountAttachment]]:
     spec = engine._spec_for(host.kind)
     inputs = engine._build_natural_mount_inputs(host.children)
     routed = engine._build_mount_advert_dag(spec, inputs)
-    roles: dict[str, list[_FlattenedMountAttachment]] = {}
+    roles: dict[AttachmentKey, list[_FlattenedMountAttachment]] = {}
     for attachment in engine._flatten_native_mount_attachments(spec, routed):
-        roles.setdefault(attachment.mount_point.name, []).append(attachment)
+        key = engine._mount_instance_key(attachment.mount_point, dict(attachment.values))
+        roles.setdefault(key, []).append(attachment)
     return roles
 
 
@@ -503,7 +545,7 @@ def validate_attachments(
     ))
     # Keep the first diagnostic while excluding every competing role on
     # this host from recovery, even when one participant spans two roles.
-    conflicts: dict[str, ValueError] | None = None
+    conflicts: dict[AttachmentKey, ValueError] | None = None
     for state in states.values():
         try:
             _validate_mount_state(state)
@@ -512,7 +554,7 @@ def validate_attachments(
                 raise
             if conflicts is None:
                 conflicts = {}
-            conflicts.setdefault(state.mount_point.name, error)
+            conflicts.setdefault(state.instance_key, error)
     if conflicts:
         first = next(iter(conflicts.values()))
         raise NativeCapacityError(first, element, frozenset(conflicts)) from first

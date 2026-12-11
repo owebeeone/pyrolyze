@@ -1,0 +1,221 @@
+"""Exercise admission, rejection and supersession through posted Qt callbacks."""
+
+import pytest
+
+from tests.test_authored_container_native_boundaries import _run_qt, pytestmark as pytestmark
+
+
+def _run_posted(mode: str, reverse: bool, source: str, checks: str) -> None:
+    _run_qt(mode, f"""
+import logging
+from PySide6.QtWidgets import QMenuBar, QStatusBar
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze_qt6.native_host import mount_root
+
+errors = []
+def record(error):
+    if isinstance(error, BaseExceptionGroup):
+        for cause in error.exceptions:
+            record(cause)
+    else:
+        errors.append(str(error))
+
+class Capture(logging.Handler):
+    def emit(self, record_):
+        if record_.exc_info:
+            record(record_.exc_info[1])
+
+logging.getLogger("pyrolyze_qt6.native_host").addHandler(Capture())
+control = {{"left": [], "right": [], "advance": True}}
+app = load_transformed_namespace({source!r}, module_name="authored_revision")["app"]
+root = mount_root(app, control)
+window = root.widget
+
+def drain():
+    for _ in range(12):
+        root.host.app.processEvents()
+    assert root.widget is window and not root.closed
+
+def request(value):
+    setters = (control["set_left"], control["set_right"])
+    for setter in reversed(setters) if {reverse!r} else setters:
+        setter(value)
+    drain()
+
+try:
+{checks}
+finally:
+    root.close()
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("menu", [False, True])
+def test_covered_child_resets_with_recovered_parent(mode: str, reverse: bool, menu: bool) -> None:
+    source = f"""
+from pyrolyze.api import advertise_mount, mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(invalid):
+    with Qt.CQStatusBar(objectName="panel"):
+        advertise_mount("local", expose={menu!r})
+    if invalid == 1:
+        Qt.CQLabel("duplicate central")
+
+@pyrolyze
+def sibling(control):
+    value, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(value), deps=(value,))
+    if value == 3:
+        update(4)
+    if {menu!r}:
+        if value:
+            Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
+    else:
+        Qt.CQLabel("existing", toolTip=str(value))
+
+@pyrolyze
+def app(control):
+    invalid, update = use_state(0)
+    control["set_left"] = update
+    with Qt.CQMainWindow():
+        if {menu!r}:
+            Qt.CQLabel("existing")
+        with panel(invalid):
+            with mount(mount_key("local")):
+                Qt.CQLabel("routed")
+        if invalid != 2:
+            sibling(control)
+"""
+    _run_posted(mode, reverse, source, f"""
+    central = window.centralWidget()
+    status = window.statusBar()
+    request(1)
+    assert len(errors) == 1 and {"central_widget" if menu else "no exposed mount matched"!r} in errors[0], errors
+    assert control["right"] == [0, 1], control
+    if {menu!r}:
+        assert window.findChild(QMenuBar, "menu") is not None
+    else:
+        assert central.toolTip() == "1"
+    request(0)
+    assert control["right"] == [0, 1, 0], control
+    assert window.centralWidget() is central and window.statusBar() is status
+    if {menu!r}:
+        assert window.findChild(QMenuBar, "menu") is None
+    else:
+        assert central.toolTip() == "0"
+    drain()
+    assert len(errors) == 1 and control["right"] == [0, 1, 0], (errors, control)
+
+    # A covered child consumed during parent traversal can enqueue a
+    # subsequent update. Removing the child discards only its remaining work.
+    request(3)
+    # The newer value may supersede 3 before effects run.
+    delivered = list(control["right"])
+    assert delivered in ([0, 1, 0, 3, 4], [0, 1, 0, 4]), (errors, control)
+    request(2)
+    drain()
+    assert control["right"] == delivered and len(errors) == 1, (errors, control)
+    assert window.findChild(QMenuBar, "menu") is None
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("valid", [False, True])
+def test_superseding_placement_reconsiders_its_rejected_group(
+    mode: str, reverse: bool, valid: bool,
+) -> None:
+    source = f"""
+from pyrolyze.api import pyrolyze, use_state, use_effect
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(phase):
+    if phase:
+        Qt.CQStatusBar(objectName="accepted status")
+    else:
+        Qt.CQLabel("original")
+    Qt.CQAction("panel action")
+
+@pyrolyze
+def left(control):
+    phase, update = use_state(0)
+    control["set_left"] = update
+    use_effect(lambda: control["left"].append(phase), deps=(phase,))
+    with panel(phase):
+        pass
+
+@pyrolyze
+def right(control):
+    phase, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(phase), deps=(phase,))
+    if phase == 0:
+        Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
+    elif phase == 1:
+        if control.pop("advance", False):
+            update(2)
+        Qt.CQStatusBar(objectName="rejected status")
+    elif {valid!r}:
+        Qt.CQLabel("latest")
+    else:
+        Qt.CQStatusBar(objectName="still rejected")
+
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        left(control)
+        right(control)
+"""
+    _run_posted(mode, reverse, source, f"""
+    original = window.centralWidget()
+    menu = window.findChild(QMenuBar, "menu")
+    request(1)
+    assert len(errors) == {1 if valid else 2} and all("status_bar" in error for error in errors), (errors, control)
+    if {valid!r}:
+        assert window.centralWidget().text() == "latest", control
+        assert window.statusBar().objectName() == "accepted status"
+        assert not window.findChildren(QMenuBar)
+    else:
+        assert window.centralWidget() is original
+        assert window.findChild(QMenuBar, "menu") is menu
+        assert not window.findChildren(QStatusBar)
+    drain()
+    assert len(errors) == {1 if valid else 2}, errors
+    assert control["left"] == {[0, 1] if valid else [0]}, control
+    assert control["right"] == {[0, 2] if valid else [0]}, control
+""")
+
+
+def test_transactional_covered_body_failure_is_not_retried_during_recovery() -> None:
+    source = """
+from pyrolyze.api import pyrolyze, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def child(control, parent):
+    value, update = use_state(0)
+    control["set_right"] = update
+    if value == 1:
+        raise RuntimeError("child failed")
+    Qt.CQLabel(str(parent + value))
+
+@pyrolyze
+def app(control):
+    value, update = use_state(0)
+    control["set_left"] = update
+    with Qt.CQMainWindow():
+        child(control, value)
+"""
+    _run_posted("transactional", False, source, """
+    request(1)
+    assert errors == ["child failed"], errors
+    assert window.centralWidget().text() == "0"
+    request(2)
+    assert errors == ["child failed"], errors
+    assert window.centralWidget().text() == "4"
+""")

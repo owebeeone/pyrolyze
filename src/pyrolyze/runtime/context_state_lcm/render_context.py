@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import get_ident
 from typing import Any, Callable
@@ -8,7 +8,8 @@ from typing import Any, Callable
 from .lifecycle_adapter import TransactionManager
 from pyrolyze.api import UIElement
 from pyrolyze.runtime.authored_mounts import (
-    AUTHORED_MOUNT_ENGINE, AuthoredMountError, RejectedNativeRoles, recovery_role_groups, seal_exposed_mounts,
+    AUTHORED_MOUNT_ENGINE, AttachmentKey, AuthoredMountError, RejectedNativeRoles,
+    recovery_role_groups, seal_exposed_mounts,
 )
 from pyrolyze.runtime.render_state import hold_render_state
 from pyrolyze.runtime.slot_kinds import ContextKind
@@ -25,7 +26,7 @@ from ._support import DuplicateMountAdvertisementError, MountAdvertisementContex
 class _DependentPlacement(Exception):
     """A recovery attempt changes attachments and must stay with its group."""
 
-    def __init__(self, roles: frozenset[str] = frozenset()) -> None:
+    def __init__(self, roles: frozenset[AttachmentKey] = frozenset()) -> None:
         super().__init__("recovery changes native attachments")
         self.roles = roles
 
@@ -33,7 +34,7 @@ class _DependentPlacement(Exception):
 @dataclass(frozen=True, slots=True)
 class _PlacementRecovery:
     rejection: RejectedNativeRoles | None
-    allowed_roles: frozenset[str] = frozenset()
+    allowed_roles: frozenset[AttachmentKey] = frozenset()
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -330,6 +331,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         failures: list[Exception] = []
         failed_revisions: dict[int, tuple[Any, int]] = {}
         retries: dict[int, Any] = {}
+        rejected_groups: list[list[tuple[RenderContextStateMgr, int]]] = []
         reusable = True
         published = False
         try:
@@ -338,14 +340,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if boundary is None:
                     break
                 covered = list(scheduler.take_covered(boundary))
-                if not boundary._is_installed_boundary():
-                    continue
                 revision = boundary._requested_revision
                 identity = id(boundary)
                 failed = failed_revisions.get(identity)
-                if failed is not None:
-                    if revision != failed[1]:
+                if failed is not None or not boundary._is_installed_boundary():
+                    if failed is not None and revision != failed[1]:
                         retries[identity] = boundary
+                    for child in covered:
+                        if child._is_installed_boundary() and child._invoke_dirty:
+                            scheduler.request(child)
                     continue
                 group = [(boundary, revision)]
                 shared_host = False
@@ -381,6 +384,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                 covered.extend(scheduler.take_covered(pending))
                                 scheduler.remove(pending)
                                 shared_host = shared_host or shares_host
+                admitted_children = [(child, child._requested_revision) for child in covered] if covered else ()
                 previous = completion.last
                 body_failure = None
                 recovered: set[RenderContextStateMgr] = set()
@@ -406,6 +410,20 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                             except Exception:
                                                 body_failure = participant
                                                 raise
+                                    # An ancestor can return to its accepted output and
+                                    # skip a child that changed independently. Include
+                                    # that child's placement before validating the host.
+                                    for child, admitted in admitted_children:
+                                        if (
+                                            child._handled_revision < admitted
+                                            and child._is_installed_boundary()
+                                            and completion._reachable(child, current=False)
+                                        ):
+                                            try:
+                                                child._run_boundary()
+                                            except Exception:
+                                                body_failure = child
+                                                raise
                             except AuthoredMountError as rejection:
                                 rejected = completion.last
                                 if (
@@ -421,7 +439,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                     candidates = [
                                         participant for participant, _ in group if participant is not body_failure
                                     ]
-                                    candidates.extend(child for child in covered if child not in separate)
+                                    candidates.extend(
+                                        child for child in covered if child not in separate and child is not body_failure
+                                    )
                                     recovered = self._recover_independent_placements(
                                         candidates,
                                         rejection,
@@ -443,28 +463,59 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             raise ExceptionGroup("render failures", [*failures, error]) from None
                         raise
                     failures.append(error)
-                    for participant, attempted_revision in group:
-                        if participant in recovered:
+                    if isinstance(error, AuthoredMountError) and separate_hosts is None and finished.published is False:
+                        separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
+                    unresolved = []
+                    independent = set(separate_hosts or ())
+                    for participant, attempted_revision in (*group, *admitted_children):
+                        if (
+                            participant in recovered
+                            or not participant._is_installed_boundary()
+                            or participant.current._handled_revision >= attempted_revision
+                        ):
+                            continue
+                        if participant in independent or (separate_hosts is None and finished.published):
+                            # Unconsumed children are accounted for below.
                             continue
                         if (
-                            body_failure is not None and participant is not body_failure
-                            and not isinstance(error, AuthoredMountError)
+                            body_failure is not None and not isinstance(error, AuthoredMountError)
+                            and not body_failure._is_ancestor_boundary_of(participant)
+                            and not participant._is_ancestor_boundary_of(body_failure)
                         ):
                             # The other boundaries can prepare against the failed
                             # participant's accepted output.
                             scheduler.request(participant)
                             continue
                         failed_revisions[id(participant)] = (participant, attempted_revision)
-                    if isinstance(error, AuthoredMountError) and separate_hosts is None and finished.published is False:
-                        separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
-                    for child in separate_hosts or ():
-                        if child._is_installed_boundary() and child._invoke_dirty:
-                            scheduler.request(child)
+                        if separate_hosts is not None:
+                            unresolved.append((participant, attempted_revision))
+                    if unresolved:
+                        rejected_groups.append(unresolved)
                     published |= finished.published
                 else:
                     finished = completion.last
                     if finished is not previous and finished is not None and finished.published is True:
                         published = True
+                # A successful parent visit alone does not discharge a
+                # covered request. Preserve later work even after post-commit
+                # exceptions, without creating a new revision.
+                for child, _ in admitted_children:
+                    if (
+                        child._is_installed_boundary() and child._invoke_dirty
+                        and id(child) not in failed_revisions
+                    ):
+                        scheduler.request(child)
+            # Hold failed links until deferred changes and cleanup have
+            # run. A newer revision can repair an exchange only if the
+            # remaining participants are reconsidered alongside it.
+            for rejected_group in rejected_groups:
+                outstanding = [
+                    (member, attempted) for member, attempted in rejected_group
+                    if member._is_installed_boundary() and member._invoke_dirty
+                    and member.current._handled_revision < attempted
+                ]
+                if any(member._requested_revision > attempted for member, attempted in outstanding):
+                    retries.update((id(member), member) for member, _ in outstanding)
             if failures:
                 def report_failures() -> None:
                     if len(failures) == 1:
@@ -493,7 +544,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
 
     def _recover_independent_placements(
         self,
-        boundaries: Iterable[RenderContextStateMgr],
+        boundaries: list[RenderContextStateMgr],
         rejection: AuthoredMountError,
         failures: list[Exception],
     ) -> set[RenderContextStateMgr]:
@@ -501,10 +552,21 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         completion = _require_completion(self._scheduler_root_state_mgr)
         published = set()
         changes = {}
+        # Index only actual ancestry. Replaying an ancestor can consume a
+        # queued child's change and include it in the ancestor's projection.
+        descendants: dict[RenderContextStateMgr, list[RenderContextStateMgr]] = {}
+        owners = set(boundaries)
+        for child in boundaries:
+            owner = child._owner_slot_state_mgr
+            while owner is not None:
+                ancestor = owner._render_context_state_mgr
+                if ancestor in owners:
+                    descendants.setdefault(ancestor, []).append(child)
+                owner = ancestor._owner_slot_state_mgr
 
         def attempt(
             group: tuple[RenderContextStateMgr, ...], recovery: _PlacementRecovery,
-        ) -> frozenset[str]:
+        ) -> frozenset[AttachmentKey]:
             attempted = [
                 boundary for boundary in group
                 if boundary._is_installed_boundary() and boundary._invoke_dirty
@@ -517,6 +579,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     for boundary in attempted:
                         if boundary._is_installed_boundary() and boundary._invoke_dirty:
                             boundary._run_boundary()
+                            if boundary in descendants and not recovery.allowed_roles:
+                                # Capture actual visits while the candidate is
+                                # still available. A skipped child owns no part
+                                # of this projection.
+                                descendants[boundary] = [
+                                    child for child in descendants[boundary]
+                                    if child._handled_revision > child.current._handled_revision
+                                    and completion._reachable(child, current=False)
+                                ]
             except Exception as error:
                 finished = completion.last
                 if (
@@ -538,7 +609,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             roles = attempt((boundary,), _PlacementRecovery(rejection.native_roles))
             if roles:
                 changes[boundary] = roles
-        for group in recovery_role_groups(changes):
+        # Attribute consumed keys to the child that changed them. Each
+        # surviving group still has to pass validation on the retained host.
+        for ancestor, children in descendants.items():
+            if ancestor in changes:
+                changes[ancestor] = changes[ancestor].difference(
+                    *(changes[child] for child in children if child in changes)
+                )
+        blocked = rejection.native_roles.roles if rejection.native_roles is not None else frozenset()
+        for group in recovery_role_groups(changes, blocked):
             roles = frozenset(role for boundary in group for role in changes[boundary])
             attempt(group, _PlacementRecovery(rejection.native_roles, roles))
         return published

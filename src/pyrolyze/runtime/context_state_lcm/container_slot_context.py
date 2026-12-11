@@ -9,9 +9,10 @@ from pyrolyze.api import MountDirective, UIElement
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AuthoredMountError,
+    PlacementPlan,
+    PlacementSite,
     has_exposed_mounts,
     place_authored_children,
-    rejected_native_roles,
     requested_mounts,
     route_error,
 )
@@ -147,10 +148,21 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
             completion = _require_completion(self)
             requests = requested_mounts(body_elements)
+            host = enclosing_native_host(self)
+            accepted_host = host._accepted_native_root() if host is not None else None
+            placement = None
+            if host is not None and accepted_host is not None:
+                accepted = self.current.ui_state
+                if all(isinstance(node, UIElement) for node in accepted):
+                    placement = PlacementPlan(
+                        accepted_host, tuple(accepted), roots,
+                        read_host=host._accepted_native_root,
+                    )
+
             def note_plan() -> None:
                 self._used_authored_mount_plan = True
                 completion.note_authored_mount_plan(
-                    self._authored_component_name, requests, enclosing_native_host(self),
+                    self._authored_component_name, requests, host,
                 )
 
             try:
@@ -165,14 +177,9 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 raise
             except ValueError as error:
                 roles = None
-                host = enclosing_native_host(self)
-                if host is not None:
-                    accepted_host = host._accepted_native_root()
-                    accepted_roots = self.current.ui_state
-                    if accepted_host is not None and all(isinstance(node, UIElement) for node in accepted_roots):
-                        roles = rejected_native_roles(
-                            engine, accepted_host, accepted_roots, roots, read_host=host._accepted_native_root,
-                        )
+                if placement is not None and host is not None:
+                    site = _placement_site(self, host) if not placement.accepted else None
+                    roles = placement.rejected_roles(engine, site=site)
                 raise route_error(self._authored_component_name, requests, error, native_roles=roles) from error
         if self._authored_invocation and has_exposed_mounts((*roots, *body_elements)):
             raise ValueError(
@@ -191,6 +198,41 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 slot_id=root.slot_id,
             ),
         )
+
+
+def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> PlacementSite:
+    from .directive_slot_context import DirectiveSlotContextStateMgr
+
+    displaced = []
+    before = None
+    selectors = None
+    while state is not None and state is not host:
+        if selectors is None and isinstance(state, DirectiveSlotContextStateMgr):
+            selectors = state.pending_selectors()
+        parent = getattr(state, "_parent_state_mgr", None)
+        if parent is None:
+            state = getattr(state, "_owner_slot_state_mgr", None)
+            continue
+        current = parent.current
+        for slot, child in current.children_state.items():
+            if slot not in parent.children_state and isinstance(child, ContextBaseStateMgr):
+                displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
+        kept = {entry.element.slot_id for entry in parent.own_ui_entries_state if isinstance(entry.element, UIElement)}
+        displaced.extend(
+            entry.element for entry in current.own_ui_entries_state
+            if isinstance(entry.element, UIElement) and entry.element.slot_id not in kept
+        )
+        if before is None:
+            following = False
+            for child in parent.children_state.values():
+                if child is state:
+                    following = True
+                elif following and isinstance(child, ContextBaseStateMgr):
+                    before = next((node for node in child.current.ui_state if isinstance(node, UIElement)), None)
+                    if before is not None:
+                        break
+        state = parent
+    return PlacementSite(tuple(displaced), before, selectors)
 
 
 def enclosing_native_host(context: Any) -> ContainerSlotContextStateMgr | None:

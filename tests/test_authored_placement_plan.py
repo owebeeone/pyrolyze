@@ -1,0 +1,239 @@
+"""The position of a failed authored call must not decide which siblings survive."""
+
+import pytest
+
+from tests.test_authored_container_native_boundaries import _run_qt, pytestmark as pytestmark
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("app_owned", [False, True])
+@pytest.mark.parametrize("compete", [False, True])
+@pytest.mark.parametrize("case", ["insert", "replace", "replace-call", "scroll", "layouts"])
+def test_failed_placement_preserves_outer_claims(
+    mode: str, reverse: bool, app_owned: bool, compete: bool, case: str,
+) -> None:
+    first = case in ("insert", "replace", "replace-call")
+    scroll = case == "scroll"
+    diagnostic = "no exposed mount matched" if first else (
+        "'widget' exceeds" if scroll else "'layout' exceeds"
+    )
+    source = f"""
+from pyrolyze.api import advertise_mount, default, mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(invalid):
+    if {scroll!r}:
+        with Qt.CQScrollArea(objectName="box"):
+            advertise_mount("local", target=default, expose=True)
+    else:
+        with Qt.CQGroupBox(objectName="box"):
+            if {not first!r}:
+                advertise_mount("local", target=default, expose=True)
+                if invalid:
+                    Qt.CQHBoxLayout()
+    if invalid:
+        Qt.CQStatusBar(objectName="panel-status")
+
+@pyrolyze
+def owner(control, invalid):
+    if not {app_owned!r}:
+        invalid, invalidate = use_state(False)
+        control["invalidate"] = invalidate
+    if invalid or {not first!r}:
+        with panel(invalid):
+            with mount(mount_key("local")):
+                if {scroll!r}:
+                    Qt.CQLabel("original", objectName="child")
+                    if invalid:
+                        Qt.CQLabel("second")
+                else:
+                    Qt.CQVBoxLayout(objectName="child")
+    elif {case == "replace"!r}:
+        with Qt.CQGroupBox(objectName="box"):
+            Qt.CQVBoxLayout(objectName="child")
+    elif {case == "replace-call"!r}:
+        with panel(False):
+            Qt.CQVBoxLayout(objectName="child")
+
+@pyrolyze
+def sibling(control):
+    visible, show = use_state(False)
+    control["show"] = show
+    use_effect(lambda: control["effects"].append(visible), deps=(visible,))
+    if visible:
+        if {compete!r}:
+            Qt.CQStatusBar(objectName="sibling")
+        else:
+            Qt.CQMenuBar(objectName="sibling", nativeMenuBar=False)
+
+@pyrolyze
+def action(control):
+    text, update = use_state("old")
+    control["update"] = update
+    Qt.CQAction("existing", toolTip=text)
+
+@pyrolyze
+def app(control):
+    invalid, invalidate = use_state(False)
+    if {app_owned!r}:
+        control["invalidate"] = invalidate
+    with Qt.CQMainWindow():
+        owner(control, invalid)
+        sibling(control)
+        action(control)
+"""
+    _run_qt(mode, f"""
+import logging
+from PySide6.QtCore import QObject
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze_qt6.native_host import mount_root
+
+class Capture(logging.Handler):
+    def emit(self, record):
+        if record.exc_info:
+            errors.append(str(record.exc_info[1]))
+
+logging.getLogger("pyrolyze_qt6.native_host").addHandler(Capture())
+errors = []
+control = {{"effects": []}}
+app = load_transformed_namespace({source!r}, module_name="placement_plan")["app"]
+root = mount_root(app, control)
+def drain():
+    for _ in range(8):
+        root.host.app.processEvents()
+    root.context.run_pending_invalidations()
+    root.reconcile()
+try:
+    window = root.widget
+    central = window.centralWidget()
+    child = window.findChild(QObject, "child")
+    assert (child is None) == {case == "insert"!r}
+    requests = [(control["invalidate"], True), (control["show"], True), (control["update"], "new")]
+    for setter, value in reversed(requests) if {reverse!r} else requests:
+        setter(value)
+    drain()
+    assert len(errors) == 1 and {diagnostic!r} in errors[0], errors
+    assert root.widget is window and not root.closed
+    assert window.centralWidget() is central and window.findChild(QObject, "child") is child
+    assert window.findChild(QObject, "panel-status") is None
+    assert window.actions()[0].toolTip() == "new"
+    assert (window.findChild(QObject, "sibling") is None) == {compete!r}, control["effects"]
+    assert control["effects"] == {[False] if compete else [False, True]!r}
+    control["show"](False)
+    control["invalidate"](False)
+    drain()
+    assert window.findChild(QObject, "sibling") is None
+    assert control["effects"] == {[False] if compete else [False, True, False]!r}
+    control["show"](True)
+    drain()
+    assert window.findChild(QObject, "sibling") is not None
+    assert len(errors) == 1, errors
+finally:
+    root.close()
+""")
+
+
+def test_conflict_excludes_transitive_writers_only_in_same_keyed_instance() -> None:
+    from pyrolyze.runtime.authored_mounts import recovery_role_groups
+
+    first, second = ("cell", 1), ("cell", 2)
+    shared = ("status",)
+    changes = {
+        "move": frozenset((first, shared)),
+        "dependent": frozenset((shared,)),
+        "other": frozenset((second,)),
+    }
+    assert recovery_role_groups(changes, frozenset((first,))) == (("other",),)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+def test_displaced_placement_stays_with_failed_replacement(mode: str) -> None:
+    # Actions are multi-valued. Capacity alone cannot identify a writer
+    # competing with the rejected removal of an earlier action.
+    source = """
+from pyrolyze.api import pyrolyze, mount, mount_key, use_state, use_effect
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel():
+    Qt.CQGroupBox()
+
+@pyrolyze
+def owner(control):
+    change, update = use_state(0)
+    control["set_left"] = update
+    if change:
+        with panel():
+            with mount(mount_key("missing")):
+                Qt.CQVBoxLayout()
+    else:
+        Qt.CQAction("original")
+
+@pyrolyze
+def sibling(control):
+    add, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(add), deps=(add,))
+    if add:
+        Qt.CQAction("competing")
+
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        owner(control)
+        sibling(control)
+"""
+    from tests.test_authored_mount_revisions import _run_posted
+
+    _run_posted(mode, False, source, """
+    original = window.actions()[0]
+    request(1)
+    assert len(errors) == 1 and "missing" in errors[0], errors
+    assert window.actions() == [original], control
+    assert control["right"] == [0]
+""")
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_queued_child_moves_between_hosts_with_one_lifetime(mode: str, reverse: bool) -> None:
+    import json
+
+    from tests.test_authored_container_mounts import DRIVER, MOVE_SOURCE
+    from tests.test_direct_mode import FAKE_ENGINE_PREAMBLE, _run_py
+
+    source = MOVE_SOURCE.replace("use_state", "use_state, use_effect", 1).replace(
+        "    count, set_count = use_state(0)",
+        """    def install():
+        control["lifetime"].append("mount")
+        return lambda: control["lifetime"].append("cleanup")
+    use_effect(install, deps=())
+    count, set_count = use_state(0)""",
+    )
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        'control = {"heading_runs": []}', 'control = {"heading_runs": [], "lifetime": []}',
+    ) + f"""
+update = control["set_count"]
+for n, move in enumerate((True, False, True), 1):
+    requests = [(control["set_move"], move), (update, n)]
+    for setter, value in reversed(requests) if {reverse!r} else requests:
+        setter(value)
+    context.run_pending_invalidations()
+    if not is_direct_mode():
+        engine.update(node, context.committed_ui()[0])
+    toolbar, main = snapshot(node.mountable)[1]
+    expected = "action:" + str(n)
+    assert (main if move else toolbar[1][0])[1][int(move)][0] == expected, (toolbar, main)
+    assert control["lifetime"] == ["mount"]
+context.unmount()
+print("LIFETIME:" + json.dumps(control["lifetime"]))
+"""
+    result = _run_py(
+        f"SOURCE = {source!r}\n" + driver,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": mode},
+    )
+    [line] = [line for line in result.stdout.splitlines() if line.startswith("LIFETIME:")]
+    assert json.loads(line.removeprefix("LIFETIME:")) == ["mount", "cleanup"]
