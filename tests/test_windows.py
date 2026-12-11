@@ -20,6 +20,8 @@ def test_window_set_reconciles_siblings_and_owned_windows(mode: str) -> None:
                 self.children = []
                 self.callback = None
                 self.center_changes = []
+                self.minimum_widths = []
+                self.minimum_heights = []
 
             def present(self):
                 self.presented += 1
@@ -39,6 +41,12 @@ def test_window_set_reconciles_siblings_and_owned_windows(mode: str) -> None:
             def set_height(self, height):
                 pass
 
+            def set_min_width(self, width):
+                self.minimum_widths.append(width)
+
+            def set_min_height(self, height):
+                self.minimum_heights.append(height)
+
             def set_center(self, center):
                 self.center_changes.append(center)
 
@@ -54,10 +62,12 @@ def test_window_set_reconciles_siblings_and_owned_windows(mode: str) -> None:
             inspector_open, set_inspector = use_state(True)
             preview_open, set_preview = use_state(False)
             center, set_center = use_state(True)
+            min_width, set_min_width = use_state(320)
             controls["preview"] = set_preview
             controls["center"] = set_center
+            controls["min_width"] = set_min_width
             with WindowRoot():
-                with Window("Document", center=center):
+                with Window("Document", min_width=min_width, min_height=200, center=center):
                     with mount(child_windows):
                         if inspector_open:
                             Window("Inspector", on_close_requested=lambda: set_inspector(False))
@@ -92,6 +102,7 @@ def test_window_set_reconciles_siblings_and_owned_windows(mode: str) -> None:
         assert inspector.title == "Inspector"
         assert document.presented == 0
         assert document.center_changes == [True]
+        assert document.minimum_widths == [320] and document.minimum_heights == [200]
         windows.show()
         assert document.presented == 1
         controls["preview"](True)
@@ -106,6 +117,9 @@ def test_window_set_reconciles_siblings_and_owned_windows(mode: str) -> None:
         controls["center"](True)
         flush()
         assert document.center_changes == [True, False, True]
+        controls["min_width"](0)
+        flush()
+        assert document.minimum_widths == [320, 0] and document.minimum_heights == [200]
         inspector.callback()
         assert document.children == [inspector]
         flush()

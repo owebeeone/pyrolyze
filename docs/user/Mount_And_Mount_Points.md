@@ -225,6 +225,9 @@ Use `Window("File Compare", center=True)` to center the window when it opens.
 Changing `center` from false to true centers the existing window again.
 Subsequent renders with the same value leave its position alone.
 
+Use `min_width` and `min_height` for reactive limits on the window's content
+size. A value of zero clears the authored limit on that axis.
+
 A `Window` accepts one content widget through its default mount. Use
 `with mount(child_windows):` inside a window to attach owned windows that have
 their own frames. Removing the owning window also removes the owned subtree.
