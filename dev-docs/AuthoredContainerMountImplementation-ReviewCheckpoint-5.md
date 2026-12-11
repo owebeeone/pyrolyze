@@ -63,3 +63,5 @@ recovery policy as a new architectural cause in the reopened review. The
 remaining work requires a decision on the runtime boundary that owns
 preparation, final attachment application, and recovery throughout an
 enclosing render. The tuple remains unaccepted and unpushed.
+
+The [round 6 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-6.md) records the subsequent operator-authorized review.
