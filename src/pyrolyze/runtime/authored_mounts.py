@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from pyrolyze.api import (
+    MISSING,
     EmittedNode,
     MountDirective,
     MountKeySelector,
@@ -15,7 +16,9 @@ from pyrolyze.api import (
     SlotSelector,
     UIElement,
 )
+from pyrolyze.backends.model import PropMode
 from pyrolyze.backends.mounts import _validate_mount_state
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.app_context import AppContextKey
 
 
@@ -251,6 +254,44 @@ def _collect_exposed(
                 result.append((layout, child))
 
     visit(layout.children)
+
+
+def same_attachment_tree(
+    engine: MountableEngine, accepted: Sequence[EmittedNode], proposed: Sequence[EmittedNode],
+) -> bool:
+    """Compare placement facts while allowing updates to existing native properties."""
+    if len(accepted) != len(proposed):
+        return False
+    for old, new in zip(accepted, proposed, strict=True):
+        if old is new:
+            continue
+        if isinstance(old, UIElement) and isinstance(new, UIElement):
+            if (
+                old.kind != new.kind or old.slot_id != new.slot_id
+                or old.call_site_id != new.call_site_id
+            ):
+                return False
+            spec = engine._spec_for(old.kind)
+            for name, value in new.props.items():
+                if value is MISSING:
+                    continue
+                prop = spec.props.get(name)
+                requires_remount = (
+                    name in spec.constructor_params if prop is None
+                    else prop.mode is PropMode.CREATE_ONLY_REMOUNT
+                )
+                if requires_remount and values_changed(old.props.get(name, MISSING), value):
+                    return False
+            if not same_attachment_tree(engine, old.children, new.children):
+                return False
+        elif isinstance(old, MountDirective) and isinstance(new, MountDirective):
+            if old.selectors != new.selectors or not same_attachment_tree(engine, old.children, new.children):
+                return False
+        else:
+            # Advertisement identity includes its owner and terminal anchor.
+            # Keep recovery conservative if an advertisement was recomputed.
+            return False
+    return True
 
 
 def validate_attachments(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from threading import get_ident
 from typing import Any, Callable
 
@@ -17,6 +17,10 @@ from .container_slot_context import ContainerSlotContextStateMgr, enclosing_nati
 from .component_call_slot_context import ComponentCallSlotContextStateMgr
 from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
+
+
+class _DependentPlacement(Exception):
+    """A recovery attempt changes attachments and must stay with its group."""
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -362,6 +366,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                 shared_host = shared_host or shares_host
                 previous = completion.last
                 body_failure = None
+                recovered: set[RenderContextStateMgr] = set()
+                affected: dict[int, ContextBaseStateMgr | None] | None = None
                 try:
                     # A boundary that raises is not re-queued at the same
                     # revision: it keeps its dirty marks and reruns on its next
@@ -371,16 +377,33 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         boundary._run_boundary()
                     else:
                         inputs = completion.existing_render_inputs(participant for participant, _ in group)
-                        with hold_render_state(scheduler_root, inputs), completion.attempt_scope():
-                            if shared_host:
-                                completion.note_authored_mount_plan("shared native host", (), host)
-                            for participant, _ in group:
-                                if participant._is_installed_boundary():
-                                    try:
-                                        participant._run_boundary()
-                                    except Exception:
-                                        body_failure = participant
-                                        raise
+                        with hold_render_state(scheduler_root, inputs):
+                            try:
+                                with completion.attempt_scope():
+                                    if shared_host:
+                                        completion.note_authored_mount_plan("shared native host", (), host)
+                                    for participant, _ in group:
+                                        if participant._is_installed_boundary():
+                                            try:
+                                                participant._run_boundary()
+                                            except Exception:
+                                                body_failure = participant
+                                                raise
+                            except AuthoredMountError as rejection:
+                                rejected = completion.last
+                                if (
+                                    rejected is not None and rejected is not previous
+                                    and rejected.reuse_ready and rejected.published is False
+                                    and completion._quarantine_cause is None
+                                ):
+                                    affected = dict(completion.authored_hosts)
+                                    recovered = self._recover_unchanged_attachments(
+                                        (participant for participant, _ in group if participant is not body_failure),
+                                        rejection,
+                                        failures,
+                                    )
+                                    published |= bool(recovered)
+                                raise
                 except Exception as error:
                     finished = completion.last
                     if (
@@ -396,6 +419,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         raise
                     failures.append(error)
                     for participant, attempted_revision in group:
+                        if participant in recovered:
+                            continue
                         if (
                             body_failure is not None and participant is not body_failure
                             and not isinstance(error, AuthoredMountError)
@@ -405,13 +430,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             scheduler.request(participant)
                             continue
                         failed_revisions[id(participant)] = (participant, attempted_revision)
-                    if (
-                        isinstance(error, AuthoredMountError)
-                        and finished.published is False
-                        and completion.authored_hosts
-                        and id(None) not in completion.authored_hosts
-                    ):
-                        self._requeue_independent_hosts(covered, completion.authored_hosts, scheduler)
+                    if isinstance(error, AuthoredMountError) and affected is None and finished.published is False:
+                        affected = completion.authored_hosts
+                    if affected and id(None) not in affected:
+                        self._requeue_independent_hosts(covered, affected, scheduler)
                     published |= finished.published
                 else:
                     finished = completion.last
@@ -442,6 +464,37 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 queued=tuple(boundary._debug_boundary_id() for boundary in scheduler_root._scheduler.queue),
             )
         return None
+
+    def _recover_unchanged_attachments(
+        self,
+        boundaries: Iterable[RenderContextStateMgr],
+        rejection: AuthoredMountError,
+        failures: list[Exception],
+    ) -> set[RenderContextStateMgr]:
+        """Try independent work against accepted output within the original input hold."""
+        completion = _require_completion(self._scheduler_root_state_mgr)
+        published = set()
+        for boundary in boundaries:
+            if not boundary._is_installed_boundary():
+                continue
+            previous = completion.last
+            try:
+                with completion.attempt_scope(keep_attachments=True):
+                    boundary._run_boundary()
+            except Exception as error:
+                finished = completion.last
+                if (
+                    finished is None or finished is previous or not finished.reuse_ready
+                    or finished.published is None or completion._quarantine_cause is not None
+                ):
+                    raise ExceptionGroup("placement and recovery failed", [rejection, error]) from None
+                if finished.published:
+                    published.add(boundary)
+                if not isinstance(error, (_DependentPlacement, AuthoredMountError)):
+                    failures.append(error)
+            else:
+                published.add(boundary)
+        return published
 
     @staticmethod
     def _requeue_independent_hosts(

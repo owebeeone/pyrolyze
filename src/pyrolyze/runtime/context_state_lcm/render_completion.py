@@ -28,6 +28,7 @@ from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ROOT_LIMIT,
     ON_APPLICATION_ROOT_EMPTIED,
     route_error,
+    same_attachment_tree,
     validate_attachments,
 )
 from pyrolyze.runtime.call_site_context import CallSiteContextManager
@@ -88,7 +89,7 @@ from .expression_execution import (
 from .mount_binding import _MountAdvertisementBinding
 from .override_lookup import _OverrideRead, _OverrideSelection
 from .render_attempt import _LocalRenderScope, _RenderAttempt, _raise_with_cleanup
-from .render_context import RenderContextStateMgr
+from .render_context import RenderContextStateMgr, _DependentPlacement
 from .resource_ownership import _ResourceOwner
 from .slot_call_slot_context import SlotCallSlotContextStateMgr
 from .slot_expr_slot_context import SlotExprSlotContextStateMgr
@@ -456,7 +457,7 @@ class _RenderCompletion:
             raise
 
     @contextmanager
-    def attempt_scope(self) -> Iterator[None]:
+    def attempt_scope(self, *, keep_attachments: bool = False) -> Iterator[None]:
         outer = self.active is None
         if outer:
             self._start()
@@ -479,7 +480,7 @@ class _RenderCompletion:
                 self._completion_requested = True
             self._execution_depth -= 1
             if self._execution_depth == 0 and self._completion_requested:
-                self._complete(error)
+                self._complete(error, keep_attachments=keep_attachments)
 
     @contextmanager
     def pass_scope(self, context: ContextBaseStateMgr) -> Iterator[None]:
@@ -1166,7 +1167,9 @@ class _RenderCompletion:
                 finally:
                     self._projecting_authored = None
 
-    def _complete(self, propagating: BaseException | None) -> None:
+    def _complete(
+        self, propagating: BaseException | None, *, keep_attachments: bool = False,
+    ) -> None:
         self._snapshots = _CompletionSnapshots()
         self._in_completion = True
         try:
@@ -1176,6 +1179,12 @@ class _RenderCompletion:
             if owner.first_failure is None and propagating is None:
                 try:
                     self._prepare_authored_projections()
+                    if keep_attachments and not same_attachment_tree(
+                        self.root.get_app_context(AUTHORED_MOUNT_ENGINE),
+                        self.root.current.ui_state,
+                        self.root.ui_state,
+                    ):
+                        raise _DependentPlacement
                     if (
                         not self.root._retiring_root and not self._authored_mount_plans
                         and self.authored_invocations_seen

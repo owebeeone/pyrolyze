@@ -2075,11 +2075,14 @@ class DirectRenderContext:
         group: list[_ComponentFiber],
         attempt: _AttemptResourceLog,
     ) -> None:
-        stages: list[Generator[list[_EmitItem], None, bool]] = []
+        stages: dict[_ComponentFiber, Generator[list[_EmitItem], None, bool]] = {}
         prepared: list[_PreparedRoot] = []
         proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]] = {}
+        neutral_candidates: dict[_ComponentFiber, list[_EmitItem]] = {}
+        placement_errors: list[AuthoredMountError] = []
         try:
             for fiber in group:
+                preparation = _MountPreparation()
                 steps = self._component_render_steps(
                     fiber,
                     dirty_state=_clean_dirty_state_for_fiber(fiber),
@@ -2087,47 +2090,104 @@ class DirectRenderContext:
                     is_initial=False,
                     slot_children=None,
                     shared_host=True,
+                    mount_preparation=preparation,
                 )
                 try:
                     emitted = next(steps)
                 except _BodyExecutionError as failure:
-                    if isinstance(failure.original, (AuthoredMountError, _MissingAuthoredMountPlanning)):
+                    if isinstance(failure.original, _MissingAuthoredMountPlanning):
                         raise
-                    # The failed body contributes its retained attachments. A
-                    # sibling can still apply if the resulting set is valid.
-                    attempt.body_errors.append(failure.original)
+                    if isinstance(failure.original, AuthoredMountError):
+                        placement_errors.append(failure.original)
+                    else:
+                        # An ordinary failure leaves its accepted contribution in place.
+                        attempt.body_errors.append(failure.original)
                     continue
-                stages.append(steps)
+                stages[fiber] = steps
                 proposals[fiber] = self._project_candidate(
                     fiber, emitted, fiber, attempt, prepared, reuse_prepared=True,
                 )
+                if not preparation.changed_providers:
+                    neutral_candidates[fiber] = emitted
 
-            if host is None:
-                assert self._root_fiber is not None
-                roots = self._proposed_attachments(self._root_fiber.child_fibers, proposals)
-                count = _native_element_count(roots)
-                if count != 1 and not (count == 0 and self._allows_empty_root()):
-                    raise ValueError(f"application host requires 1 root widget; received {count}")
-            else:
-                self._validate_enclosing_attachments(host, proposals)
-        except _BodyExecutionError:
-            raise
-        except ValueError as error:
-            name = ", ".join(dict.fromkeys(fiber.meta.name for fiber in group))
-            problem = route_error(name, [fiber.mount_selectors for fiber in group], error)
-            problem.__cause__ = error
-            raise _BodyExecutionError(problem) from problem
-        else:
+            if not placement_errors:
+                try:
+                    if host is None:
+                        assert self._root_fiber is not None
+                        roots = self._proposed_attachments(self._root_fiber.child_fibers, proposals)
+                        count = _native_element_count(roots)
+                        if count != 1 and not (count == 0 and self._allows_empty_root()):
+                            raise ValueError(f"application host requires 1 root widget; received {count}")
+                    else:
+                        self._validate_enclosing_attachments(host, proposals)
+                except ValueError as error:
+                    name = ", ".join(dict.fromkeys(fiber.meta.name for fiber in group))
+                    problem = route_error(name, [fiber.mount_selectors for fiber in group], error)
+                    problem.__cause__ = error
+                    placement_errors.append(problem)
+
+            attempt.body_errors.extend(placement_errors)
+            accepted = list(stages)
+            if placement_errors:
+                accepted = []
+                # Discard the rejected preparation before committing the survivors.
+                for fiber, steps in stages.items():
+                    emitted = neutral_candidates.get(fiber)
+                    if emitted is not None and self._keeps_attachments(fiber, emitted):
+                        accepted.append(fiber)
+                    else:
+                        steps.close()
             with self._defer_native_syncs({host}) if host is not None else _NO_NATIVE_SYNC_DEFERRAL:
-                for steps in stages:
-                    self._apply_component_render(steps)
+                for fiber in accepted:
+                    self._apply_component_render(stages[fiber])
             if host is None:
                 self._sync_application_root()
         finally:
-            for steps in stages:
+            for steps in stages.values():
                 steps.close()
             for preparation in prepared:
                 preparation.steps.close()
+
+    def _keeps_attachments(self, owner: _OwnerFiber, emitted: list[_EmitItem]) -> bool:
+        """Recognize prepared work that can apply against the accepted placement."""
+        if len(owner.child_fibers) != len(emitted):
+            return False
+        for child, item in zip(owner.child_fibers, emitted, strict=True):
+            if (child.slot_id, child.key_path) != (item.slot_id, item.key_path):
+                return False
+            if isinstance(item, _RetainEmit):
+                continue
+            if isinstance(item, _MountAdvertEmit):
+                if not isinstance(child, _AdvertFiber) or child.advertisement is not item.advertisement:
+                    return False
+                continue
+            if (
+                isinstance(child, _AdvertFiber) or not _compatible_fiber(child, item)
+                or child.mount_selectors != item.mount_selectors
+            ):
+                return False
+            if isinstance(item, _ComponentEmit):
+                assert isinstance(child, _ComponentFiber)
+                if item.relocation is not None or item.prepared_error is not None:
+                    return False
+                if item.prepared_root is not None and (
+                    item.prepared_root.fiber is not child
+                    or not self._keeps_attachments(child, item.prepared_root.emitted)
+                ):
+                    return False
+            elif isinstance(item, _NativeEmit):
+                assert isinstance(child, _NativeFiber)
+                if (
+                    item.relocation is not None or item.body_adoption is not None
+                    or self.engine.direct_would_remount(child.mounted, item.kind, item.props)
+                    or not self._keeps_attachments(child, item.children)
+                ):
+                    return False
+            else:
+                assert isinstance(item, _GroupEmit) and isinstance(child, _GroupFiber)
+                if not self._keeps_attachments(child, item.children):
+                    return False
+        return True
 
     def _validate_enclosing_attachments(
         self, host: _NativeFiber, proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]]
@@ -2867,9 +2927,9 @@ class DirectRenderContext:
         routed_body = False
         prepare_mounts = self.app_context_store.has(AUTHORED_MOUNT_ENGINE)
         owns_preparation = (
-            not self._mounting_root and mount_preparation is None and prepared_call is None
+            (not self._mounting_root or prepare_mounts) and prepared_call is None
         )
-        if owns_preparation:
+        if owns_preparation and mount_preparation is None:
             mount_preparation = _MountPreparation()
         # Take the dirt this render consumes. Invalidations made while the body
         # runs (a setter called during render, a store that notifies at once)

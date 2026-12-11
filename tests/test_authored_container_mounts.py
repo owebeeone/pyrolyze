@@ -1673,3 +1673,171 @@ if {scenario != "late-state"!r}:
     assert writes == []
     assert snapshot(node.mountable) == ["root", [["panel", []], ["extra", []]]]
 ''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("invalid", [False, True])
+def test_startup_checks_wrapped_authored_route_before_native_creation(
+    mode: str, invalid: bool,
+) -> None:
+    driver = DRIVER.split("def update(", 1)[0]
+    before, mount_code = driver.split("if is_direct_mode():", 1)
+    mount_code, snapshot_code = mount_code.split("\n\ndef snapshot(", 1)
+    driver = before + f'''
+control["invalid"] = {invalid!r}
+control["runs"] = []
+def start():
+''' + "".join(
+        f"    {line}\n" for line in ("if is_direct_mode():" + mount_code).splitlines()
+    ) + '''
+    return node, context
+
+
+def snapshot(''' + snapshot_code
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    control["runs"].append("panel")
+    with Box(text="panel"):
+        advertise_mount("local", target=default)
+    if control["invalid"]:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def caller(control: dict) -> None:
+    control["runs"].append("caller")
+    with panel(control):
+        with mount(mount_key("local")):
+            Leaf(text="caller content")
+
+
+@pyrolyze
+def wrapper(control: dict) -> None:
+    control["runs"].append("wrapper")
+    caller(control)
+
+
+def observed_leaf(control, **props):
+    return UIElement(kind="Leaf", props={
+        **props,
+        "on_mount": lambda widget: control["events"].append("mount"),
+        "on_unmount": lambda widget: control["events"].append("unmount"),
+    })
+
+
+@pyrolyze
+def ObservedLeaf(control: dict) -> None:
+    call_native(observed_leaf)(control, text="first")
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    control["runs"].append("app")
+    with Box(text="root"):
+        ObservedLeaf(control)
+        wrapper(control)
+''', '''
+control["events"] = []
+try:
+    node, context = start()
+except ValueError as error:
+    assert control["invalid"]
+    assert "no exposed mount matched" in str(error)
+    assert writes == [] and control["events"] == [], (writes, control["events"])
+else:
+    assert not control["invalid"]
+    assert snapshot(node.mountable) == [
+        "root", [["first", []], ["panel", [["caller content", []]]]],
+    ], snapshot(node.mountable)
+    if is_direct_mode():
+        assert control["events"] == ["mount"], control["events"]
+assert control["runs"] == ["app", "wrapper", "caller", "panel"], control["runs"]
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("application", [False, True])
+@pytest.mark.parametrize("changes_attachment", [False, True])
+def test_rejected_placement_preserves_work_that_keeps_its_attachments(
+    mode: str, reverse: bool, application: bool, changes_attachment: bool,
+) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)",
+        "from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ROOT_LIMIT\n"
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)\n"
+        "store.provide(AUTHORED_MOUNT_ROOT_LIMIT, 1)",
+    ).replace('"heading_runs": []', '"effects": []')
+    source = f'''
+@pyrolyze
+def panel(invalid: bool) -> None:
+    with Box(text="panel"):
+        advertise_mount("local", target=default)
+    if invalid:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def layout(control: dict) -> None:
+    invalid, set_invalid = use_state(False)
+    control["invalidate_layout"] = set_invalid
+    if {application!r}:
+        if not invalid:
+            with panel(False):
+                pass
+    else:
+        with panel(invalid):
+            with mount(mount_key("local")):
+                Leaf(text="routed")
+
+
+@pyrolyze
+def sibling(control: dict) -> None:
+    label, set_label = use_state("before")
+    control["set_label"] = set_label
+    use_effect(lambda: control["effects"].append(label), deps=(label,))
+    if {changes_attachment!r} and label == "after":
+        Box(text=label)
+        if {application!r}:
+            Leaf(text="competing root")
+    elif not {application!r}:
+        Leaf(text=label)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    if {application!r}:
+        layout(control)
+        sibling(control)
+    else:
+        with Box(text="root"):
+            layout(control)
+            sibling(control)
+'''
+    if application:
+        diagnostic = "received 2" if changes_attachment else "received 0"
+        expected = ["panel", []]
+    else:
+        diagnostic = "no exposed mount matched"
+        label = "before" if changes_attachment else "after"
+        expected = ["root", [["panel", [["routed", []]]], [label, []]]]
+    effects = ["before"] if changes_attachment else ["before", "after"]
+    script = f'''
+requests = [(control["invalidate_layout"], True), (control["set_label"], "after")]
+for setter, value in reversed(requests) if {reverse!r} else requests:
+    setter(value)
+try:
+    flush()
+except ValueError as error:
+    assert {diagnostic!r} in str(error)
+    if not is_direct_mode():
+        (element,) = context.committed_ui()
+        engine.update(node, element)
+else:
+    raise AssertionError("invalid placement was accepted")
+flush()
+assert control["effects"] == {effects!r}
+assert snapshot(node.mountable) == {expected!r}
+'''
+    _run_placement_regression(mode, source, FLUSH + script, driver=driver)
