@@ -97,7 +97,7 @@ def make_window_specs(
                     name, None, PropMode.CREATE_UPDATE,
                     setter_kind=AccessorKind.METHOD, setter_name=f"set_{name}",
                 )
-                for name in ("title", "width", "height", "center", "on_close_requested")
+                for name in ("title", "min_width", "min_height", "width", "height", "center", "on_close_requested")
             }),
             methods=frozendict(),
             child_policy=ChildPolicy.ORDERED,

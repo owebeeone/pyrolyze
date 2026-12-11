@@ -3,7 +3,7 @@
 
 from collections.abc import Callable
 
-from pyrolyze.api import UIElement, MountSelector, call_native, pyrolyze
+from pyrolyze.api import MISSING, UIElement, MissingType, MountSelector, call_native, pyrolyze
 from pyrolyze.backends.windows import CHILD_WINDOWS_MOUNT, WINDOW_KIND, WINDOW_ROOT_KIND
 
 child_windows = MountSelector.named(CHILD_WINDOWS_MOUNT)
@@ -21,6 +21,8 @@ def Window(
     *,
     width: int = 480,
     height: int = 320,
+    min_width: int | MissingType = MISSING,
+    min_height: int | MissingType = MISSING,
     center: bool = False,
     on_close_requested: Callable[[], None] | None = None,
     on_mount: Callable[[object], None] | None = None,
@@ -35,9 +37,13 @@ def Window(
 
     Set ``center=True`` to center the window on presentation. Changing it
     from false to true centers an existing window again.
+    ``min_width`` and ``min_height`` constrain the content size. Set either
+    to zero to clear the corresponding authored limit.
     """
     call_native(UIElement)(kind=WINDOW_KIND, props={
         "title": title,
+        "min_width": max(0, min_width) if min_width is not MISSING else MISSING,
+        "min_height": max(0, min_height) if min_height is not MISSING else MISSING,
         "width": width,
         "height": height,
         "center": center,
