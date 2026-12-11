@@ -42,13 +42,16 @@ classification, including passed authored components. Generated native
 `with` containers use their own native admission path. A backend's
 application-root entry point still owns application-root admission.
 
-The caller's body produces a separate sequence of contributions. Each
-contribution carries its existing slot identity, key path, and effective
-selector request. Use the runtime's existing rules to obtain those
-selectors, including nested mount directives. Preserve the caller's
-authored context and state ownership when placing a contribution under a
-different native host. Multiple calls to the same component get separate
-invocation identities and public mount surfaces.
+The caller's body produces a separate sequence of contributions. Walk each
+logical component and structural scope to its emitted native roots,
+carrying the effective selector through nested mount directives. A
+component call can contribute several native roots with different selectors.
+Give each native root its own placement record with its existing slot
+identity, key path, originating caller sequence, and effective request.
+Stop at the native boundary so the root's native children stay in its own
+layout. Preserve the caller's authored context and logical state ownership
+when its outputs land on different hosts. Multiple calls to the same
+component get separate invocation identities and public mount surfaces.
 
 Preserve the distinction the runtimes already use to assemble a single
 authored root. Transactional Mode distinguishes helper children from the
@@ -62,7 +65,8 @@ The shared input is an ordered view of roots, advertisements, and caller
 contributions keyed by stable runtime identities. Transactional Mode can
 build it from candidate slot state and Direct Mode from staged emissions
 plus retained fiber information. Its output is a placement for each
-contribution and the resulting ordered attachments of the affected hosts.
+native contribution and the resulting ordered attachments of the affected
+hosts.
 The resolved output should be reusable at apply time so validation and
 application agree on the selected attachment.
 
@@ -272,18 +276,29 @@ Keep pending work outside the group on the existing path and retain the
 normal ordering of effect delivery after native updates.
 
 Match surviving caller fibers by their original slot identity and key
-path before retiring their previous hosts. When the caller body runs again,
-look up its existing fibers through the invocation's logical slot index
-across all destinations instead of using one old native root as the lookup
-owner. Use the existing body-adoption behavior as a starting point and
-verify moves between two already-mounted hosts as well as moves away from
-a replaced host. Claim the moved fiber before retiring the source host so
-it has one logical owner and one native placement. A backend can reuse a
-native widget when its parent rules allow it or recreate its native
-representation while retaining the Pyrolyze child's state, subscriptions,
-and effects. Apply the accepted placements through the existing adapter
-operations. In both modes, verify that the adapter's detach/attach order
-also permits a valid change of attachment kind on a surviving host.
+path. Use the invocation's logical slot index across all destinations.
+The logical component and structural fibers retain one owner even when
+their native emissions span hosts. Their native projection maps each
+emitted native root to its own host and resolved placement. For routed
+output, treat that projection as the source of affected native hosts
+instead of using a single `parent_native` on the component or group.
+Maintain the actual native parent on each emitted root. The logical
+component continues to own its hooks, providers, effects, and dirty state
+once.
+
+Apply the existing body-adoption idea per native emission. Claim a
+surviving output before detaching it or retiring its old host. A backend
+can reuse or recreate that output's native subtree as its parent rules
+allow. Other outputs of the same caller can stay under their existing
+hosts. An independent rerender of the caller prepares the placement
+changes for all its affected outputs together. When the caller is
+removed, detach all its native outputs and run its logical cleanup once.
+When only a host changes, retire or recreate the affected native
+subtree under the existing adapter lifecycle. A rejected candidate
+retains the accepted caller emissions, projection, and logical state.
+Verify moves between two existing hosts and away from a replaced host,
+including the adapter's detach/attach order for valid changes on a
+surviving host.
 
 ## Grip theming
 
@@ -351,6 +366,13 @@ choices are made.
    direct key and a forward. Check that the inner pair precedes the outer
    pair at initial mount and after either caller rerenders independently,
    with each pair in its own emission order and child identities intact.
+   Use one stateful caller component with separately selected label and
+   button outputs. Move the button to a different host while the caller
+   is clean, then rerender the caller so both outputs update. Reject a
+   subsequent invalid move and finally unmount the caller. In both modes
+   check correct placement and updates for both outputs, no move for the
+   unaffected output, and one logical state and effect lifetime with
+   one cleanup.
 3. **Verify native placement and appearance.** Use the [paired-mode
    tests][paired] as a model and observe mounted attachments in both
    modes. Run the Tk geometry conflict and recovery case through its normal
@@ -373,6 +395,9 @@ Update the nearest-native-owner descriptions in the [transform model][model]
 and the [comprehensive backend guide][shape] with the same distinction.
 Their neighboring selector rules also need to cover plain children using
 an exposed default and rejection when a matching forward loses its target.
+In the [layout walkthrough][layout], identify the existing example as
+native-local and show authored exposure, typed mount keys, and the exposed
+default for ordinary caller children.
 
 [requirements]: AuthoredContainerMountRequirements.md
 [checkpoint]: AuthoredContainerMountRequirements-ReviewCheckpoint.md
@@ -385,3 +410,4 @@ an exposed default and rejection when a matching forward loses its target.
 [mount-reference]: ../docs/user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount
 [model]: ../docs/design/Pyrolyze_Transform_And_Structural_Model.md
 [shape]: ../docs/contributor/Comprehensive_Backend_And_Shape_Visualization.md
+[layout]: ../docs/guide/layout-and-mount-points.md#your-own-layout-component-with-named-places
