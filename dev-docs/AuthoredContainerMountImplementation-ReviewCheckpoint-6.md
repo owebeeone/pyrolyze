@@ -108,3 +108,5 @@ an added menu, outside the deferred property-only advertisement case.
 A correction should retain information about which host and roles
 failed during final validation, revalidate independent changes against
 accepted placements and keep competing additions together.
+
+The [round 7 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-7.md) records the next operator-authorized review.
