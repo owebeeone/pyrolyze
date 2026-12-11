@@ -164,6 +164,11 @@ the corresponding accepted routes and remove them when their owners retire.
 
 ### Candidate membership
 
+The [placement recovery amendment](AuthoredContainerMountRecoveryDesign.md)
+details how both modes determine dependent placements, account for covered
+updates and verify performance. Its review is separate from the original
+design acceptance.
+
 Start with the revisions already pending for one render root when
 preparation begins. For work that can change authored routes or
 attachments, collect pending emissions that can affect the same lookup
