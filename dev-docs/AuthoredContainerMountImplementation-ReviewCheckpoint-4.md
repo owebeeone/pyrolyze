@@ -2,6 +2,8 @@
 
 **Status. NO-GO on the round 4 revisions. Both reviewers blocked implementation acceptance. The reviewed commits and the evidence remain local.**
 
+The [round 5 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-5.md) records the next independent review.
+
 The user authorized this review after the [round 3 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-3.md). The [continuation plan](AuthoredContainerMountImplementation-RemPlan-3.md) focused on the five remaining cases in Pyrolyze core. Qt, Tk, and Grip supplied reference implementations and verification.
 
 | Repository | Reviewed revision |
