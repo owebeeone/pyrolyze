@@ -34,6 +34,13 @@ AUTHORED_MOUNT_ROOT_LIMIT = AppContextKey[int | None](
     factory=lambda _host: None,
 )
 
+# A native host provides this after a successful initial mount. Its presence
+# permits an empty application root, and Direct calls it after releasing one.
+ON_APPLICATION_ROOT_EMPTIED = AppContextKey[Callable[[], None] | None](
+    debug_name="on_application_root_emptied",
+    factory=lambda _host: None,
+)
+
 
 class AuthoredMountError(ValueError):
     """An authored invocation could not place its contributions."""

@@ -51,6 +51,9 @@ def use_state(
 
     def build_setter() -> Callable[[T | Callable[[T], T]], None]:
         def setter(next_value: T | Callable[[T], T]) -> None:
+            defer = getattr(__pyrolyze_ctx, "_defer_state_change", None)
+            if defer is not None and defer(lambda: setter(next_value)):
+                return
             current = cast(T, __pyrolyze_ctx.get_local(value_key, initial))
             resolved = next_value(current) if callable(next_value) else next_value
             if values_changed(current, resolved):

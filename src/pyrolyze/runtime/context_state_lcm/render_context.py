@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from threading import get_ident
 from typing import Any, Callable
 
 from .lifecycle_adapter import TransactionManager
-from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE, seal_exposed_mounts
+from pyrolyze.api import UIElement
+from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE, AuthoredMountError, seal_exposed_mounts
+from pyrolyze.runtime.render_state import hold_render_state
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
-from .container_slot_context import ContainerSlotContextStateMgr
+from .container_slot_context import ContainerSlotContextStateMgr, enclosing_native_host
 from .component_call_slot_context import ComponentCallSlotContextStateMgr
 from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
@@ -310,6 +313,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 boundary = scheduler.pop_next()
                 if boundary is None:
                     break
+                covered = list(scheduler.take_covered(boundary))
                 if not boundary._is_installed_boundary():
                     continue
                 revision = boundary._requested_revision
@@ -321,17 +325,36 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     continue
                 group = [(boundary, revision)]
                 shared_host = False
-                if completion.authored_invocations_seen:
+                engine = (
+                    self.get_app_context(AUTHORED_MOUNT_ENGINE)
+                    if self.has_app_context(AUTHORED_MOUNT_ENGINE)
+                    else None
+                )
+                if engine is not None:
                     scopes, host = boundary._authored_mount_scopes()
-                    shared_host = host is not None and self._host_has_authored_roots(host)
-                    if scopes or shared_host:
+                    shared_host = (
+                        completion.authored_invocations_seen
+                        and host is not None
+                        and self._host_has_authored_roots(host)
+                    )
+                    can_share_host = shared_host or (
+                        host is not None and any(
+                            isinstance(element, UIElement)
+                            and engine._has_shared_attachment_constraints(element.kind)
+                            for element in host.current.ui_state
+                        )
+                    )
+                    if scopes or can_share_host:
                         for pending in scheduler.queue:
                             if id(pending) in failed_revisions or not pending._is_installed_boundary():
                                 continue
                             pending_scopes, pending_host = pending._authored_mount_scopes()
-                            if scopes & pending_scopes or (shared_host and host is pending_host):
+                            shares_host = can_share_host and host is pending_host
+                            if scopes & pending_scopes or shares_host:
                                 group.append((pending, pending._requested_revision))
+                                covered.extend(scheduler.take_covered(pending))
                                 scheduler.remove(pending)
+                                shared_host = shared_host or shares_host
                 previous = completion.last
                 try:
                     # A boundary that raises is not re-queued at the same
@@ -341,9 +364,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     if len(group) == 1 and not shared_host:
                         boundary._run_boundary()
                     else:
-                        with completion.attempt_scope():
+                        with hold_render_state(scheduler_root), completion.attempt_scope():
                             if shared_host:
-                                completion.note_authored_mount_plan("shared native host", ())
+                                completion.note_authored_mount_plan("shared native host", (), host)
                             for participant, _ in group:
                                 if participant._is_installed_boundary():
                                     participant._run_boundary()
@@ -363,6 +386,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     failures.append(error)
                     for participant, attempted_revision in group:
                         failed_revisions[id(participant)] = (participant, attempted_revision)
+                    if (
+                        isinstance(error, AuthoredMountError)
+                        and finished.published is False
+                        and completion.authored_hosts
+                        and id(None) not in completion.authored_hosts
+                    ):
+                        self._requeue_independent_hosts(covered, completion.authored_hosts, scheduler)
                     published |= finished.published
                 else:
                     finished = completion.last
@@ -393,6 +423,27 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 queued=tuple(boundary._debug_boundary_id() for boundary in scheduler_root._scheduler.queue),
             )
         return None
+
+    @staticmethod
+    def _requeue_independent_hosts(
+        covered: list[RenderContextStateMgr],
+        affected: dict[int, ContextBaseStateMgr | None],
+        scheduler: _InvalidationScheduler,
+    ) -> None:
+        def containing_hosts(host: ContextBaseStateMgr | None) -> Iterator[int]:
+            while host is not None:
+                yield id(host)
+                host = enclosing_native_host(host)
+
+        enclosing_affected = {identity for host in affected.values() for identity in containing_hosts(host)}
+        for boundary in covered:
+            if not boundary._is_installed_boundary() or not boundary._invoke_dirty:
+                continue
+            host = enclosing_native_host(boundary)
+            if host is not None and id(host) not in enclosing_affected and all(
+                identity not in affected for identity in containing_hosts(host)
+            ):
+                scheduler.request(boundary)
 
 
 

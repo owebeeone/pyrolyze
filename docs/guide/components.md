@@ -316,9 +316,9 @@ This shows two group boxes: "About" with the label "Written by AL", and
 
 ### Your own `with` containers
 
-You can also use your own component with `with`, just like a built-in widget,
-when its body makes exactly **one** widget. That widget becomes the container,
-and everything inside the `with` block goes into it:
+You can use your own component with `with`. In this single-widget example,
+the widget becomes the container and receives everything inside the
+`with` block.
 
 ```python
 #@pyrolyze

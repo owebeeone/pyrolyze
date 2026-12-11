@@ -1424,6 +1424,17 @@ class MountableEngine:
     ) -> None:
         """Check backend-wide attachment constraints using candidate data only."""
 
+    def _has_shared_attachment_constraints(self, kind: str) -> bool:
+        """Whether one boundary can change the validity of a sibling attachment."""
+        spec = self._spec_for(kind)
+        return (
+            type(self)._validate_planned_host is not MountableEngine._validate_planned_host
+            or any(
+                point.min_children or point.max_children is not None
+                for point in spec.mount_points.values()
+            )
+        )
+
     def _build_natural_mount_inputs(
         self,
         children: tuple[EmittedNode, ...],

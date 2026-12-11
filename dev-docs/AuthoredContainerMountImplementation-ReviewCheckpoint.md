@@ -18,11 +18,44 @@ commits and review record are local. The push was contingent on approval.
 | 1 | [NO-GO](AuthoredContainerMountImplementation-ReviewCode.md) | [NO-GO](AuthoredContainerMountImplementation-ReviewState.md) | [First remediation](AuthoredContainerMountImplementation-RemPlan.md) |
 | 2 | [NO-GO](AuthoredContainerMountImplementation-ReviewCode-2.md) | [NO-GO](AuthoredContainerMountImplementation-ReviewState-2.md) | Stopped at the architectural limit |
 
+## Window lifetime decision
+
+The operator clarified that a render may temporarily emit no windows
+while the application keeps processing events. A later state update can
+open a window again. For an already mounted application, the operator
+approved an explicit opt-in to zero or one top-level UI elements. Qt and
+Tk expose it as `mount_root(..., allow_empty_root=True)`, off by default.
+On a one-to-zero update, the removed window runs its normal teardown and
+the app's render context and state stay alive while its event loop is
+running. The application chooses whether closing its last window ends
+the loop. If it keeps running and a later update emits one element
+again, the host mounts it in the same app. Initial mount with zero
+elements is outside this decision.
+
+The supported route on Qt and Tk is to retain `WindowRoot` and conditionally
+emit its `Window` children. A native event loop probe observed one window,
+zero windows, then one window again in both runtime modes on both
+backends. The same setter worked across the transition. The Qt probe
+disabled quitting on last-window close with
+`setQuitOnLastWindowClosed(False)`. Tk used the host's existing hidden root.
+
 ## Open blockers
 
-- **Application-root admission (State P1-2).** Omitting the last authored
-  application root bypasses preflight. Transactional can publish an empty
-  tree and run cleanup. Direct can retire the live root.
+- **Application-root lifetime (State P1-2).** On a one-to-zero update,
+  Direct retires the host. Transactional publishes the empty tree and
+  runs cleanup before reconciliation rejects it. A Qt probe reproduced
+  both outcomes on the baseline and the reviewed revision. The local
+  opt-in accepts an empty update after a successful initial mount. Native
+  timer tests exercise one-to-zero-to-one without a persistent
+  `WindowRoot` in both modes on Qt and Tk. They verify one window
+  teardown, retained app state, and reopening with the original state
+  setter. They also verify that the default rejects an empty update and
+  the opt-in still rejects an empty initial mount. The updated Qt and Tk
+  hosts work with the previous core checkout in both modes when the flag
+  is omitted and diagnose the unsupported opt-in. A native Qt probe
+  also confirmed that an opted-in app can still use quit-on-last-window
+  behavior. Full source suites passed 1,603 core, 481 Qt, and 79 Tk tests.
+  The four Grip theme demo cases passed. Independent closure is pending.
 - **Enclosing native attachment (Code P1-2).** A single Direct update that
   introduces authored output under an existing native parent can reach
   native capacity checks after reconciliation has begun. The valid
@@ -40,11 +73,37 @@ commits and review record are local. The push was contingent on approval.
 - **Older host fallback (State P2-6, Code P2-5).** An ordinary wrapper can
   hide the planning requirement until Direct has already written a
   native property. Both reviewers reproduced the same boundary failure.
-- **Empty mount directives (Code P2-6).** Transactional rejects an empty
-  mount directive between legitimate roots. Direct accepts the same layout.
+  An isolated probe confirmed that preparing ordinary wrappers early
+  blocks the partial write, but it also failed three existing Direct
+  tests that require ordinary child errors to leave other work eligible.
+  The local correction distinguishes missing planning from ordinary
+  child errors and reuses each prepared render. The original wrapped
+  case and first-time invocation pass with no native writes under the
+  fake engine and with the original title and label intact on Qt.
+  Existing child-error isolation and retry tests pass.
+  A separate probe reproduced the partial write when an unchanged
+  wrapper's child discovered the unsupported placement after a context
+  provider scheduled it separately. The local correction prepares
+  affected subscribers with the enclosing update, including subscribers
+  in retained subtrees. It reuses their prepared output on acceptance.
+  The paired regression and a Qt native probe verify zero native writes
+  or preserved widget identity on rejection, a subsequent valid update,
+  and one Direct render per attempt. The full core suite passed 1,603
+  tests with seven skips, and the Qt and Tk authored-mount suites passed
+  eight and six tests, respectively. Independent closure is pending.
+- **Empty mount directives (Code P2-6).** At the reviewed revision,
+  Transactional rejects an empty mount directive between legitimate
+  roots. Direct accepts the same layout. At the operator's request, the
+  local correction ignores empty directives during authored root
+  collection. The paired regression verifies both the empty case and
+  rejection before native writes when the directive emits a root.
+  The full core suite passed 1,597 tests with seven skips. The Qt and
+  Tk authored-mount suites passed eight and six tests, respectively.
+  Independent closure is pending.
 
-The reviewers classified the first three items as distinct new
-architectural failures. Code treats first use at a previously ordinary
+At the round 2 gate, the reviewers classified the first three items as
+distinct new architectural failures under the policy reviewed at the
+time. Code treats first use at a previously ordinary
 host as a surviving case of the original membership defect. State
 identifies it as new. Counting it once under the previous membership
 finding still reaches the review-loop cap. The reports also file a

@@ -23,6 +23,7 @@ from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
 from ..authored_mounts import AUTHORED_MOUNT_ENGINE
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
+from ..render_state import defer_state_change
 from ..slot_call_semantics import ExternalStoreRef
 from ..slot_call_core import runtime_context_param_name
 from ..slot_kinds import ContextKind
@@ -141,6 +142,9 @@ class SlotRuntimeContext:
 
     def set_local(self, key: str, value: object) -> None:
         self.slot._runtime_locals[key] = value
+
+    def _defer_state_change(self, apply: Callable[[], None]) -> bool:
+        return defer_state_change(lambda: self.slot.root_context._scheduler_root, apply)
 
     def invalidate(self) -> None:
         self.slot._mark_binding_dirty()
@@ -713,6 +717,7 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
 class _PendingBoundaries:
     entries: OrderedDict[int, tuple[Any, tuple[int, ...]]] = field(default_factory=OrderedDict)
     ancestor_counts: dict[int, int] = field(default_factory=dict)
+    covered: dict[int, dict[int, Any]] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return bool(self.entries)
@@ -720,7 +725,7 @@ class _PendingBoundaries:
     def __iter__(self) -> Iterator[Any]:
         return (boundary for boundary, _ in self.entries.values())
 
-    def add(self, boundary: Any) -> None:
+    def add(self, boundary: Any, *, remember_covered: bool = False) -> None:
         key = id(boundary)
         if key in self.entries:
             return
@@ -731,6 +736,8 @@ class _PendingBoundaries:
             parent = owner._render_context_state_mgr
             parent_id = id(parent)
             if parent_id in self.entries:
+                if remember_covered:
+                    self._cover(parent_id, boundary)
                 return
             parents.append(parent_id)
             owner = parent._owner_slot_state_mgr
@@ -738,6 +745,8 @@ class _PendingBoundaries:
         if key in self.ancestor_counts:
             for queued, ancestors in tuple(self.entries.values()):
                 if key in ancestors:
+                    if remember_covered:
+                        self._cover(key, queued)
                     self.discard(queued)
         self.entries[key] = (boundary, tuple(parents))
         for parent_id in parents:
@@ -747,6 +756,15 @@ class _PendingBoundaries:
         entry = self.entries.pop(id(boundary), None)
         if entry is not None:
             self._remove_ancestors(entry[1])
+        self.covered.pop(id(boundary), None)
+
+    def _cover(self, owner_id: int, boundary: Any) -> None:
+        covered = self.covered.setdefault(owner_id, {})
+        covered[id(boundary)] = boundary
+        covered.update(self.covered.pop(id(boundary), {}))
+
+    def take_covered(self, boundary: Any) -> tuple[Any, ...]:
+        return tuple(self.covered.pop(id(boundary), {}).values())
 
     def pop_next(self) -> Any | None:
         if not self.entries:
@@ -769,6 +787,7 @@ class _InvalidationScheduler:
     _queue: _PendingBoundaries = field(default_factory=_PendingBoundaries)
     _deferred: _PendingBoundaries = field(default_factory=_PendingBoundaries)
     active: list[Any] = field(default_factory=list)
+    remember_covered: bool = False
 
     @property
     def queue(self) -> list[Any]:
@@ -780,9 +799,9 @@ class _InvalidationScheduler:
 
     def request(self, boundary: Any) -> None:
         if self._is_blocked_by_active(boundary):
-            self._deferred.add(boundary)
+            self._deferred.add(boundary, remember_covered=self.remember_covered)
             return
-        self._queue.add(boundary)
+        self._queue.add(boundary, remember_covered=self.remember_covered)
 
     def enter_active(self, boundary: Any) -> None:
         self.active.append(boundary)
@@ -797,6 +816,9 @@ class _InvalidationScheduler:
     def pop_next(self) -> Any | None:
         return self._queue.pop_next()
 
+    def take_covered(self, boundary: Any) -> tuple[Any, ...]:
+        return self._queue.take_covered(boundary)
+
     def has_pending_work(self) -> bool:
         return bool(self._queue or self._deferred)
 
@@ -809,8 +831,11 @@ class _InvalidationScheduler:
         if self._deferred:
             for boundary in tuple(self._deferred):
                 if not self._is_blocked_by_active(boundary):
+                    covered = self._deferred.take_covered(boundary)
                     self._deferred.discard(boundary)
-                    self._queue.add(boundary)
+                    self._queue.add(boundary, remember_covered=self.remember_covered)
+                    for other in covered:
+                        self.request(other)
 
     def _is_blocked_by_active(self, boundary: Any) -> bool:
         return any(active._is_ancestor_boundary_of(boundary) for active in self.active)

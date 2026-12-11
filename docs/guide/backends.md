@@ -310,6 +310,19 @@ returns. For example, in the Tk `main()` above:
 The first render is finished when `mount_root` returns, so `root.widget` is
 ready to use straight away.
 
+### Allowing a running app to render no window
+
+On Qt and Tk, pass `allow_empty_root=True` to `mount_root` to let a running
+app temporarily emit no top-level UI element. The initial render still needs
+one root. On an empty update, the window unmounts and `root.widget` becomes
+`None`. The application keeps its render state and can mount a new window
+on a later update while the event loop is running.
+
+The flag defaults to `False`. Qt's quit-on-last-window policy still applies.
+If a Qt app should reopen a window after the last one closes, configure its
+`QApplication` with `setQuitOnLastWindowClosed(False)`. Tk keeps its
+application window withdrawn during the empty interval.
+
 ## Closing cleanly
 
 Always pair `mount_root` with `root.close()` in a `finally` block, as in the

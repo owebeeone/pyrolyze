@@ -26,6 +26,7 @@ from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementR
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AUTHORED_MOUNT_ROOT_LIMIT,
+    ON_APPLICATION_ROOT_EMPTIED,
     route_error,
     validate_attachments,
 )
@@ -307,6 +308,7 @@ class _RenderCompletion:
         default_factory=dict, init=False
     )
     _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
+    authored_hosts: dict[int, ContextBaseStateMgr | None] = field(default_factory=dict, init=False)
     authored_invocations_seen: bool = field(default=False, init=False)
     _projecting_authored: ContextBaseStateMgr | None = field(default=None, init=False)
     _snapshots: _CompletionSnapshots = field(
@@ -444,6 +446,7 @@ class _RenderCompletion:
         self._completion_requested = False
         self._publication_ready = False
         self._authored_mount_plans.clear()
+        self.authored_hosts.clear()
         try:
             tracker.begin()
         except BaseException as error:
@@ -1118,6 +1121,7 @@ class _RenderCompletion:
 
     def defer_authored_projection(self, context: ContextBaseStateMgr) -> bool:
         self.authored_invocations_seen = True
+        self.root._scheduler.remember_covered = True
         if context is self._projecting_authored:
             return False
         self._authored_projections[id(context)] = context
@@ -1660,16 +1664,23 @@ class _RenderCompletion:
             raise preparation_error
 
     def note_authored_mount_plan(
-        self, name: str, requests: tuple[tuple[SlotSelector, ...] | None, ...]
+        self, name: str, requests: tuple[tuple[SlotSelector, ...] | None, ...],
+        host: ContextBaseStateMgr | None,
     ) -> None:
         self._authored_mount_plans[name] = self._authored_mount_plans.get(name, ()) + requests
+        self.authored_hosts[id(host)] = host
 
     def _validate_authored_mount_plan(self) -> None:
         engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
         limit = self.root.get_app_context(AUTHORED_MOUNT_ROOT_LIMIT)
         elements = self.root.ui_state
         try:
-            if limit is not None and len(elements) != limit:
+            allows_empty = (
+                not elements
+                and self.root.has_app_context(ON_APPLICATION_ROOT_EMPTIED)
+                and self.root.get_app_context(ON_APPLICATION_ROOT_EMPTIED) is not None
+            )
+            if limit is not None and len(elements) != limit and not allows_empty:
                 raise ValueError(f"application host requires {limit} root widget; received {len(elements)}")
             for element in elements:
                 if isinstance(element, UIElement):

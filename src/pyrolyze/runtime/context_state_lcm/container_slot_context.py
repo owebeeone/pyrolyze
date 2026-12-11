@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from pyrolyze.api import UIElement
+from pyrolyze.api import MountDirective, UIElement
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AuthoredMountError,
@@ -83,7 +83,7 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             if self._is_helper_child(child_slot_id)
         ]
 
-    def helper_roots(self) -> tuple[UIElement, ...]:
+    def helper_roots(self, *, ignore_empty_mounts: bool = False) -> tuple[UIElement, ...]:
         """Eligible native roots emitted by the helper body.
 
         The root is emitted by the helper itself or comes from one nested
@@ -99,6 +99,8 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             )
         else:
             elements = self.own_ui_state + self.child_ui(helper_children)
+        if ignore_empty_mounts:
+            elements = tuple(node for node in elements if not _is_empty_mount_directive(node))
         if not elements or not all(isinstance(node, UIElement) for node in elements) or not all(
             _yields_root_directly(child) for child in helper_children
         ):
@@ -119,7 +121,7 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         plan = self._authored_invocation and self.has_app_context(AUTHORED_MOUNT_ENGINE)
         if plan and _require_completion(self).defer_authored_projection(self):
             return self.current.ui_state
-        roots = self.helper_roots() if plan else (self.helper_root(),)
+        roots = self.helper_roots(ignore_empty_mounts=True) if plan else (self.helper_root(),)
         if self._authored_invocation and not plan and any(
             not entry.helper_output for entry in self.own_ui_entries_state
         ):
@@ -142,7 +144,9 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             requests = requested_mounts(body_elements)
             def note_plan() -> None:
                 self._used_authored_mount_plan = True
-                completion.note_authored_mount_plan(self._authored_component_name, requests)
+                completion.note_authored_mount_plan(
+                    self._authored_component_name, requests, enclosing_native_host(self),
+                )
 
             try:
                 return place_authored_children(
@@ -175,9 +179,30 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         )
 
 
+def enclosing_native_host(context: Any) -> ContainerSlotContextStateMgr | None:
+    """Return the nearest enclosing native container slot in the render graph."""
+    state = context
+    while state is not None:
+        parent = getattr(state, "_parent_state_mgr", None)
+        state = parent if parent is not None else getattr(state, "_owner_slot_state_mgr", None)
+        if (
+            isinstance(state, ContainerSlotContextStateMgr)
+            and state.current._committed_native_root
+            and not state.current._authored_invocation
+        ):
+            return state
+    return None
+
+
+def _is_empty_mount_directive(node: object) -> bool:
+    return isinstance(node, MountDirective) and all(
+        _is_empty_mount_directive(child) for child in node.children
+    )
+
+
 def _yields_root_directly(child: Any) -> bool:
     """Whether ``child``'s UI, if any, is emitted directly or by component calls."""
-    if not ContextBaseStateMgr.child_ui((child,)):
+    if all(_is_empty_mount_directive(node) for node in ContextBaseStateMgr.child_ui((child,))):
         return True
     if isinstance(child, ContainerSlotContextStateMgr):
         return True

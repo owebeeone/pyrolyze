@@ -261,7 +261,8 @@ def test_child_body_error_keeps_child_and_renders_later_siblings() -> None:
         """
         ns = load('''
         @pyrolyze
-        def maybe_boom(n):
+        def maybe_boom(n, ctrl):
+            ctrl["body_runs"].append(n)
             if n == 1:
                 raise RuntimeError("child body fails at n=1")
             CBox(text=f"child:{n}")
@@ -273,12 +274,12 @@ def test_child_body_error_keeps_child_and_renders_later_siblings() -> None:
             with CBox(text=f"P:{n}"):
                 if n >= 1:
                     CBox(text=f"new:{n}")
-                maybe_boom(n)
+                maybe_boom(n, ctrl)
                 CBox(text=f"tail:{n}")
         ''')
         engine, created = tracked_engine()
         ctx = DirectRenderContext(engine=engine)
-        ctrl = {}
+        ctrl = {"body_runs": []}
         root = ctx.mount(ns["app"], ctrl).mountable
         assert texts(root) == ["child:0", "tail:0"]
         ctrl["set_n"](1)
@@ -290,6 +291,7 @@ def test_child_body_error_keeps_child_and_renders_later_siblings() -> None:
         ctrl["set_n"](2)
         ctx.run_pending_invalidations()
         assert texts(root) == ["new:2", "child:2", "tail:2"]
+        assert ctrl["body_runs"] == [0, 1, 2]
         ctx.unmount()
         assert live_widgets(created) == []
         assert not engine._event_nodes
