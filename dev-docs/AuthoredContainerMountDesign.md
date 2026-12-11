@@ -50,6 +50,14 @@ authored context and state ownership when placing a contribution under a
 different native host. Multiple calls to the same component get separate
 invocation identities and public mount surfaces.
 
+Preserve the distinction the runtimes already use to assemble a single
+authored root. Transactional Mode distinguishes helper children from the
+caller body by their helper-scope slot provenance. Direct Mode collects
+`slot_children` separately from the emissions of the invoked component.
+Capture that origin before either path combines helper and caller output.
+Native placement can then change without changing an emission's authored
+owner or the caller sequence it came from.
+
 The shared input is an ordered view of roots, advertisements, and caller
 contributions keyed by stable runtime identities. Transactional Mode can
 build it from candidate slot state and Direct Mode from staged emissions
@@ -64,13 +72,28 @@ Use the existing slotted `advertise_mount` entry point with the accepted
 `expose` option. Omitting it has the same behavior as `expose=False` and
 keeps the declaration native-local. Extend the request and retained
 metadata to carry exposure and ownership. In a native container, record the
-declaration's native host and insertion anchor. The enclosing authored
-invocation publishes that declaration to its callers when exposure is
-enabled. In the caller body of a nested authored `with` invocation, an
-exposed forwarding declaration records that specific nested invocation and
-its public mount selector. The declaration itself provides a name on the
-outer invocation. It resolves to the final native anchor through the
-forwarding chain. For example, the outer component can forward one
+declaration's native host and insertion anchor. Today's native resolver
+collects mount advertisements from the parent's inputs and stops at each
+native child. The child widget's own advertisements are considered when
+its children are attached. Keep that discovery rule for native-local
+advertisements.
+
+Build an authored invocation's public mount surface before placing any
+incoming caller contribution. A public declaration is eligible only if
+it belongs to the invocation's own layout by source provenance. An
+advertisement inside an incoming frame stays with that frame and its
+authored scope. Neither the frame's presence in a `with` body nor its
+eventual native parent adds its advertisement to the recipient's public
+surface. Use the separate helper and caller emissions above, including
+for retained emissions when only the caller changes. The native-local
+selector and advertisement path remains available to the legacy sole
+root with its original host boundary.
+
+When the outer component's own layout invokes a nested `with` component,
+it can declare a forward in the body of that call. The forward belongs
+to the outer component, identifies the selected nested invocation and
+public mount key, and resolves through that invocation to the final
+native anchor. For example, the outer component can forward one header
 invocation's `actions` mount as `header_actions`.
 
 ```python
@@ -104,11 +127,18 @@ For each contribution, resolve its route in this order.
    attachment for each child under it. A named-only caller can use the
    invocation without requesting any default.
 3. Translate the selected route to the effective native host and attachment.
-   Contributions arriving at one anchor retain caller order, including
-   contributions from different aliases. Distinct anchors retain their
-   authored order around the host's own children. Group by resolved native
-   attachment and its keyed parameters for capacity checks. This lets
-   separate anchors share one attachment while preserving insertion order.
+   Each caller body retains its emission order at a shared anchor, including
+   contributions it sends there through different aliases. Merge those
+   ordered bodies using the authored invocation path to the anchor. Keep
+   the layout's native-local inputs in their existing order, then merge
+   caller bodies from the nearest invocation outward along that path.
+   This preserves today's nested ordering, where each inner caller's body
+   precedes the body appended by its outer caller. Derive that order from
+   the originating caller rather than the number of forwarding hops or the
+   order in which runtimes prepare dirty or retained contributions.
+   Distinct anchors retain their authored order around the host's own
+   children. Group by resolved native attachment and its keyed parameters
+   for capacity checks.
 
 Retain provenance through the sole-root fallback so it can see the root's
 native-local advertisements while keeping nested public names private
@@ -310,6 +340,17 @@ choices are made.
    turn a sibling leaf into a second default-capable root while leaving
    the caller clean. The update must reject the resulting ambiguity
    before any placement changes, and the prior layout must recover.
+   Verify ownership in both modes with a panel that exposes only `body`.
+   A caller switches its frame from `body` to `actions` while that frame,
+   or a second caller-supplied frame, exposes `actions` in its own scope.
+   Both cases must reject before publication or native writes and keep
+   the accepted placement and caller state. Then expose `actions` from
+   the panel's own layout and verify that the same frame can move there.
+   As a positive forwarding case, let the panel's layout and its outside
+   caller both supply two children to the same header anchor through a
+   direct key and a forward. Check that the inner pair precedes the outer
+   pair at initial mount and after either caller rerenders independently,
+   with each pair in its own emission order and child identities intact.
 3. **Verify native placement and appearance.** Use the [paired-mode
    tests][paired] as a model and observe mounted attachments in both
    modes. Run the Tk geometry conflict and recovery case through its normal
@@ -330,6 +371,8 @@ the [mount reference][mount-reference] to describe authored exposure and
 typed forwarding alongside native-local advertisements.
 Update the nearest-native-owner descriptions in the [transform model][model]
 and the [comprehensive backend guide][shape] with the same distinction.
+Their neighboring selector rules also need to cover plain children using
+an exposed default and rejection when a matching forward loses its target.
 
 [requirements]: AuthoredContainerMountRequirements.md
 [checkpoint]: AuthoredContainerMountRequirements-ReviewCheckpoint.md
