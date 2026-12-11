@@ -212,6 +212,32 @@ metadata:
 That is why the backend libraries expose both public component callables and
 `mounts.*` selector artifacts.
 
+## Application and Owned Windows
+
+Qt, AppKit, and Tk support `WindowRoot`, `Window`, and `child_windows` from
+`pyrolyze.windows`. Pass a component that emits `WindowRoot` to the backend's
+usual `mount_root` function. Use sibling `Window` calls inside it for independent
+top-level windows. An `if` can add or remove a window, and a keyed loop can
+associate windows with stable application IDs. A component with just one window
+can emit `Window` as its root.
+
+Use `Window("File Compare", center=True)` to center the window when it opens.
+Changing `center` from false to true centers the existing window again.
+Subsequent renders with the same value leave its position alone.
+
+A `Window` accepts one content widget through its default mount. Use
+`with mount(child_windows):` inside a window to attach owned windows that have
+their own frames. Removing the owning window also removes the owned subtree.
+
+Supply `on_close_requested=lambda: set_close_pending(True)` to keep the window
+open while the application decides what to do. The action can update local
+state or write to a GRIP value. For example, a true `close_pending` can render
+an owned confirmation window. Cancel clears `close_pending`. Confirm removes
+the original window from the authored tree. Omitting `on_close_requested`
+lets the toolkit close the window immediately. Tk withdraws the window and keeps
+its widgets alive until PyRolyze removes it. The Tk application root can remain
+active with zero visible windows.
+
 ## Current scope
 
 - explicit `mount(...)` is part of the supported authored source surface
