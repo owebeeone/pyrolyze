@@ -23,6 +23,8 @@ Preserves all Revision 5/6 safety & semantic guarantees:
 
 from __future__ import annotations
 
+from collections.abc import Generator, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 import inspect
 from threading import get_ident
@@ -32,6 +34,10 @@ from pyrolyze.api import (
     MISSING,
     _PYROLYZE_INTRINSIC_CAST,
     ComponentMetadata,
+    EmittedNode,
+    MountDirective,
+    MountKeySelector,
+    MountSelector,
     PyrolyzeMountAdvertisement,
     PyrolyzeMountAdvertisementRequest,
     SlotSelector,
@@ -42,6 +48,21 @@ from pyrolyze.api import (
 )
 from pyrolyze.backends.lazy_library import DirectWidgetDescriptor
 from pyrolyze.backends.mountable_engine import MountableEngine, MountedMountableNode
+from pyrolyze.runtime.authored_mounts import (
+    AUTHORED_MOUNT_ENGINE,
+    AuthoredMountError,
+    asks_for_default,
+    default_root_index,
+    fallback_selectors,
+    is_forward_declaration,
+    mount_anchor,
+    native_selector,
+    resolve_forward,
+    route_error,
+    select_public_mount,
+    validate_attachments,
+    validate_public_mounts,
+)
 from pyrolyze.runtime._equality import values_changed, values_equal
 from pyrolyze.runtime.app_context import AppContextKey, AppContextStore
 from pyrolyze.runtime.context import (
@@ -63,6 +84,7 @@ _CTX_PARAM_CACHE_ATTR = "_pyrolyze_direct_ctx_param"
 _CLEAN_DIRTY_CACHE_ATTR = "_pyrolyze_direct_clean_dirty_state"
 _BUILTIN_USE_STATE: Any = None
 _EMPTY_DIRTY_STATE = dirtyof()
+_NO_NATIVE_SYNC_DEFERRAL = nullcontext()
 # Key, inside each slot-locals map, of the token naming the slot instance that
 # owns the map. Copies made for later renders of the same instance keep it; a
 # slot retired and later re-created starts a new token.
@@ -259,6 +281,9 @@ class _NativeEmit:
     # Set on an authored container's root when the with-body may still live
     # under a previous root: a new root fiber adopts it from there.
     body_adoption: _BodyAdoption | None = None
+    previous: _NativeFiber | None = None
+    route_owner: _ComponentFiber | None = None
+    relocation: _RoutedMove | None = None
 
 
 @dataclass(slots=True)
@@ -275,6 +300,10 @@ class _ComponentEmit:
     slot_children: list[_EmitItem] | None = None
     # The native fiber that hosted ``slot_children`` before this render.
     body_host: _NativeFiber | None = None
+    prepared_root: _PreparedRoot | None = None
+    route_owner: _ComponentFiber | None = None
+    relocation: _RoutedMove | None = None
+    authored_requests: list[tuple[SlotSelector, ...] | None] | None = None
 
 
 @dataclass(slots=True)
@@ -316,6 +345,22 @@ class _BodyAdoption:
     keys: frozenset[tuple[Any, KeyPath]]
 
 
+@dataclass(slots=True)
+class _PreparedRoot:
+    fiber: _ComponentFiber
+    steps: Generator[list[_EmitItem], None, bool]
+    emitted: list[_EmitItem]
+    roots: list[_NativeEmit] = field(default_factory=list)
+    authored_requests: list[tuple[SlotSelector, ...] | None] | None = None
+
+
+@dataclass(slots=True)
+class _RoutedMove:
+    fiber: _ComponentFiber | _NativeFiber
+    previous_owner: _OwnerFiber
+    detached: bool = False
+
+
 @dataclass(slots=True, eq=False)
 class _NativeFiber:
     slot_id: Any
@@ -331,6 +376,7 @@ class _NativeFiber:
     full_path: tuple[Any, ...] = ()
     has_value_props: bool = False
     subtree_has_value_props: bool = False
+    route_owner: _ComponentFiber | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -386,6 +432,9 @@ class _ComponentFiber:
     # The caller's with-body when this fiber renders as an authored container,
     # kept so a render of its own (state, store) re-attaches the same body.
     body_children: list[_EmitItem] | None = None
+    route_owner: _ComponentFiber | None = None
+    layout_dependency: _ComponentFiber | None = None
+    uses_authored_routing: bool = False
 
 
 _ChildFiber = _ComponentFiber | _NativeFiber | _GroupFiber | _AdvertFiber
@@ -408,6 +457,7 @@ class _RenderAttemptFrame:
     # body runs go to ``fiber.dirty_slots`` and survive the commit.
     dirty_slots: set[SlotKey] = field(default_factory=set)
     dirty_enclosing_slots: frozenset[Any] = frozenset()
+    has_authored_call: bool = False
     staged_hooks: dict[SlotKey, Any] | None = None
     staged_hook_enclosing: dict[SlotKey, tuple[Any, ...]] | None = None
     staged_slot_locals: dict[SlotKey, dict[str, Any]] | None = None
@@ -914,7 +964,9 @@ class _DirectSlotExpr:
                 key=result.key,
                 selectors=result.selectors,
                 default=result.default,
-                source_slot_id=slot_key,
+                source_slot_id=(id(frame.fiber), slot_key),
+                surface_owner_id=id(frame.fiber),
+                expose=result.expose,
             )
             scope.emit_target.append(
                 _MountAdvertEmit(slot_id=slot_key[0], key_path=scope.key_path, advertisement=advert)
@@ -1068,7 +1120,7 @@ class _DirectScopeCtx:
             raise TypeError(
                 f"call_native factory must return UIElement or None; got {type(result).__name__}"
             )
-        if self.authored_body:
+        if self.authored_body and not self.frame.runtime.app_context_store.has(AUTHORED_MOUNT_ENGINE):
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
         slot_id = ("native_call", call_site_id)
         self.emit_target.append(
@@ -1183,6 +1235,7 @@ class _DirectScopeCtx:
                     existing_grp,
                     self.depth,
                     (*self.enclosing_slots, slot_id),
+                    hosts_body=self.hosts_body,
                 )
             )
 
@@ -1203,13 +1256,12 @@ class _DirectScopeCtx:
             existing_nf: _NativeFiber | None = None
             if self.existing_owner is not None:
                 found = self.existing_owner.child_by_key.get((slot_id, self.key_path))
-                if (
-                    isinstance(found, _NativeFiber)
-                    and not self.frame.runtime.engine.direct_would_remount(
+                if isinstance(found, _NativeFiber):
+                    item.previous = found
+                    if not self.frame.runtime.engine.direct_would_remount(
                         found.mounted, widget_desc.kind, props
-                    )
-                ):
-                    existing_nf = found
+                    ):
+                        existing_nf = found
             return _ScopeWrapperCM(
                 _DirectScopeCtx(
                     self.frame,
@@ -1220,12 +1272,14 @@ class _DirectScopeCtx:
                     existing_nf,
                     self.depth,
                     (*self.enclosing_slots, slot_id),
+                    hosts_body=self.hosts_body,
                 )
             )
 
         # 3. Authored @pyrolyze container component (e.g., CBox calling call_native)
         meta = getattr(callee, "_pyrolyze_meta", None)
         if isinstance(meta, ComponentMetadata):
+            self.frame.has_authored_call = True
             resolved_dirty = _EMPTY_DIRTY_STATE if is_cast else _resolve_call_dirty_state(
                 meta, dirty_state, _pyr_param_names, _pyr_args_dirty, _pyr_kwargs_dirty
             )
@@ -1262,6 +1316,7 @@ class _DirectScopeCtx:
                     existing_child_owner,
                     self.depth,
                     (*self.enclosing_slots, slot_id),
+                    hosts_body=self.frame.runtime.app_context_store.has(AUTHORED_MOUNT_ENGINE),
                     authored_body=True,
                 )
             )
@@ -1326,6 +1381,7 @@ class _DirectScopeCtx:
                 existing_grp,
                 self.depth,
                 (*self.enclosing_slots, slot_id),
+                hosts_body=self.hosts_body,
             )
         )
 
@@ -1386,6 +1442,7 @@ class _DirectScopeCtx:
                     enclosing_slots=(*self.enclosing_slots, slot_id),
                     item_value=item,
                     item_dirty=val_dirty,
+                    hosts_body=self.hosts_body,
                 )
             )
         if frame.staged_keyed_prev_values is None:
@@ -1420,6 +1477,7 @@ class _DirectKeyedIterCtx(_DirectScopeCtx):
         enclosing_slots: tuple[Any, ...],
         item_value: Any,
         item_dirty: bool,
+        hosts_body: bool,
     ) -> None:
         iter_group = _GroupEmit(
             slot_id=loop_slot_id,
@@ -1436,6 +1494,7 @@ class _DirectKeyedIterCtx(_DirectScopeCtx):
             existing_owner,
             depth,
             enclosing_slots,
+            hosts_body=hosts_body,
         )
         self._loop_emit_target = loop_emit_target
         self._loop_slot_id = loop_slot_id
@@ -1456,7 +1515,7 @@ class _DirectKeyedIterCtx(_DirectScopeCtx):
 
     def visit_self_and_dirty(self) -> bool:
         self._skipped_candidate = True
-        if _any_dirty_tree(self._item_dirty) or self.existing_owner is None:
+        if self.hosts_body or _any_dirty_tree(self._item_dirty) or self.existing_owner is None:
             return True
         # Check if any hook/slot directly inside this keyed iteration was invalidated.
         prefix = self.key_path
@@ -1619,6 +1678,7 @@ class DirectRenderContext:
         # their children) that have not fired it yet. Releasing one skips its
         # ``on_unmount``, keeping the two paired per native object.
         self._unfired_nodes: dict[int, MountedMountableNode] = {}
+        self._deferred_native_syncs: dict[_NativeFiber, bool] = {}
 
     @property
     def root_mounted(self) -> MountedMountableNode | None:
@@ -1678,6 +1738,11 @@ class DirectRenderContext:
         if self._closed or self._retired_on_fault or fiber.unmounted:
             return
         fiber.dirty = True
+        boundary = fiber.route_owner or fiber.layout_dependency
+        while boundary is not None:
+            fiber = boundary
+            fiber.dirty = True
+            boundary = fiber.route_owner or fiber.layout_dependency
         self._dirty_fibers.add(fiber)
         if self._active_operation_depth > 0:
             self._rearm_flush = True
@@ -1861,21 +1926,98 @@ class DirectRenderContext:
             else:
                 batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
                 self._dirty_fibers.clear()
+            shared_hosts: dict[_NativeFiber, list[_ComponentFiber]] = {}
+            if self.app_context_store.has(AUTHORED_MOUNT_ENGINE):
+                for fiber in batch:
+                    if fiber.parent_native is not None and fiber.body_children is not None:
+                        shared_hosts.setdefault(fiber.parent_native, []).append(fiber)
+            handled: set[_ComponentFiber] = set()
             for fiber in batch:
                 if self._closed:
                     return
-                if fiber.unmounted or not fiber.dirty:
+                if fiber.unmounted or not fiber.dirty or fiber in handled:
                     continue
                 try:
-                    self._render_component_fiber(
-                        fiber,
-                        dirty_state=_clean_dirty_state_for_fiber(fiber),
-                        attempt=attempt,
-                        is_initial=False,
-                        slot_children=None,
-                    )
+                    parent = fiber.parent_native
+                    group = [
+                        candidate for candidate in shared_hosts.get(parent, ())
+                        if candidate.dirty and not candidate.unmounted
+                    ]
+                    if len(group) > 1:
+                        assert parent is not None
+                        handled.update(group)
+                        self._render_shared_mount_host(parent, group, attempt)
+                    else:
+                        self._render_component_fiber(
+                            fiber,
+                            dirty_state=_clean_dirty_state_for_fiber(fiber),
+                            attempt=attempt,
+                            is_initial=False,
+                            slot_children=None,
+                        )
                 except _BodyExecutionError as wrapped:
                     attempt.body_errors.append(wrapped.original)
+
+    def _render_shared_mount_host(
+        self,
+        host: _NativeFiber,
+        group: list[_ComponentFiber],
+        attempt: _AttemptResourceLog,
+    ) -> None:
+        stages: list[Generator[list[_EmitItem], None, bool]] = []
+        prepared: list[_PreparedRoot] = []
+        proposals: list[tuple[tuple[EmittedNode, ...], tuple[SlotSelector, ...] | None]] = []
+        replacements: dict[int, int] = {}
+        try:
+            for fiber in group:
+                steps = self._component_render_steps(
+                    fiber,
+                    dirty_state=_clean_dirty_state_for_fiber(fiber),
+                    attempt=attempt,
+                    is_initial=False,
+                    slot_children=None,
+                    shared_host=True,
+                )
+                emitted = next(steps)
+                stages.append(steps)
+                for node, _ in self._collect_native_entries(fiber.child_fibers, None):
+                    replacements[id(node)] = len(proposals)
+                nodes = self._project_candidate(fiber, emitted, fiber, attempt, prepared)
+                proposals.append((nodes, fiber.mount_selectors))
+            attachments: list[EmittedNode] = []
+            inserted: set[int] = set()
+            for node, selectors in self._collect_native_entries(host.child_fibers, None):
+                candidate = replacements.get(id(node))
+                if candidate is None:
+                    child = node if isinstance(node, PyrolyzeMountAdvertisement) else _with_mount_selector(node.element, selectors)
+                    attachments.append(child)
+                elif candidate not in inserted:
+                    inserted.add(candidate)
+                    nodes, scope = proposals[candidate]
+                    effective = scope if scope is not None else selectors
+                    if effective is None:
+                        attachments.extend(nodes)
+                    else:
+                        attachments.append(MountDirective(effective, nodes))
+            validate_attachments(
+                self.engine, replace(host.mounted.element, children=tuple(attachments)), nested=False
+            )
+        except _BodyExecutionError:
+            raise
+        except ValueError as error:
+            name = ", ".join(dict.fromkeys(fiber.meta.name for fiber in group))
+            problem = route_error(name, [fiber.mount_selectors for fiber in group], error)
+            problem.__cause__ = error
+            raise _BodyExecutionError(problem) from problem
+        else:
+            with self._defer_native_syncs({host}):
+                for steps in stages:
+                    self._apply_component_render(steps)
+        finally:
+            for steps in stages:
+                steps.close()
+            for preparation in prepared:
+                preparation.steps.close()
 
     def _fault_retire(self, attempt: _AttemptResourceLog) -> None:
         """Retire the root after a native fault and tell the host.
@@ -1933,7 +2075,474 @@ class DirectRenderContext:
         slot_children: list[_EmitItem] | None,
         body_host: _NativeFiber | None = None,
     ) -> bool:
-        """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed.
+        steps = self._component_render_steps(
+            fiber,
+            dirty_state=dirty_state,
+            attempt=attempt,
+            is_initial=is_initial,
+            slot_children=slot_children,
+            body_host=body_host,
+        )
+        next(steps)
+        return self._apply_component_render(steps)
+
+    @staticmethod
+    def _apply_component_render(steps: Generator[list[_EmitItem], None, bool]) -> bool:
+        try:
+            next(steps)
+        except StopIteration as completed:
+            return completed.value
+        raise AssertionError("component render suspended twice")
+
+    def _prepare_container_roots(
+        self,
+        fiber: _ComponentFiber,
+        emitted: list[_EmitItem],
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+        *,
+        existing: _OwnerFiber | None,
+        structural: bool = False,
+    ) -> list[_NativeEmit]:
+        """Prepare component calls and return each root in emission order."""
+        roots: list[_NativeEmit] = []
+        for item in emitted:
+            key = (item.slot_id, item.key_path)
+            previous = None if existing is None else existing.child_by_key.get(key)
+            if isinstance(item, _NativeEmit):
+                if isinstance(previous, _NativeFiber):
+                    item.previous = previous
+                roots.append(item)
+            elif isinstance(item, _ComponentEmit):
+                prepared = self._prepare_mounted_call(
+                    fiber, item, previous, attempt, prepared_children, structural=structural
+                )
+                roots.extend(prepared.roots)
+            elif structural and isinstance(item, _GroupEmit):
+                nested = self._prepare_container_roots(
+                    fiber, item.children, attempt, prepared_children,
+                    existing=previous if isinstance(previous, _GroupFiber) else None,
+                    structural=True,
+                )
+                roots.extend(nested)
+            elif not structural:
+                raise ValueError("authored roots must be native widgets or components")
+        return roots
+
+    def _prepare_mounted_call(
+        self,
+        fiber: _ComponentFiber,
+        item: _ComponentEmit,
+        previous: _ChildFiber | None,
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+        *,
+        structural: bool,
+    ) -> _PreparedRoot:
+        if item.prepared_root is not None:
+            return item.prepared_root
+        if item.route_owner is fiber:
+            located = self._find_routed_child(fiber, (item.slot_id, item.key_path), fiber)
+            if located is not None:
+                _, previous = located
+        is_initial = not isinstance(previous, _ComponentFiber) or not _compatible_fiber(previous, item)
+        if is_initial:
+            child_fiber = self._new_component_fiber(
+                item,
+                depth=fiber.depth + 1,
+                parent_native=fiber.parent_native,
+                child_path=(fiber.full_path, item.slot_id, item.key_path),
+            )
+        else:
+            assert isinstance(previous, _ComponentFiber)
+            child_fiber = previous
+        steps = self._component_render_steps(
+            child_fiber,
+            dirty_state=item.dirty_state,
+            attempt=attempt,
+            is_initial=is_initial,
+            slot_children=item.slot_children,
+            body_host=item.body_host,
+            prepared_call=item,
+        )
+        try:
+            nested = next(steps)
+        except _BodyExecutionError as error:
+            raise error.original from error
+        prepared = _PreparedRoot(child_fiber, steps, nested, authored_requests=item.authored_requests)
+        prepared_children.append(prepared)
+        item.prepared_root = prepared
+        prepared.roots = self._prepare_container_roots(
+            child_fiber, nested, attempt, prepared_children,
+            existing=child_fiber, structural=structural,
+        )
+        return prepared
+
+    def _find_routed_child(
+        self, parent: _OwnerFiber, key: tuple[Any, KeyPath], owner: _ComponentFiber
+    ) -> tuple[_OwnerFiber, _ComponentFiber | _NativeFiber] | None:
+        for child in parent.child_fibers:
+            if isinstance(child, _AdvertFiber):
+                continue
+            if (
+                isinstance(child, (_ComponentFiber, _NativeFiber))
+                and child.route_owner is owner
+                and (child.slot_id, child.key_path) == key
+            ):
+                return parent, child
+            found = self._find_routed_child(child, key, owner)
+            if found is not None:
+                return found
+        return None
+
+    def _route_prepared_container(
+        self,
+        fiber: _ComponentFiber,
+        roots: list[_NativeEmit],
+        slot_children: list[_EmitItem],
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+        moves: list[_RoutedMove],
+        requests: list[tuple[SlotSelector, ...] | None],
+    ) -> None:
+        anchors: list[tuple[_NativeEmit, _OwnerFiber | None, list[_EmitItem], _MountAdvertEmit]] = []
+
+        def collect(
+            host: _NativeEmit, entries: list[_EmitItem], previous: _OwnerFiber | None,
+            *, sole_root: bool,
+        ) -> None:
+            for entry in entries:
+                prior = None if previous is None else previous.child_by_key.get((entry.slot_id, entry.key_path))
+                if isinstance(entry, _NativeEmit) and entry.route_owner is None:
+                    collect(entry, entry.children, entry.previous, sole_root=False)
+                elif isinstance(entry, _GroupEmit):
+                    old_group = prior if isinstance(prior, _GroupFiber) else None
+                    collect(host, entry.children, old_group, sole_root=sole_root)
+                elif isinstance(entry, _ComponentEmit) and entry.route_owner is None:
+                    prepared = self._prepare_mounted_call(
+                        fiber, entry, prior, attempt, prepared_children, structural=True
+                    )
+                    for root in prepared.roots:
+                        collect(root, root.children, root.previous, sole_root=False)
+                elif isinstance(entry, _MountAdvertEmit):
+                    ad = entry.advertisement
+                    if ad.expose and ad.surface_owner_id == id(fiber):
+                        anchors.append((host, previous, entries, entry))
+                    elif sole_root and not (ad.expose or ad.sealed or ad.forwarded):
+                        anchors.append((host, previous, entries, entry))
+
+        def caller_adverts(entries: list[_EmitItem]) -> Iterable[_MountAdvertEmit]:
+            for entry in entries:
+                if isinstance(entry, _GroupEmit):
+                    yield from caller_adverts(entry.children)
+                elif isinstance(entry, _MountAdvertEmit):
+                    if not (entry.advertisement.expose or entry.advertisement.sealed or entry.advertisement.forwarded):
+                        yield entry
+
+        for root in roots:
+            collect(root, root.children, root.previous, sole_root=len(roots) == 1)
+        if len(roots) == 1:
+            root = roots[0]
+            anchors.extend((root, root.previous, root.children, entry) for entry in caller_adverts(slot_children))
+        adverts = [entry.advertisement for _, _, _, entry in anchors if entry.advertisement.expose]
+        local = [entry.advertisement for _, _, _, entry in anchors if not entry.advertisement.expose]
+        destinations = {id(entry.advertisement): host for host, _, _, entry in anchors}
+        ends = {mount_anchor(entry.advertisement): (entry, previous) for _, previous, _, entry in anchors}
+        validate_public_mounts(self.engine, adverts)
+        anchored: dict[int, list[_EmitItem]] = {}
+        forwards: dict[int, list[_MountAdvertEmit]] = {}
+
+        def claim(output: _ComponentEmit | _NativeEmit, destination: _OwnerFiber | None) -> None:
+            located = self._find_routed_child(fiber, (output.slot_id, output.key_path), fiber)
+            if located is not None:
+                owner, prior = located
+                if _compatible_fiber(prior, output):
+                    if isinstance(output, _NativeEmit):
+                        assert isinstance(prior, _NativeFiber)
+                        output.previous = prior
+                    if owner is not destination:
+                        move = _RoutedMove(prior, owner)
+                        output.relocation = move
+                        moves.append(move)
+
+        def place(node: _NativeEmit, selectors: tuple[SlotSelector, ...] | None) -> None:
+            requests.append(selectors)
+            output = replace(node, mount_selectors=selectors, route_owner=fiber)
+            advertisement = select_public_mount(self.engine, selectors, adverts, local)
+            element = UIElement(kind=node.kind, props=node.props)
+            if advertisement is not None:
+                if not advertisement.available:
+                    raise ValueError(f"exposed mount {advertisement.key!r} has no forwarded destination")
+                host = destinations[id(advertisement)]
+                target = native_selector(
+                    self.engine, host.kind, element, advertisement.selectors or None
+                )
+                output.mount_selectors = (target,)
+                anchor, owner = ends[mount_anchor(advertisement)]
+                claim(output, owner)
+                anchored.setdefault(id(anchor), []).append(output)
+            elif len(roots) == 1:
+                target = native_selector(
+                    self.engine, roots[0].kind, element, fallback_selectors(selectors)
+                )
+                output.mount_selectors = (target,)
+                claim(output, roots[0].previous)
+                roots[0].children.append(output)
+            elif asks_for_default(selectors):
+                index = default_root_index(self.engine, [root.kind for root in roots], (element,))
+                output.mount_selectors = None
+                claim(output, roots[index].previous)
+                roots[index].children.append(output)
+            else:
+                raise ValueError(f"no exposed mount matched {selectors!r}")
+
+        def project_caller_roots(
+            emissions: list[_EmitItem],
+            inherited: tuple[SlotSelector, ...] | None,
+            path: tuple[Any, ...],
+        ) -> None:
+            # Preserve the logical component and structural fibers. Native
+            # roots reconcile independently under their resolved hosts.
+            logical = []
+            for item in emissions:
+                selectors = item.mount_selectors if isinstance(item, (_NativeEmit, _ComponentEmit, _GroupEmit)) else None
+                if selectors is None:
+                    selectors = inherited
+                item_path = (*path, (item.slot_id, item.key_path))
+                if isinstance(item, _NativeEmit):
+                    place(replace(item, slot_id=("routed", item_path)), selectors)
+                    continue
+                if isinstance(item, _GroupEmit):
+                    if any(
+                        isinstance(term, MountSelector) and term.kind == "no_emit"
+                        for term in selectors or ()
+                    ):
+                        if item.children:
+                            raise ValueError("mount(no_emit) does not allow emitted children")
+                        continue
+                    project_caller_roots(item.children, selectors, item_path)
+                elif isinstance(item, _ComponentEmit):
+                    assert item.prepared_root is not None
+                    project_caller_roots(item.prepared_root.emitted, selectors, item_path)
+                logical.append(item)
+            emissions[:] = logical
+
+        def route(items: list[_EmitItem], inherited: tuple[SlotSelector, ...] | None) -> None:
+            for item in items:
+                selectors = item.mount_selectors if isinstance(item, (_NativeEmit, _ComponentEmit, _GroupEmit)) else None
+                if selectors is None:
+                    selectors = inherited
+                if isinstance(item, _GroupEmit):
+                    if any(
+                        isinstance(term, MountSelector) and term.kind == "no_emit"
+                        for term in selectors or ()
+                    ):
+                        if item.children:
+                            raise ValueError("mount(no_emit) does not allow emitted children")
+                        continue
+                    route(item.children, selectors)
+                elif isinstance(item, _MountAdvertEmit):
+                    if is_forward_declaration(item.advertisement):
+                        terminal, forward = resolve_forward(self.engine, item.advertisement, adverts)
+                        output = replace(item, advertisement=forward)
+                        if terminal is None:
+                            roots[0].children.append(output)
+                        else:
+                            anchor, _ = ends[mount_anchor(terminal)]
+                            forwards.setdefault(id(anchor), []).append(output)
+                    elif len(roots) == 1:
+                        roots[0].children.append(item)
+                    else:
+                        raise ValueError("mount advertisement has no native-local owner")
+                elif isinstance(item, _NativeEmit):
+                    place(item, selectors)
+                elif isinstance(item, _ComponentEmit):
+                    output = replace(item, mount_selectors=None, route_owner=fiber)
+                    self._prepare_container_roots(
+                        fiber, [output], attempt, prepared_children,
+                        existing=fiber, structural=True,
+                    )
+                    assert output.prepared_root is not None
+                    project_caller_roots(
+                        output.prepared_root.emitted, selectors, ((item.slot_id, item.key_path),)
+                    )
+                    claim(output, roots[0].previous)
+                    roots[0].children.append(output)
+                else:
+                    raise ValueError("authored route could not prepare a retained caller child")
+
+        route(slot_children, None)
+        for _, _, entries, entry in reversed(anchors):
+            index = next(index for index, candidate in enumerate(entries) if candidate is entry)
+            if entry.advertisement.expose:
+                entry.advertisement = replace(entry.advertisement, expose=False, sealed=True)
+            entries[index + 1:index + 1] = [
+                *anchored.get(id(entry), ()),
+                *forwards.get(id(entry), ()),
+            ]
+
+    def _project_candidate(
+        self,
+        fiber: _ComponentFiber,
+        entries: list[_EmitItem],
+        previous: _OwnerFiber | None,
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+    ) -> tuple[EmittedNode, ...]:
+        def project(
+            entries: list[_EmitItem],
+            existing: _OwnerFiber | None,
+            selectors: tuple[SlotSelector, ...] | None = None,
+            adoption: _BodyAdoption | None = None,
+        ) -> Iterable[EmittedNode]:
+            for entry in entries:
+                key = (entry.slot_id, entry.key_path)
+                previous = None if existing is None else existing.child_by_key.get(key)
+                if previous is None and adoption is not None and key in adoption.keys:
+                    previous = adoption.host.child_by_key.get(key)
+                if isinstance(entry, _MountAdvertEmit):
+                    yield entry.advertisement
+                elif isinstance(entry, _RetainEmit):
+                    if previous is not None:
+                        for node, effective in self._collect_native_entries([previous], selectors):
+                            yield node if isinstance(node, PyrolyzeMountAdvertisement) else _with_mount_selector(node.element, effective)
+                else:
+                    effective = entry.mount_selectors if entry.mount_selectors is not None else selectors
+                    if isinstance(entry, _NativeEmit):
+                        candidate = UIElement(
+                            kind=entry.kind,
+                            props=entry.props,
+                            children=tuple(project(
+                                entry.children,
+                                previous if isinstance(previous, _NativeFiber) else entry.previous,
+                                adoption=entry.body_adoption,
+                            )),
+                            slot_id=key,
+                        )
+                        yield _with_mount_selector(candidate, effective)
+                    elif isinstance(entry, _GroupEmit):
+                        yield from project(
+                            entry.children, previous if isinstance(previous, _GroupFiber) else None,
+                            effective,
+                        )
+                    else:
+                        prepared = self._prepare_mounted_call(
+                            fiber, entry, previous, attempt, prepared_children, structural=True
+                        )
+                        yield from project(prepared.emitted, prepared.fiber, effective)
+
+        return tuple(project(entries, previous))
+
+    def _preflight_authored_roots(
+        self,
+        fiber: _ComponentFiber,
+        roots: list[_NativeEmit],
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+        *,
+        independent: bool,
+    ) -> None:
+        for root in roots:
+            children = self._project_candidate(
+                fiber, root.children, root.previous, attempt, prepared_children
+            )
+            element = UIElement(root.kind, root.props, children)
+            validate_attachments(self.engine, element)
+
+        if not independent:
+            return
+        prior = self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
+        old = {id(node) for node, _ in prior}
+        parent = fiber.parent_native
+        if parent is None:
+            if self._root_fiber is None and len(roots) != 1:
+                raise ValueError(f"application host requires 1 root widget; received {len(roots)}")
+            if self._root_fiber is not None:
+                current_count = len(self._root_native_nodes(self._root_fiber))
+                count = current_count - len(prior) + len(roots)
+                if count != 1:
+                    raise ValueError(f"application host requires 1 root widget; received {count}")
+            return
+        if not old:
+            return
+        attachments = []
+        inserted = False
+        for node, selectors in self._collect_native_entries(parent.child_fibers, None):
+            if id(node) in old:
+                if not inserted:
+                    attachments.extend(
+                        _with_mount_selector(
+                            UIElement(kind=root.kind, props=root.props),
+                            root.mount_selectors if root.mount_selectors is not None else selectors,
+                        )
+                        for root in roots
+                    )
+                    inserted = True
+                continue
+            attachments.append(node if isinstance(node, PyrolyzeMountAdvertisement) else _with_mount_selector(node.element, selectors))
+        validate_attachments(
+            self.engine, replace(parent.mounted.element, children=tuple(attachments)), nested=False
+        )
+
+    def _preflight_enclosing_layout(
+        self,
+        fiber: _ComponentFiber,
+        emitted: list[_EmitItem],
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedRoot],
+    ) -> None:
+        try:
+            nodes = self._project_candidate(fiber, emitted, fiber, attempt, prepared_children)
+            plans = [plan for plan in prepared_children if plan.authored_requests is not None]
+            if not plans:
+                return
+            elements = tuple(node for node in nodes if isinstance(node, UIElement))
+            if fiber.full_path == ("root",) and len(elements) != 1:
+                raise ValueError(f"application host requires 1 root widget; received {len(elements)}")
+            for element in elements:
+                validate_attachments(self.engine, element)
+        except AuthoredMountError:
+            raise
+        except ValueError as error:
+            plans = [plan for plan in prepared_children if plan.authored_requests is not None]
+            requests = [request for plan in plans for request in plan.authored_requests or ()]
+            names = ", ".join(dict.fromkeys(plan.fiber.meta.name for plan in plans))
+            raise route_error(names or fiber.meta.name, requests, error) from error
+
+    @staticmethod
+    def _has_exposure(entries: list[_EmitItem]) -> bool:
+        for entry in entries:
+            if isinstance(entry, _MountAdvertEmit) and entry.advertisement.expose:
+                return True
+            if isinstance(entry, (_NativeEmit, _GroupEmit)) and DirectRenderContext._has_exposure(entry.children):
+                return True
+            if isinstance(entry, _ComponentEmit) and entry.slot_children and DirectRenderContext._has_exposure(entry.slot_children):
+                return True
+        return False
+
+    @staticmethod
+    def _has_public_request(entries: list[_EmitItem]) -> bool:
+        for entry in entries:
+            if isinstance(entry, _GroupEmit):
+                if any(isinstance(term, MountKeySelector) for term in entry.mount_selectors or ()):
+                    return True
+                if DirectRenderContext._has_public_request(entry.children):
+                    return True
+        return False
+
+    def _component_render_steps(
+        self,
+        fiber: _ComponentFiber,
+        *,
+        dirty_state: Any,
+        attempt: _AttemptResourceLog,
+        is_initial: bool,
+        slot_children: list[_EmitItem] | None,
+        body_host: _NativeFiber | None = None,
+        prepared_call: _ComponentEmit | None = None,
+        shared_host: bool = False,
+    ) -> Generator[list[_EmitItem], None, bool]:
+        """Expose body output before applying it. Return whether native roots changed.
 
         ``slot_children`` is the caller's with-body when ``fiber`` renders as an
         authored container; ``body_host`` is the native fiber that held that
@@ -1944,6 +2553,11 @@ class DirectRenderContext:
         ``_BodyExecutionError`` otherwise.
         """
         emitted: list[_EmitItem] = []
+        prepared_children: list[_PreparedRoot] = []
+        moves: list[_RoutedMove] = []
+        requests: list[tuple[SlotSelector, ...] | None] | None = None
+        routed_body = False
+        prepare_mounts = self.app_context_store.has(AUTHORED_MOUNT_ENGINE)
         # Take the dirt this render consumes. Invalidations made while the body
         # runs (a setter called during render, a store that notifies at once)
         # collect in a fresh set and keep the fiber scheduled after the commit.
@@ -1964,10 +2578,13 @@ class DirectRenderContext:
         )
         if slot_children is None:
             slot_children = fiber.body_children
-        else:
+        elif not prepare_mounts:
             # Kept even if this render raises: the caller committed this body,
             # so a later render of the helper's own attaches it, not an older one.
             fiber.body_children = slot_children
+        raw_body = slot_children
+        if prepare_mounts and slot_children is not None:
+            slot_children = _copy_body_emissions(slot_children)
         if body_host is None and not is_initial and slot_children is not None:
             body_host = _container_root_native(fiber)
         scope = _DirectScopeCtx(
@@ -1975,10 +2592,10 @@ class DirectRenderContext:
             emit_target=emitted,
             key_path=(),
             mount_selectors=None,
-            providers=fiber.providers,
+            providers=fiber.providers if prepared_call is None else prepared_call.providers,
             existing_owner=None if is_initial else fiber,
             depth=fiber.depth,
-            hosts_body=slot_children is not None,
+            hosts_body=slot_children is not None or prepared_call is not None,
         )
         prev_provider_values = (
             {id(p): (p, p.value) for p in fiber.context_providers.values()}
@@ -1986,28 +2603,66 @@ class DirectRenderContext:
             else None
         )
         effective_dirty_state = _merge_dirty_states(fiber.pending_dirty_state, dirty_state)
+        args = fiber.args if prepared_call is None else prepared_call.args
+        kwargs = fiber.kwargs if prepared_call is None else prepared_call.kwargs
         try:
             meta = fiber.meta
             if meta.packed_kwargs:
                 packed = pack_function_args(
-                    meta.packed_kwarg_param_names, fiber.args, fiber.kwargs
+                    meta.packed_kwarg_param_names, args, kwargs
                 )
                 if fiber.is_classmethod_owner is not None:
                     meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, **packed)
                 else:
                     meta._func(scope, effective_dirty_state, **packed)
             elif fiber.is_classmethod_owner is not None:
-                meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
+                meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *args, **kwargs)
             else:
-                meta._func(scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
-            if slot_children is not None and not (
+                meta._func(scope, effective_dirty_state, *args, **kwargs)
+            if slot_children is not None and not prepare_mounts and (
+                self._has_exposure(emitted) or self._has_exposure(slot_children)
+            ):
+                raise ValueError(f"{fiber.meta.name} requires a host with authored mount planning")
+            if (
+                slot_children is not None
+                and prepare_mounts
+                and (
+                    fiber.uses_authored_routing
+                    or len(emitted) > 1
+                    or self._has_public_request(slot_children)
+                    or (len(emitted) == 1 and isinstance(emitted[0], _ComponentEmit))
+                    or self._has_exposure(emitted)
+                    or self._has_exposure(slot_children)
+                )
+            ):
+                roots = self._prepare_container_roots(
+                    fiber, emitted, attempt, prepared_children, existing=fiber
+                )
+                if not roots:
+                    raise ValueError("authored container must emit a native root")
+                requests = []
+                self._route_prepared_container(
+                    fiber, roots, slot_children, attempt, prepared_children, moves, requests
+                )
+                self._preflight_authored_roots(
+                    fiber, roots, attempt, prepared_children,
+                    independent=prepared_call is None and not shared_host,
+                )
+                routed_body = True
+            elif slot_children is not None and not (
                 len(emitted) == 1 and isinstance(emitted[0], (_NativeEmit, _ComponentEmit))
             ):
                 # Same diagnostic as Transactional Mode: the caller's children
                 # have no single native root to attach to. A nested component
                 # root is checked the same way when it renders with them.
                 raise RuntimeError("native container helpers must emit exactly one root UIElement")
-        except Exception as exc:
+            elif prepare_mounts and slot_children is None and frame.has_authored_call:
+                self._preflight_enclosing_layout(fiber, emitted, attempt, prepared_children)
+            if prepared_call is not None:
+                prepared_call.authored_requests = requests
+        except (Exception, GeneratorExit) as exc:
+            for prepared in prepared_children:
+                prepared.steps.close()
             if frame.tentative_subscriptions:
                 for sub in frame.tentative_subscriptions:
                     _call_collecting(sub.deactivate_and_unsubscribe, attempt.effect_errors)
@@ -2017,20 +2672,28 @@ class DirectRenderContext:
             # Keep the dirt this render consumed, and any that arrived while it ran.
             entry_dirty_slots |= fiber.dirty_slots
             fiber.dirty_slots = entry_dirty_slots
-            if self._mounting_root:
+            if isinstance(exc, GeneratorExit):
                 raise
+            error = exc
+            if requests is not None and isinstance(exc, ValueError) and not isinstance(exc, AuthoredMountError):
+                error = route_error(fiber.meta.name, requests, exc)
+                error.__cause__ = exc
+            if self._mounting_root:
+                if error is exc:
+                    raise
+                raise error
             if not is_initial:
                 # Stay dirty so the parent re-runs this call on its next render;
                 # do not retry within this flush.
                 fiber.dirty = True
                 fiber.pending_dirty_state = effective_dirty_state
                 self._dirty_fibers.discard(fiber)
-            raise _BodyExecutionError(exc) from exc
+            raise _BodyExecutionError(error) from error
 
         # If this fiber was invoked as an authored container (``with CBox(...):``),
         # the caller's with-body follows the children the helper put in its root.
         # A root from a nested component call carries the body on to that call.
-        if slot_children is not None:
+        if slot_children is not None and not routed_body:
             root = emitted[0]
             if isinstance(root, _NativeEmit):
                 root.children = [*root.children, *slot_children]
@@ -2043,6 +2706,24 @@ class DirectRenderContext:
                 assert isinstance(root, _ComponentEmit)
                 root.slot_children = [*(root.slot_children or ()), *slot_children]
                 root.body_host = body_host
+
+        try:
+            yield emitted
+        except GeneratorExit:
+            for prepared in prepared_children:
+                prepared.steps.close()
+            if frame.tentative_subscriptions:
+                for sub in frame.tentative_subscriptions:
+                    _call_collecting(sub.deactivate_and_unsubscribe, attempt.effect_errors)
+            if prev_provider_values:
+                for prov, old_val in prev_provider_values.values():
+                    prov.value = old_val
+            fiber.dirty_slots |= entry_dirty_slots
+            raise
+
+        if slot_children is not None and prepare_mounts:
+            fiber.body_children = raw_body
+            fiber.uses_authored_routing = routed_body
 
         # Body succeeded: commit staged hooks, slot locals, effects, handlers, and providers.
         fiber.pending_dirty_state = None
@@ -2185,13 +2866,35 @@ class DirectRenderContext:
             if single_leaf_nf is not None or is_initial or fiber.parent_native is None
             else self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
         )
-        structure_changed = self._reconcile_children(
-            fiber,
-            emitted,
-            parent_native=fiber.parent_native,
-            attempt=attempt,
-            is_initial=is_initial,
-        )
+        try:
+            if routed_body:
+                for prepared in prepared_children:
+                    if prepared.fiber.route_owner is None:
+                        prepared.fiber.layout_dependency = fiber
+            if moves:
+                self._detach_routed_moves(moves)
+            sync_scope: AbstractContextManager[None] = _NO_NATIVE_SYNC_DEFERRAL
+            if prepared_children:
+                enclosing_hosts = {
+                    plan.fiber.parent_native for plan in prepared_children
+                    if plan.authored_requests is not None and plan.fiber.parent_native is not None
+                }
+                if enclosing_hosts:
+                    sync_scope = self._defer_native_syncs(enclosing_hosts)
+            with sync_scope:
+                structure_changed = self._reconcile_children(
+                    fiber,
+                    emitted,
+                    parent_native=fiber.parent_native,
+                    attempt=attempt,
+                    is_initial=is_initial,
+                )
+        finally:
+            for prepared in prepared_children:
+                prepared.steps.close()
+            for move in moves:
+                if move.detached:
+                    attempt.teardown_errors.extend(self._release_fiber(move.fiber))
         fiber.subtree_has_value_props = _any_child_has_value_props(fiber.child_fibers)
         if not is_initial and fiber.parent_native is not None:
             if single_leaf_nf is not None:
@@ -2238,8 +2941,7 @@ class DirectRenderContext:
             for hook_key, hook in sub.hooks.items():
                 if isinstance(hook, _SubscriptionHook) and prov in hook.read_providers:
                     slots.add(hook_key)
-            sub.dirty = True
-            self._dirty_fibers.add(sub)
+            self._schedule_dirty(sub)
 
     def _reconcile_children(
         self,
@@ -2486,6 +3188,29 @@ class DirectRenderContext:
         for ch in reversed(children):
             attempt.teardown_errors.extend(self._release_fiber(ch))
 
+    @staticmethod
+    def _new_component_fiber(
+        item: _ComponentEmit,
+        *,
+        depth: int,
+        parent_native: _NativeFiber | None,
+        child_path: tuple[Any, ...],
+    ) -> _ComponentFiber:
+        return _ComponentFiber(
+            slot_id=item.slot_id,
+            key_path=item.key_path,
+            meta=item.meta,
+            args=item.args,
+            kwargs=item.kwargs,
+            depth=depth,
+            mount_selectors=item.mount_selectors,
+            providers=item.providers,
+            parent_native=parent_native,
+            is_classmethod_owner=item.is_classmethod_owner,
+            full_path=child_path,
+            route_owner=item.route_owner,
+        )
+
     def _mount_emitted_item(
         self,
         item: _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit,
@@ -2503,28 +3228,36 @@ class DirectRenderContext:
         """
         child_path = (owner_path, item.slot_id, item.key_path)
         if isinstance(item, _ComponentEmit):
-            cf = _ComponentFiber(
-                slot_id=item.slot_id,
-                key_path=item.key_path,
-                meta=item.meta,
-                args=item.args,
-                kwargs=item.kwargs,
-                depth=depth,
-                mount_selectors=item.mount_selectors,
-                providers=item.providers,
-                parent_native=parent_native,
-                is_classmethod_owner=item.is_classmethod_owner,
-                full_path=child_path,
+            prepared = item.prepared_root
+            cf = (
+                self._new_component_fiber(
+                    item, depth=depth, parent_native=parent_native, child_path=child_path
+                )
+                if prepared is None
+                else prepared.fiber
             )
             try:
-                self._render_component_fiber(
-                    cf,
-                    dirty_state=_EMPTY_DIRTY_STATE,
-                    attempt=attempt,
-                    is_initial=True,
-                    slot_children=item.slot_children,
-                    body_host=item.body_host,
-                )
+                if prepared is None:
+                    self._render_component_fiber(
+                        cf,
+                        dirty_state=_EMPTY_DIRTY_STATE,
+                        attempt=attempt,
+                        is_initial=True,
+                        slot_children=item.slot_children,
+                        body_host=item.body_host,
+                    )
+                else:
+                    if item.relocation is not None and item.relocation.detached:
+                        assert parent_native is not None
+                        self._attach_routed_move(item.relocation, item.mount_selectors, parent_native, depth)
+                        cf.args = item.args
+                        cf.kwargs = item.kwargs
+                        cf.providers = item.providers
+                    else:
+                        cf.parent_native = parent_native
+                        cf.depth = depth
+                        cf.full_path = child_path
+                    self._apply_component_render(prepared.steps)
             except BaseException:
                 attempt.teardown_errors.extend(self._release_fiber(cf))
                 raise
@@ -2557,6 +3290,18 @@ class DirectRenderContext:
                 advertisement=item.advertisement,
             )
 
+        if item.relocation is not None and item.relocation.detached:
+            assert parent_native is not None
+            nf = item.relocation.fiber
+            assert isinstance(nf, _NativeFiber)
+            try:
+                self._attach_routed_move(item.relocation, item.mount_selectors, parent_native, depth)
+                self._update_native_fiber(nf, item, attempt=attempt)
+            except BaseException:
+                attempt.teardown_errors.extend(self._release_fiber(nf))
+                raise
+            return nf
+
         slot_id = child_path
         parent_obj = None if parent_native is None else parent_native.mounted.mountable
         mp = self._resolve_mount_point_for_create(parent_native, item.kind, item.mount_selectors)
@@ -2585,6 +3330,7 @@ class DirectRenderContext:
             full_path=child_path,
             has_value_props=has_vp,
             subtree_has_value_props=has_vp,
+            route_owner=item.route_owner,
         )
         try:
             if item.body_adoption is not None:
@@ -2603,6 +3349,50 @@ class DirectRenderContext:
             attempt.teardown_errors.extend(self._release_fiber(nf))
             raise
         return nf
+
+    def _detach_routed_moves(self, moves: list[_RoutedMove]) -> None:
+        old_hosts: set[_NativeFiber] = set()
+        for move in moves:
+            moving = move.fiber
+            old_host = moving.parent_native
+            if old_host is None:
+                continue
+            previous_owner = move.previous_owner
+            previous_owner.child_fibers.remove(moving)
+            del previous_owner.child_by_key[(moving.slot_id, moving.key_path)]
+            nodes = {id(node) for node in self._live_native_roots([moving])}
+            old_host.mounted.child_nodes = [
+                node for node in old_host.mounted.child_nodes if id(node) not in nodes
+            ]
+            move.detached = True
+            old_hosts.add(old_host)
+        for host in old_hosts:
+            self._sync_native_parent(host)
+
+    def _attach_routed_move(
+        self,
+        move: _RoutedMove,
+        selectors: tuple[SlotSelector, ...] | None,
+        host: _NativeFiber,
+        depth: int,
+    ) -> None:
+        moving = move.fiber
+        old_host = moving.parent_native
+        assert old_host is not None
+        move.detached = False  # The mounting path owns cleanup from here.
+        _rehome_fiber(moving, host, depth - moving.depth)
+        moving.mount_selectors = selectors
+        if host is old_host:
+            return
+        old_roots = self._live_native_roots([moving])
+        try:
+            self._recreate_natives([moving], host, old_host.mounted.mountable)
+        finally:
+            for node in old_roots:
+                try:
+                    self._release_native(node)
+                except Exception as exc:
+                    raise _NativeFault(exc) from exc
 
     def _adopt_body(self, nf: _NativeFiber, adoption: _BodyAdoption) -> None:
         """Move a with-body's fibers from the container's previous root into ``nf``.
@@ -2647,6 +3437,11 @@ class DirectRenderContext:
         *,
         attempt: _AttemptResourceLog,
     ) -> bool:
+        if item.prepared_root is not None:
+            assert item.prepared_root.fiber is fiber
+            fiber.args = item.args
+            fiber.kwargs = item.kwargs
+            return self._apply_component_render(item.prepared_root.steps)
         if (
             not fiber.dirty
             and fiber.pending_dirty_state is None
@@ -2843,7 +3638,25 @@ class DirectRenderContext:
                 eff = ch.mount_selectors if ch.mount_selectors is not None else inherited_selectors
                 self._collect_native_entries_into(ch.child_fibers, eff, out)
 
+    @contextmanager
+    def _defer_native_syncs(self, hosts: set[_NativeFiber]) -> Iterator[None]:
+        owned = hosts.difference(self._deferred_native_syncs)
+        self._deferred_native_syncs.update(dict.fromkeys(owned, False))
+        try:
+            yield
+        except BaseException:
+            for host in owned:
+                del self._deferred_native_syncs[host]
+            raise
+        else:
+            pending = [host for host in owned if self._deferred_native_syncs.pop(host)]
+            for host in pending:
+                self._sync_native_parent(host)
+
     def _sync_native_parent(self, parent_nf: _NativeFiber) -> None:
+        if parent_nf in self._deferred_native_syncs:
+            self._deferred_native_syncs[parent_nf] = True
+            return
         entries = self._collect_native_entries(parent_nf.child_fibers, None)
         try:
             self.engine.direct_sync_children(parent_nf.mounted, entries)
@@ -3057,6 +3870,25 @@ def _any_dirty_tree(dirt: Any) -> bool:
     if isinstance(dirt, tuple):
         return any(_any_dirty_tree(x) for x in dirt)
     return bool(dirt)
+
+
+def _copy_body_emissions(entries: list[_EmitItem]) -> list[_EmitItem]:
+    """Give each candidate its own placement fields and prepared-call slots."""
+    result: list[_EmitItem] = []
+    for item in entries:
+        if isinstance(item, (_NativeEmit, _GroupEmit)):
+            result.append(replace(item, children=_copy_body_emissions(item.children)))
+        elif isinstance(item, _ComponentEmit) and item.slot_children is not None:
+            result.append(replace(item, slot_children=_copy_body_emissions(item.slot_children)))
+        else:
+            result.append(replace(item))
+    return result
+
+
+def _with_mount_selector(
+    node: UIElement, selectors: tuple[SlotSelector, ...] | None
+) -> EmittedNode:
+    return node if selectors is None else MountDirective(selectors, (node,))
 
 
 def _compatible_fiber(existing: _ChildFiber, item: _EmitItem) -> bool:

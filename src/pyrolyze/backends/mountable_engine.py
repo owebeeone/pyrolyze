@@ -493,6 +493,8 @@ class MountableEngine:
                 node_by_el_id: dict[int, MountedMountableNode] = {}
                 mount_inputs: list[object] = []
                 for item, selectors in entries:
+                    if isinstance(item, PyrolyzeMountAdvertisement) and item.forwarded:
+                        continue
                     if isinstance(item, PyrolyzeMountAdvertisement):
                         mount_inputs.append(_NaturalMountAdvertisementAnchor(advertisement=item))
                     else:
@@ -1415,6 +1417,11 @@ class MountableEngine:
     ) -> None:
         apply_mount_states(parent, old_states=old_mount_states, new_states=mount_states)
 
+    def _validate_planned_host(
+        self, spec: UiWidgetSpec, states: Mapping[tuple[object, ...], MountState]
+    ) -> None:
+        """Check backend-wide attachment constraints using candidate data only."""
+
     def _build_natural_mount_inputs(
         self,
         children: tuple[EmittedNode, ...],
@@ -1424,7 +1431,8 @@ class MountableEngine:
         inputs: list[object] = []
         for child in children:
             if isinstance(child, PyrolyzeMountAdvertisement):
-                inputs.append(_NaturalMountAdvertisementAnchor(advertisement=child))
+                if not child.forwarded:
+                    inputs.append(_NaturalMountAdvertisementAnchor(advertisement=child))
                 continue
             if isinstance(child, MountDirective):
                 directive_selectors = child.selectors

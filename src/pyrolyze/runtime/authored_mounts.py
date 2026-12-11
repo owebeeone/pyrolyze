@@ -1,0 +1,358 @@
+"""Read-only mount planning for authored containers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from pyrolyze.api import (
+    EmittedNode,
+    MountDirective,
+    MountKeySelector,
+    MountSelector,
+    PyrolyzeMountAdvertisement,
+    SlotSelector,
+    UIElement,
+)
+from pyrolyze.backends.mounts import _validate_mount_state
+from pyrolyze.runtime.app_context import AppContextKey
+
+
+if TYPE_CHECKING:
+    from pyrolyze.backends.mountable_engine import MountableEngine
+
+
+AUTHORED_MOUNT_ENGINE = AppContextKey["MountableEngine | None"](
+    debug_name="authored_mount_engine",
+    factory=lambda _host: None,
+)
+
+
+AUTHORED_MOUNT_ROOT_LIMIT = AppContextKey[int | None](
+    debug_name="authored_mount_root_limit",
+    factory=lambda _host: None,
+)
+
+
+class AuthoredMountError(ValueError):
+    """An authored invocation could not place its contributions."""
+
+
+def route_error(
+    component: str,
+    requests: Sequence[tuple[SlotSelector, ...] | None],
+    error: ValueError,
+) -> AuthoredMountError:
+    descriptions = []
+    for request in requests:
+        terms = (
+            "default" if request is None else " or ".join(
+                f"mount_key({term.key!r})" if isinstance(term, MountKeySelector)
+                else str(term.name or term.kind) if isinstance(term, MountSelector)
+                else repr(term)
+                for term in request
+            )
+        )
+        if terms not in descriptions:
+            descriptions.append(terms)
+    selected = ", ".join(descriptions) if descriptions else "enclosing placement"
+    return AuthoredMountError(f"{component} [{selected}]: {error}")
+
+
+def requested_mounts(
+    nodes: tuple[EmittedNode, ...],
+    inherited: tuple[SlotSelector, ...] | None = None,
+) -> tuple[tuple[SlotSelector, ...] | None, ...]:
+    result = []
+    for node in nodes:
+        if isinstance(node, MountDirective):
+            result.extend(requested_mounts(node.children, node.selectors))
+        elif isinstance(node, UIElement):
+            result.append(inherited)
+    return tuple(result)
+
+
+def default_root_index(
+    engine: MountableEngine,
+    root_kinds: Sequence[str],
+    caller_children: Sequence[UIElement],
+) -> int:
+    """Select a host and resolve plain caller children without native writes."""
+    specs = [engine._spec_for(kind) for kind in root_kinds]
+    candidates = [
+        index for index, spec in enumerate(specs) if spec.default_attach_mount_point_names
+    ]
+    if len(candidates) != 1:
+        raise ValueError("authored container default requires exactly one eligible root")
+    (index,) = candidates
+    for child in caller_children:
+        engine._resolve_child_mount(specs[index], child, None)
+    return index
+
+
+def validate_public_mounts(
+    engine: MountableEngine, advertisements: Sequence[PyrolyzeMountAdvertisement]
+) -> None:
+    defaults = 0
+    prior: list[PyrolyzeMountAdvertisement] = []
+    for advertisement in advertisements:
+        if any(
+            engine._advertisement_keys_equal(advertisement.key, other.key)
+            for other in prior
+        ):
+            raise ValueError(f"duplicate exposed mount {advertisement.key!r}")
+        prior.append(advertisement)
+        defaults += advertisement.default
+    if defaults > 1:
+        raise ValueError("duplicate exposed default mount")
+
+
+def select_public_mount(
+    engine: MountableEngine,
+    selectors: tuple[SlotSelector, ...] | None,
+    advertisements: Sequence[PyrolyzeMountAdvertisement],
+    local: Sequence[PyrolyzeMountAdvertisement] = (),
+) -> PyrolyzeMountAdvertisement | None:
+    if selectors is None:
+        return next((mount for mount in advertisements if mount.default), None)
+    for selector in selectors:
+        for advertisement in (*advertisements, *local):
+            if isinstance(selector, MountKeySelector):
+                if engine._advertisement_matches_selector(advertisement, selector):
+                    return advertisement
+            elif isinstance(selector, MountSelector) and selector.kind == "default":
+                if advertisement.default:
+                    return advertisement
+    return None
+
+
+def native_selector(
+    engine: MountableEngine, parent_kind: str, child: UIElement,
+    selectors: tuple[SlotSelector, ...] | None,
+) -> MountSelector:
+    mount, values = engine._resolve_child_mount(
+        engine._spec_for(parent_kind), child, selectors
+    )
+    return MountSelector.named(mount.name)(**values)
+
+
+def asks_for_default(selectors: tuple[SlotSelector, ...] | None) -> bool:
+    return selectors is None or any(
+        isinstance(selector, MountSelector) and selector.kind == "default"
+        for selector in selectors
+    )
+
+
+def resolve_forward(
+    engine: MountableEngine,
+    declaration: PyrolyzeMountAdvertisement,
+    exposed: Sequence[PyrolyzeMountAdvertisement],
+) -> tuple[PyrolyzeMountAdvertisement | None, PyrolyzeMountAdvertisement]:
+    terminal = select_public_mount(engine, declaration.selectors, exposed)
+    if terminal is None:
+        return None, replace(declaration, forwarded=True, available=False)
+    return terminal, replace(
+        declaration,
+        selectors=terminal.selectors,
+        forwarded=True,
+        available=terminal.available,
+        terminal_anchor=mount_anchor(terminal),
+    )
+
+
+def mount_anchor(advertisement: PyrolyzeMountAdvertisement) -> Any:
+    if advertisement.terminal_anchor is not None:
+        return advertisement.terminal_anchor
+    return advertisement.source_slot_id if advertisement.source_slot_id is not None else id(advertisement)
+
+
+def is_forward_declaration(advertisement: PyrolyzeMountAdvertisement) -> bool:
+    return (
+        advertisement.expose
+        and not advertisement.forwarded
+        and bool(advertisement.selectors)
+        and all(isinstance(selector, MountKeySelector) for selector in advertisement.selectors)
+    )
+
+
+def local_advertisements(
+    children: tuple[EmittedNode, ...],
+) -> tuple[PyrolyzeMountAdvertisement, ...]:
+    output = []
+    for child in children:
+        if isinstance(child, MountDirective):
+            output.extend(local_advertisements(child.children))
+        elif isinstance(child, PyrolyzeMountAdvertisement):
+            output.append(child)
+    return tuple(output)
+
+
+def has_exposed_mounts(nodes: tuple[EmittedNode, ...]) -> bool:
+    return any(
+        node.expose or node.sealed
+        if isinstance(node, PyrolyzeMountAdvertisement)
+        else has_exposed_mounts(node.children)
+        for node in nodes
+    )
+
+
+def needs_route_plan(roots: Sequence[UIElement], children: tuple[EmittedNode, ...]) -> bool:
+    def asks_for_public(nodes: tuple[EmittedNode, ...]) -> bool:
+        return any(
+            is_forward_declaration(node)
+            if isinstance(node, PyrolyzeMountAdvertisement)
+            else isinstance(node, MountDirective) and (
+                any(isinstance(selector, MountKeySelector) for selector in node.selectors)
+                or asks_for_public(node.children)
+            )
+            for node in nodes
+        )
+
+    return len(roots) != 1 or any(has_exposed_mounts(root.children) for root in roots) or asks_for_public(children)
+
+
+def seal_exposed_mounts(nodes: tuple[EmittedNode, ...]) -> tuple[EmittedNode, ...]:
+    def seal(node: EmittedNode) -> EmittedNode:
+        if isinstance(node, PyrolyzeMountAdvertisement):
+            return replace(node, expose=False, sealed=True) if node.expose else node
+        children = seal_exposed_mounts(node.children)
+        return node if children is node.children else replace(node, children=children)
+
+    projected = tuple(seal(node) for node in nodes)
+    return nodes if all(old is new for old, new in zip(nodes, projected, strict=True)) else projected
+
+
+def fallback_selectors(
+    selectors: tuple[SlotSelector, ...] | None,
+) -> tuple[SlotSelector, ...] | None:
+    if selectors is None:
+        return None
+    return tuple(selector for selector in selectors if not isinstance(selector, MountKeySelector))
+
+
+def _collect_exposed(
+    layout: UIElement, result: list[tuple[UIElement, PyrolyzeMountAdvertisement]]
+) -> None:
+    def visit(children: tuple[EmittedNode, ...]) -> None:
+        for child in children:
+            if isinstance(child, UIElement):
+                _collect_exposed(child, result)
+            elif isinstance(child, MountDirective):
+                visit(child.children)
+            elif child.expose:
+                result.append((layout, child))
+
+    visit(layout.children)
+
+
+def validate_attachments(
+    engine: MountableEngine, element: UIElement, *, nested: bool = True
+) -> None:
+    spec = engine._spec_for(element.kind)
+    inputs = engine._build_natural_mount_inputs(element.children)
+    routed = engine._build_mount_advert_dag(spec, inputs)
+    attachments = engine._flatten_native_mount_attachments(spec, routed)
+    states = engine._build_mount_states_from_attachments(tuple(
+        (attachment.element, attachment.element.slot_id, attachment.mount_point, attachment.values)
+        for attachment in attachments
+    ))
+    for state in states.values():
+        _validate_mount_state(state)
+    engine._validate_planned_host(spec, states)
+    if nested:
+        for attachment in attachments:
+            validate_attachments(engine, attachment.element)
+
+
+def place_authored_children(
+    engine: MountableEngine,
+    roots: tuple[UIElement, ...],
+    children: tuple[EmittedNode, ...],
+    on_plan: Callable[[], None] | None = None,
+) -> tuple[UIElement, ...]:
+    exposed: list[tuple[UIElement, PyrolyzeMountAdvertisement]] = []
+    for root in roots:
+        _collect_exposed(root, exposed)
+    ads_at_root = local_advertisements(roots[0].children) if len(roots) == 1 else ()
+    if not exposed and not needs_route_plan(roots, children):
+        (root,) = roots
+        return (replace(root, children=root.children + children),)
+    if on_plan is not None:
+        on_plan()
+    adverts = [advert for _, advert in exposed]
+    validate_public_mounts(engine, adverts)
+    caller_ads = local_advertisements(children) if len(roots) == 1 else ()
+    local = tuple(
+        ad for ad in (*ads_at_root, *caller_ads) if not (ad.expose or ad.sealed or ad.forwarded)
+    )
+    hosts = {id(advert): host for host, advert in exposed}
+    hosts.update((id(advert), roots[0]) for advert in local)
+    anchor_ends = {mount_anchor(advert): id(advert) for advert in (*adverts, *local)}
+    root_children: dict[int, list[EmittedNode]] = {}
+    anchor_children: dict[int, list[MountDirective]] = {}
+    forwards: dict[int, list[PyrolyzeMountAdvertisement]] = {}
+
+    def route(nodes: tuple[EmittedNode, ...], selectors: tuple[SlotSelector, ...] | None) -> None:
+        for node in nodes:
+            if isinstance(node, MountDirective):
+                if any(
+                    isinstance(term, MountSelector) and term.kind == "no_emit"
+                    for term in node.selectors
+                ):
+                    if node.children:
+                        raise ValueError("mount(no_emit) does not allow emitted children")
+                    continue
+                route(node.children, node.selectors)
+            elif isinstance(node, UIElement):
+                (node,) = seal_exposed_mounts((node,))
+                advert = select_public_mount(engine, selectors, adverts, local)
+                if advert is not None:
+                    if not advert.available:
+                        raise ValueError(f"exposed mount {advert.key!r} has no forwarded destination")
+                    attach = native_selector(engine, hosts[id(advert)].kind, node, advert.selectors or None)
+                    anchor_children.setdefault(anchor_ends[mount_anchor(advert)], []).append(
+                        MountDirective((attach,), (node,))
+                    )
+                elif len(roots) == 1:
+                    attach = native_selector(engine, roots[0].kind, node, fallback_selectors(selectors))
+                    root_children.setdefault(id(roots[0]), []).append(MountDirective((attach,), (node,)))
+                elif asks_for_default(selectors):
+                    index = default_root_index(engine, [root.kind for root in roots], (node,))
+                    root_children.setdefault(id(roots[index]), []).append(node)
+                else:
+                    raise ValueError(f"no exposed mount matched {selectors!r}")
+            elif is_forward_declaration(node):
+                terminal, forward = resolve_forward(engine, node, adverts)
+                if terminal is None:
+                    root_children.setdefault(id(roots[0]), []).append(forward)
+                else:
+                    forwards.setdefault(anchor_ends[mount_anchor(terminal)], []).append(forward)
+            elif not node.expose and len(roots) == 1:
+                root_children.setdefault(id(roots[0]), []).append(node)
+            else:
+                raise ValueError("mount advertisement has no native-local owner")
+
+    def project(
+        nodes: tuple[EmittedNode, ...], *, seal: bool = True
+    ) -> tuple[EmittedNode, ...]:
+        projected: list[EmittedNode] = []
+        for node in nodes:
+            if isinstance(node, UIElement):
+                projected.append(replace(
+                    node,
+                    children=project(node.children) + project(tuple(root_children.get(id(node), ())), seal=False),
+                ))
+            elif isinstance(node, MountDirective):
+                projected.append(replace(node, children=project(node.children, seal=seal)))
+            else:
+                projected.append(replace(node, expose=False, sealed=True) if seal and node.expose else node)
+                projected.extend(anchor_children.get(id(node), ()))
+                projected.extend(forwards.get(id(node), ()))
+        return tuple(projected)
+
+    route(children, None)
+    result = tuple(item for item in project(roots) if isinstance(item, UIElement))
+    for root in result:
+        validate_attachments(engine, root)
+    return result

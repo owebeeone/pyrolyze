@@ -192,6 +192,7 @@ class _SlotExprSlotCallHost:
                 key=request.key,
                 selectors=request.selectors,
                 default=request.default,
+                expose=request.expose,
             )
         else:
             self.advertisement = self.delegate.publish_slot_call_mount_advertisement(request)

@@ -362,10 +362,15 @@ if __name__ == "__main__":
   contents inside it (here, a layout with the label or check boxes).
 - If the component itself already puts something inside its widget, the
   `with` block's contents come after it.
-- A component used this way must make exactly one widget. Zero, or two side by
-  side, raises `native container helpers must emit exactly one root
-  UIElement` when the screen is built.
-- Use `with` when the caller writes the content inline; use a `ComponentRef`
+- An authored container can emit several sibling widgets in Qt and Tk. Its
+  roots must come from direct widget emissions or component calls. A keyed loop
+  or mount directive can supply content inside a root. The enclosing parent
+  still determines which roots it can attach.
+- Expose destinations to the caller with `advertise_mount(..., expose=True)`.
+  Plain content uses the exposed default, or a unique root with ordinary native
+  defaults. See [authored container mounts](layout-and-mount-points.md#authored-container-mounts)
+  for named destinations and nested forwarding.
+- Use `with` when the caller writes the content inline. Use a `ComponentRef`
   argument, as above, when the caller wants to pass a ready-made component.
 
 ### Helper functions
@@ -408,7 +413,7 @@ runs, as noted in the table.
 | No `while`, `try`/`except`, `match`, `async for` or `async with` in a component body. | Do that work in a plain helper function or in your model, and call it. |
 | No `@pyrolyze` function defined inside another one. | Define all components at module level. |
 | Hooks such as `use_grip(...)` must be the right-hand side of an assignment. | `items = use_grip(ITEMS)`, then use `items`. **Warning:** if you use it inline, you get no error; the widget shows a strange internal object instead of your value. |
-| A custom component used as `with my_component(...):` must make exactly one widget. | Make it produce one root widget, or pass the content as a `ComponentRef` argument. Otherwise it fails when the screen is built, not at import, with `native container helpers must emit exactly one root UIElement`. |
+| A component used as `with my_component(...):` must emit at least one eligible root. | Emit widgets directly or through component calls. With several roots, expose a default destination when more than one root can accept plain content. |
 
 !!! tip "Tk works the same way"
     Components, arguments, `if`, `for` with `keyed`, and `ComponentRef` work

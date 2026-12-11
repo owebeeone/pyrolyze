@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 from yidl_lifecycle.bindings import BindingBase
 from yidl_lifecycle.bindings_refcount import BindingBase as RefCountedBindingBase
 
-from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementRequest
+from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementRequest, SlotSelector, UIElement
+from pyrolyze.runtime.authored_mounts import (
+    AUTHORED_MOUNT_ENGINE,
+    AUTHORED_MOUNT_ROOT_LIMIT,
+    route_error,
+    validate_attachments,
+)
 from pyrolyze.runtime.call_site_context import CallSiteContextManager
 from pyrolyze.runtime.call_site_ownership import _CallSiteCollection
 from pyrolyze.runtime.drip import Drip
@@ -297,6 +303,11 @@ class _RenderCompletion:
         default_factory=list, init=False
     )
     _publication_ready: bool = field(default=False, init=False)
+    _authored_mount_plans: dict[str, tuple[tuple[SlotSelector, ...] | None, ...]] = field(
+        default_factory=dict, init=False
+    )
+    _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
+    _projecting_authored: ContextBaseStateMgr | None = field(default=None, init=False)
     _snapshots: _CompletionSnapshots = field(
         default_factory=_CompletionSnapshots, init=False
     )
@@ -431,6 +442,7 @@ class _RenderCompletion:
         self._execution_depth = 0
         self._completion_requested = False
         self._publication_ready = False
+        self._authored_mount_plans.clear()
         try:
             tracker.begin()
         except BaseException as error:
@@ -835,6 +847,8 @@ class _RenderCompletion:
                 if component is not None and runtime_func is not None:
                     handle = _PyrolyzeContainerCallHandle(
                         slot=None,
+                        component_name=component.name,
+                        authored=getattr(getattr(func, "__func__", func), "_pyrolyze_direct_widget", None) is None,
                         runtime_func=runtime_func,
                         bound_receiver=receiver,
                         args=raw_args,
@@ -1101,12 +1115,48 @@ class _RenderCompletion:
 
     # --------------------------------------------------------------- completion
 
+    def defer_authored_projection(self, context: ContextBaseStateMgr) -> bool:
+        if context is self._projecting_authored:
+            return False
+        self._authored_projections[id(context)] = context
+        return True
+
+    def _prepare_authored_projections(self) -> None:
+        while self._authored_projections:
+            paths = [
+                (path, context)
+                for context in self._authored_projections.values()
+                if (path := self._graph_path(context, current=False)) is not None
+            ]
+            self._authored_projections.clear()
+            for _, context in sorted(paths, key=lambda pair: len(pair[0]), reverse=True):
+                self._authored_projections.pop(id(context), None)
+                self._projecting_authored = context
+                try:
+                    context.refresh_committed_ui_from_children()
+                finally:
+                    self._projecting_authored = None
+
     def _complete(self, propagating: BaseException | None) -> None:
         self._snapshots = _CompletionSnapshots()
         self._in_completion = True
         try:
-            self._complete_post_commit(propagating)
+            owner = self.active
+            assert owner is not None
+            preparation_error = None
+            if owner.first_failure is None and propagating is None:
+                try:
+                    self._prepare_authored_projections()
+                    if self._authored_mount_plans:
+                        self._validate_authored_mount_plan()
+                except BaseException as error:
+                    owner.fail(error)
+                    preparation_error = error
+            self._complete_post_commit(preparation_error or propagating)
+            if preparation_error is not None:
+                raise preparation_error
         finally:
+            self._authored_projections.clear()
             self._in_completion = False
             self._snapshots = _CompletionSnapshots()
             self._membership_changed = {}
@@ -1606,6 +1656,27 @@ class _RenderCompletion:
             self.owned_handler_passes.clear()
         if preparation_error is not None:
             raise preparation_error
+
+    def note_authored_mount_plan(
+        self, name: str, requests: tuple[tuple[SlotSelector, ...] | None, ...]
+    ) -> None:
+        self._authored_mount_plans[name] = self._authored_mount_plans.get(name, ()) + requests
+
+    def _validate_authored_mount_plan(self) -> None:
+        engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
+        limit = self.root.get_app_context(AUTHORED_MOUNT_ROOT_LIMIT)
+        elements = self.root.ui_state
+        try:
+            if limit is not None and len(elements) != limit:
+                raise ValueError(f"application host requires {limit} root widget; received {len(elements)}")
+            for element in elements:
+                if isinstance(element, UIElement):
+                    validate_attachments(engine, element)
+        except ValueError as error:
+            requests = tuple(
+                request for terms in self._authored_mount_plans.values() for request in terms
+            )
+            raise route_error(", ".join(self._authored_mount_plans), requests, error) from error
 
     def _complete_outcome(self, propagating: BaseException | None) -> None:
         # Decide publication, then generation, pass state and the registry.

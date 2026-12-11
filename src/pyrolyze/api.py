@@ -151,6 +151,7 @@ class PyrolyzeMountAdvertisementRequest:
     key: object
     selectors: tuple[SlotSelector, ...] = ()
     default: bool = False
+    expose: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +164,11 @@ class PyrolyzeMountAdvertisement:
     source_slot_id: Any | None = field(default=None, compare=False)
     surface_owner_id: Any | None = field(default=None, compare=False)
     mount_owner_id: Any | None = field(default=None, compare=False)
+    expose: bool = False
+    forwarded: bool = False
+    sealed: bool = False
+    available: bool = True
+    terminal_anchor: Any | None = field(default=None, compare=False)
 
 
 EmittedNode = UIElement | MountDirective | PyrolyzeMountAdvertisement
@@ -367,9 +373,10 @@ def advertise_mount(
     *selectors: SlotSelector,
     target: SlotSelector | None = None,
     default: bool = False,
+    expose: bool = False,
     runtime: "SlotRuntimeContext" = None,
 ) -> PyrolyzeMountAdvertisementRequest:
-    """Declare a public mount advert for the current component surface."""
+    """Advertise a native-local mount, with optional exposure to authored callers."""
 
     _ = runtime
     if key is None:
@@ -383,6 +390,7 @@ def advertise_mount(
         key=key,
         selectors=_normalize_mount_advertisement_selectors(*resolved_selectors),
         default=bool(default),
+        expose=bool(expose),
     )
 
 

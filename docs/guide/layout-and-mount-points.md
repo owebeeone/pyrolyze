@@ -650,6 +650,56 @@ How it fits together:
     fails with `TypeError: mount selector terms must be SlotSelector values`.
     Use a `mount_key(...)` value on both sides.
 
+## Authored container mounts
+
+An authored container can emit a header and body as siblings. Each region can
+have an advertised destination for content from the caller. This Qt example
+uses a layout for the immediate parent of those two roots.
+
+```python
+#@pyrolyze
+from pyrolyze.api import advertise_mount, default, mount, mount_key, pyrolyze
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+
+@pyrolyze
+def header() -> None:
+    with Qt.CQWidget():
+        with Qt.CQHBoxLayout():
+            Qt.CQLabel("Workspace")
+            advertise_mount("actions", target=default, expose=True)
+
+
+@pyrolyze
+def workspace() -> None:
+    with header():
+        advertise_mount("header_actions", target=mount_key("actions"), expose=True)
+    with Qt.CQWidget():
+        with Qt.CQVBoxLayout():
+            advertise_mount("body", target=default, default=True, expose=True)
+
+
+@pyrolyze
+def app() -> None:
+    with Qt.CQWidget():
+        with Qt.CQVBoxLayout():
+            with workspace():
+                Qt.CQLabel("Main content")
+                with mount(mount_key("header_actions")):
+                    Qt.CQPushButton("Refresh")
+```
+
+The label goes to the exposed default. The button goes to the header through
+`header_actions`, which forwards the `actions` mount of that specific header
+invocation. Each invocation owns its public mount names. Advertisements without
+`expose=True` stay native-local.
+
+Without an exposed default, a single root uses its native default rules.
+Several roots can infer a host when exactly one root has native default rules.
+Named-only content can use a container with no default. A requested destination
+must resolve for the proposed layout to take effect. For a forwarding
+declaration, this includes reaching the advertised terminal target.
+
 ## Common errors
 
 | Message | What to do |

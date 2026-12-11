@@ -20,6 +20,7 @@ from pyrolyze.api import (
 
 from .._equality import values_changed
 from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
+from ..authored_mounts import AUTHORED_MOUNT_ENGINE
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
 from ..slot_call_semantics import ExternalStoreRef
@@ -604,6 +605,7 @@ class _NativeContainerCallHandle(AbstractContextManager[Any]):
         self.slot.expects_native_root = True
         self.slot._begin_scope_pass()
         try:
+            self.slot._authored_invocation = False
             bound_args = tuple(_bind_pending_event_plain_value(self.slot, value) for value in self.args)
             bound_kwargs = {
                 key: _bind_pending_event_plain_value(self.slot, value)
@@ -631,6 +633,8 @@ class _NativeContainerCallHandle(AbstractContextManager[Any]):
 @dataclass(slots=True)
 class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
     slot: Any
+    component_name: str
+    authored: bool
     runtime_func: Callable[..., Any]
     bound_receiver: object
     args: tuple[Any, ...]
@@ -647,6 +651,8 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
         self.slot.expects_native_root = True
         self.slot._begin_scope_pass()
         try:
+            self.slot._authored_invocation = self.authored
+            self.slot._authored_component_name = self.component_name
             dirty_state = self.dirty_state
             effective_param_names = self.dynamic_param_names or self.param_names
             if effective_param_names and not dirty_state.values:
@@ -685,7 +691,8 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
                     )
             if result is not None:
                 raise TypeError("@pyrolyze functions must return None")
-            self.slot.helper_root()
+            if not self.authored or not self.slot.has_app_context(AUTHORED_MOUNT_ENGINE):
+                self.slot.helper_root()
         except BaseException:
             self.slot._rollback_scope_pass()
             self.slot.expects_native_root = False

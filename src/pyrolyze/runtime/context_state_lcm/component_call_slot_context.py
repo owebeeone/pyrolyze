@@ -238,7 +238,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             if invocation_owner is not None:
                 invocation_owner.fail(error)
             raise
-        self.ui_state = self._child_context_state_mgr.ui_state
+        self.ui_state = self._child_context_state_mgr.component_exported_ui()
         return None
 
 
@@ -331,7 +331,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                     *args,
                     **(kwargs or {}),
                 )
-            self.ui_state = child_context.ui_state
+            self.ui_state = child_context.component_exported_ui()
             if refresh_parent:
                 self._parent_state_mgr.refresh_committed_ui_from_children()
 

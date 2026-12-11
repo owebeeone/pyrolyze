@@ -4,11 +4,13 @@ from threading import get_ident
 from typing import Any, Callable
 
 from .lifecycle_adapter import TransactionManager
+from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE, seal_exposed_mounts
 from pyrolyze.runtime.slot_kinds import ContextKind
 from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
+from .container_slot_context import ContainerSlotContextStateMgr
 from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
@@ -247,6 +249,22 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         post(callback)
         return True
 
+    def _authored_mount_scopes(self) -> set[int]:
+        scopes = set()
+        state = self._owner_slot_state_mgr
+        while state is not None:
+            if isinstance(state, ContainerSlotContextStateMgr):
+                if state.current._authored_invocation:
+                    scopes.add(id(state))
+                elif scopes and state.current._committed_native_root:
+                    scopes.add(id(state))
+                    break
+            parent = getattr(state, "_parent_state_mgr", None)
+            if parent is None:
+                parent = getattr(state, "_owner_slot_state_mgr", None)
+            state = parent
+        return scopes
+
     def run_pending_invalidations(self) -> None:
         self._drain_pending_invalidations(posted=False)
 
@@ -284,13 +302,29 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     if revision != failed[1]:
                         retries[identity] = boundary
                     continue
+                group = [(boundary, revision)]
+                if scheduler_root.has_app_context(AUTHORED_MOUNT_ENGINE):
+                    scopes = boundary._authored_mount_scopes()
+                    if scopes:
+                        for pending in scheduler.queue:
+                            if id(pending) in failed_revisions or not pending._is_installed_boundary():
+                                continue
+                            if scopes & pending._authored_mount_scopes():
+                                group.append((pending, pending._requested_revision))
+                                scheduler.remove(pending)
                 previous = completion.last
                 try:
                     # A boundary that raises is not re-queued at the same
                     # revision: it keeps its dirty marks and reruns on its next
                     # invalidation, so a component that keeps failing cannot
                     # turn the flush into a busy loop.
-                    boundary._run_boundary()
+                    if len(group) == 1:
+                        boundary._run_boundary()
+                    else:
+                        with completion.attempt_scope():
+                            for participant, _ in group:
+                                if participant._is_installed_boundary():
+                                    participant._run_boundary()
                 except Exception as error:
                     finished = completion.last
                     if (
@@ -305,7 +339,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             raise ExceptionGroup("render failures", [*failures, error]) from None
                         raise
                     failures.append(error)
-                    failed_revisions[identity] = (boundary, revision)
+                    for participant, attempted_revision in group:
+                        failed_revisions[id(participant)] = (participant, attempted_revision)
                     published |= finished.published
                 else:
                     finished = completion.last
@@ -387,8 +422,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         owner_slot_state_mgr = self._owner_slot_state_mgr
         if owner_slot_state_mgr is None:
             return
-        owner_slot_state_mgr.ui_state = self.ui_state
+        owner_slot_state_mgr.ui_state = self.component_exported_ui()
         owner_slot_state_mgr._parent_state_mgr.refresh_committed_ui_from_children()
+
+    def component_exported_ui(self) -> tuple[Any, ...]:
+        if self.has_app_context(AUTHORED_MOUNT_ENGINE):
+            return seal_exposed_mounts(self.ui_state)
+        return self.ui_state
 
     def close_app_contexts(self) -> None:
         self._scheduler_root_state_mgr._app_context_store.close_all()
@@ -533,6 +573,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             source_slot_id=slot_state_mgr.current_slot_id(),
             surface_owner_id=mount_owner_id,
             mount_owner_id=mount_owner_id,
+            expose=request.expose,
         )
 
     def _validate_mount_advertisement_surface(

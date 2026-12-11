@@ -6,9 +6,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from pyrolyze.api import UIElement
+from pyrolyze.runtime.authored_mounts import (
+    AUTHORED_MOUNT_ENGINE,
+    AuthoredMountError,
+    has_exposed_mounts,
+    place_authored_children,
+    requested_mounts,
+    route_error,
+)
 from pyrolyze.runtime.slot_identity import ModuleId
 
 from .component_call_slot_context import ComponentCallSlotContextStateMgr
+from .completion_lookup import _require_completion
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
 from .lifecycle_adapter import local_store, managed, managed_context
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
@@ -35,6 +44,8 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
     _committed_native_root: bool = managed(
         default=False, init=False, tx_key=PASS_TX_KEY
     )
+    _authored_invocation: bool = managed(default=False, init=False, tx_key=PASS_TX_KEY)
+    _authored_component_name: str = managed(default="", init=False, tx_key=PASS_TX_KEY)
     # Depth of the helper's own pass scopes (every lowered `@pyrolyze` body
     # opens one); the authored `with` body runs outside them.
     _helper_scope_depth: int = local_store(default=0)
@@ -71,8 +82,8 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             if self._is_helper_child(child_slot_id)
         ]
 
-    def helper_root(self) -> UIElement:
-        """The single root element the helper body produced.
+    def helper_roots(self) -> tuple[UIElement, ...]:
+        """Eligible native roots emitted by the helper body.
 
         The root is emitted by the helper itself or comes from one nested
         component call (or container), recursively. A root that only comes out
@@ -81,21 +92,52 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         """
         helper_children = self._helper_children()
         elements = self.own_ui_state + self.child_ui(helper_children)
-        if len(elements) != 1 or not all(_yields_root_directly(c) for c in helper_children):
+        if not elements or not all(_yields_root_directly(c) for c in helper_children):
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
-        return elements[0]
+        return elements
+
+    def helper_root(self) -> UIElement:
+        roots = self.helper_roots()
+        if len(roots) != 1:
+            raise RuntimeError("native container helpers must emit exactly one root UIElement")
+        return roots[0]
 
     def build_committed_ui(self) -> tuple[Any, ...]:
         if not (self._expects_native_root or self._committed_native_root):
             return ContextBaseStateMgr.build_committed_ui(self)
-        root = self.helper_root()
+        plan = self._authored_invocation and self.has_app_context(AUTHORED_MOUNT_ENGINE)
+        if plan and _require_completion(self).defer_authored_projection(self):
+            return self.current.ui_state
+        roots = self.helper_roots() if plan else (self.helper_root(),)
         body_elements = self.child_ui(
             child
             for child_slot_id, child in self.children_state.items()
             if not self._is_helper_child(child_slot_id)
         )
+        if plan:
+            engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
+            completion = _require_completion(self)
+            requests = requested_mounts(body_elements)
+            try:
+                return place_authored_children(
+                    engine,
+                    roots,
+                    body_elements,
+                    on_plan=lambda: completion.note_authored_mount_plan(
+                        self._authored_component_name, requests
+                    ),
+                )
+            except AuthoredMountError:
+                raise
+            except ValueError as error:
+                raise route_error(self._authored_component_name, requests, error) from error
+        if self._authored_invocation and has_exposed_mounts((*roots, *body_elements)):
+            raise ValueError(
+                f"{self._authored_component_name} requires a host with authored mount planning"
+            )
+        (root,) = roots
         if not body_elements:
-            return (root,)
+            return roots
         # The with-body follows any children the helper placed inside the root.
         return (
             UIElement(
