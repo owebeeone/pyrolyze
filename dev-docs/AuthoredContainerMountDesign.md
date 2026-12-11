@@ -166,8 +166,8 @@ the corresponding accepted routes and remove them when their owners retire.
 
 The [placement recovery amendment](AuthoredContainerMountRecoveryDesign.md)
 details how both modes determine dependent placements, account for covered
-updates and verify performance. Its review is separate from the original
-design acceptance.
+updates and verify performance. The [recovery design checkpoint](AuthoredContainerMountRecoveryDesign-ReviewCheckpoint.md)
+records its separate acceptance and outstanding implementation checks.
 
 Start with the revisions already pending for one render root when
 preparation begins. For work that can change authored routes or
