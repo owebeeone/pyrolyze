@@ -19,7 +19,7 @@ siblings, and callers can add content to each through the same `with` block.
 | Path | Current behavior | Proposed change |
 | --- | --- | --- |
 | Transactional Mode | `ContainerSlotContextStateMgr.helper_root()` identifies one root and `build_committed_ui()` appends the caller's body to it. | Collect the eligible roots in order and stage the caller contributions separately until routing is complete. |
-| Direct Mode | `_render_fiber()` expects one root emission for an authored container, passes the complete caller body down to it, and uses `_BodyAdoption` when that root changes. | Prepare the affected emissions before native reconciliation and match the caller's children by their existing logical identities as their native placements change. |
+| Direct Mode | `_render_component_fiber()` expects one root emission for an authored container, passes the complete caller body down to it, and uses `_BodyAdoption` when that root changes. | Prepare the affected emissions before native reconciliation and match the caller's children by their existing logical identities as their native placements change. |
 | Mount engine | The native advert router matches selectors and inserts children at anchors within a native host. The engine then resolves mounts and applies attachments. | Reuse the engine's resolution rules for the final native attachments and expose the necessary checks during candidate preparation. |
 
 The [Transactional container code][tx-container], [Direct runtime][direct],
@@ -61,7 +61,8 @@ application agree on the selected attachment.
 ## Resolve routes and native attachments
 
 Use the existing slotted `advertise_mount` entry point with the accepted
-`expose=True` option. Extend the advertisement request and retained
+`expose` option. Omitting it has the same behavior as `expose=False` and
+keeps the declaration native-local. Extend the request and retained
 metadata to carry exposure and ownership. In a native container, record the
 declaration's native host and insertion anchor. The enclosing authored
 invocation publishes that declaration to its callers when exposure is
@@ -69,7 +70,15 @@ enabled. In the caller body of a nested authored `with` invocation, an
 exposed forwarding declaration records that specific nested invocation and
 its public mount selector. The declaration itself provides a name on the
 outer invocation. It resolves to the final native anchor through the
-forwarding chain.
+forwarding chain. For example, the outer component can forward one
+invocation's `actions` mount as `header_actions`.
+
+```python
+with header():
+    advertise_mount(
+        key="header_actions", target=mount_key("actions"), expose=True
+    )
+```
 
 The compiler already lowers `with` calls and slotted helpers and carries
 call-site identity. Start with those existing forms and retain ownership
@@ -109,23 +118,27 @@ The chosen host and the caller's logical identity remain separate inputs.
 
 ## Validate the proposed update
 
-Track each accepted caller route and the declarations and hosts it depends
-on. A nested component can change its exposed destination on its own.
-Start from the changed invocation or host, follow the affected bindings
-back through forwarding to their live callers, and use the previously
-accepted contributions for callers that have no new render. Base the check
-on stable invocation and slot identities. The draft proposes an index of
-these dependencies alongside the accepted routing view. Each runtime
-publishes its updates to that view only with the corresponding placement
-changes and drops entries when their owners retire.
+Track each accepted caller contribution with its full selector request and
+the lookup scopes that could change its result. Include scopes consulted
+for earlier selectors that missed and the owning invocation's eligible
+root set when resolving a default. When a nested render changes an exposed
+surface, a forwarded target, or a root contributed to an authored
+invocation, invalidate the related lookup scopes even when the changed
+node was absent from the previous winning route. Use stable invocation and
+slot identities for these dependencies. Publish dependency changes with
+the corresponding accepted routes and remove them when their owners retire.
 
 For the affected scope, combine proposed emissions with retained inputs.
 Evaluate the proposed declarations and caller content together when both
-are part of the update. For example, adding a mount and its first child
-together, or removing a mount and its last child together, produces a
-valid candidate. For a mount that disappears while still selected, report
-the container and the requested selector through the normal render error
-path. A later valid update can recover.
+are part of the update. Replay each affected request from its first term
+against the candidate, using retained contributions when its caller stays
+clean. An absent declaration can give way to a later alternative. If a
+forwarding declaration still matches but its terminal target disappears,
+the candidate fails at that term. Adding a mount and its first child
+together or removing a mount and its last child together produces a valid
+candidate. An unresolved request reports the container and requested
+selector through the normal render error path. A later valid update can
+recover.
 
 Check the enclosing placement of the emitted roots and the full proposed
 attachment set at each affected host, including authored children and
@@ -135,6 +148,13 @@ determinable host-level conflicts there as well, using backend attachment
 facts. Tk's documented conflict between `pack` and `grid` in the same frame
 is a useful concrete case. Determine during the prototype whether existing
 metadata suffices or the planner needs a small backend validation hook.
+When a candidate changes the effective application roots, preparation
+checks them against the entry point's existing root admission policy.
+The policy remains with the application host or runtime entry point that
+owns it. For example, a one-to-two-root update under a single-root host
+must fail during preparation, before Transactional publication or Direct
+native reconciliation. The hosts should supply their existing policy as
+read-only input to the same preparation that checks native attachments.
 Reject invalid candidates before publishing runtime changes or mutating
 native widgets. Discard candidate bindings and resources through the
 runtime's existing failure path. After native application starts,
@@ -156,9 +176,19 @@ boundary.
 The native host currently holds the mount engine, while the Transactional
 context is constructed with an app context store and reconciled later.
 Prototype supplying the host's existing mount metadata and a read-only
-planning entry point through that store. Start with the generic host to test
-the seam. This is the main integration detail to prove before settling
-how Qt and Tk supply the same capability through their normal entry points.
+planning entry point through that store, including its application-root
+admission policy when relevant. Start with the generic host to test the
+seam before settling how Qt and Tk supply it at their normal entry points.
+
+A bare `RenderContext()` or an older host store can still project a legacy
+one-root container using its existing native-local routing and ordering.
+Use that path when neither the proposed nor the accepted invocation
+needs the new authored routing rules. Where the new path applies, use
+available backend facts first. If a required attachment or application-root
+fact is unavailable, reject the candidate before publication with a
+diagnostic identifying the missing planning capability. This preserves
+legacy callers through both the bare API and older backends while giving
+new routes the same preparation guarantee as Direct Mode.
 
 **Direct Mode.** Prepare the affected authored container, its caller
 contributions, and any affected forwarded routes before committing the
@@ -213,12 +243,26 @@ choices are made.
    In Direct Mode, prove that collecting a nested component's candidate
    output needs only one execution of its body. Check that a prop-only
    update outside the affected placements stays on the current fast path.
+   Exercise legacy named, explicit-default, and plain children via a bare
+   Transactional context and an older host store. Try a newly routed
+   candidate that requires unavailable planning facts and verify early
+   rejection and recovery. In both modes, change a top-level authored call
+   from one admitted root to two under a single-root host, then return to
+   one. The invalid attempt must leave the last committed and native root
+   usable.
 2. **Add exposed mounts and retention.** Exercise the workspace panel,
    explicit and inferred defaults, anchor order, scoped repeated and passed
    invocations, and an independently rerendered forwarding target.
    Validate a legitimate host move and a rejected move with the same
    stateful caller child. Include changes that affect different hosts in
    the same update and confirm that unrelated work can still complete.
+   With a clean caller, add and remove the first choice in a selector list
+   and observe backup, primary, then backup placement with the same child.
+   Repeat the removal by breaking the terminal target of a still-declared
+   forward and verify rejection. For a separate inferred-default case,
+   turn a sibling leaf into a second default-capable root while leaving
+   the caller clean. The update must reject the resulting ambiguity
+   before any placement changes, and the prior layout must recover.
 3. **Verify native placement and appearance.** Use the [paired-mode
    tests][paired] as a model and observe mounted attachments in both
    modes. Run the Tk geometry conflict and recovery case through its normal
@@ -233,6 +277,11 @@ with the same attachment facts its native host uses. The first fixture
 should demonstrate both before choosing a new engine interface or a
 broader staging mechanism.
 
+When the feature is implemented, update the authored `with` single-widget
+examples and module rule in the [component guide][components], and extend
+the [mount reference][mount-reference] to describe authored exposure and
+typed forwarding alongside native-local advertisements.
+
 [requirements]: AuthoredContainerMountRequirements.md
 [checkpoint]: AuthoredContainerMountRequirements-ReviewCheckpoint.md
 [tx-container]: ../src/pyrolyze/runtime/context_state_lcm/container_slot_context.py
@@ -240,3 +289,5 @@ broader staging mechanism.
 [engine]: ../src/pyrolyze/backends/mountable_engine.py
 [modes]: ../docs/user/Runtime_Modes.md
 [paired]: ../tests/test_direct_mode_parity.py
+[components]: ../docs/guide/components.md#your-own-with-containers
+[mount-reference]: ../docs/user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount
