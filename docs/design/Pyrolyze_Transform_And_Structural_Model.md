@@ -304,13 +304,16 @@ It is a slot-call-backed publication of a mount advertisement.
 
 Meaning:
 
-- publish a stable public mount key on the current valid container surface
+- declare a stable destination key on the native container surface
+- make the key public to authored callers when `expose=True` is set
 - map that key to concrete selector terms
 - optionally mark one published key as the default advertised mount
 
 Important consequences:
 
-- it is structurally tied to the nearest valid native container owner
+- a native-local advertisement is tied to its native owner
+- explicit forwarding in a nested authored invocation can expose one of that
+  invocation’s public keys
 - it participates in mount routing, but it does not itself open a container body
 - it is retained per slot/call-site and participates in invalidation like other
   slot-call bindings
@@ -321,11 +324,9 @@ These are the current mount rules that matter for compiler/runtime reasoning.
 
 ### 1. Resolution is relative to the nearest containing structural container
 
-Selector scopes created by `mount(...)` and advertisements published by
-`advertise_mount(...)` resolve relative to the nearest containing structural
-container surface.
-
-This is enforced in the runtime, not just implied by documentation.
+Native-local selectors and advertisements resolve within the containing
+native mount surface. Authored callers resolve exposed keys on the authored
+invocation. A single-root invocation retains its native-local fallback.
 
 ### 2. Explicit selectors are tried left-to-right
 

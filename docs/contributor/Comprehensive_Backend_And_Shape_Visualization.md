@@ -122,9 +122,10 @@ The actual resolution rules are:
 1. selector scopes resolve relative to the nearest containing structural
    container surface
 
-   - advertised public mounts are also resolved on that same surface
-   - `advertise_mount(...)` is tied to the nearest valid native container owner,
-     not to an arbitrary ancestor
+   - native-local advertisements resolve on that container surface
+   - authored callers resolve exposed keys on the receiving invocation
+   - an explicit forward names the public destination of a specific nested
+     invocation
 
 2. explicit selectors are tried left-to-right
 

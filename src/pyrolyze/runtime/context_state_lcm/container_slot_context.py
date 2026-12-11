@@ -46,6 +46,7 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
     )
     _authored_invocation: bool = managed(default=False, init=False, tx_key=PASS_TX_KEY)
     _authored_component_name: str = managed(default="", init=False, tx_key=PASS_TX_KEY)
+    _used_authored_mount_plan: bool = managed(default=False, init=False, tx_key=PASS_TX_KEY)
     # Depth of the helper's own pass scopes (every lowered `@pyrolyze` body
     # opens one); the authored `with` body runs outside them.
     _helper_scope_depth: int = local_store(default=0)
@@ -91,14 +92,24 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         override) is not a container root, as in Direct Mode.
         """
         helper_children = self._helper_children()
-        elements = self.own_ui_state + self.child_ui(helper_children)
-        if not elements or not all(_yields_root_directly(c) for c in helper_children):
+        if self._authored_invocation:
+            elements = self._ordered_emissions(
+                (entry for entry in self.own_ui_entries_state if entry.helper_output),
+                self._is_helper_child,
+            )
+        else:
+            elements = self.own_ui_state + self.child_ui(helper_children)
+        if not elements or not all(isinstance(node, UIElement) for node in elements) or not all(
+            _yields_root_directly(child) for child in helper_children
+        ):
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
         return elements
 
     def helper_root(self) -> UIElement:
         roots = self.helper_roots()
         if len(roots) != 1:
+            if self._authored_invocation and not self.has_app_context(AUTHORED_MOUNT_ENGINE):
+                raise RuntimeError(f"{self._authored_component_name} requires a host with authored mount planning")
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
         return roots[0]
 
@@ -109,23 +120,37 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         if plan and _require_completion(self).defer_authored_projection(self):
             return self.current.ui_state
         roots = self.helper_roots() if plan else (self.helper_root(),)
-        body_elements = self.child_ui(
-            child
-            for child_slot_id, child in self.children_state.items()
-            if not self._is_helper_child(child_slot_id)
-        )
+        if self._authored_invocation and not plan and any(
+            not entry.helper_output for entry in self.own_ui_entries_state
+        ):
+            raise RuntimeError("native container helpers must emit exactly one root UIElement")
+        if self._authored_invocation:
+            body_elements = self._ordered_emissions(
+                (entry for entry in self.own_ui_entries_state if not entry.helper_output),
+                lambda slot_id: not self._is_helper_child(slot_id),
+            )
+        else:
+            self._used_authored_mount_plan = False
+            body_elements = self.child_ui(
+                child
+                for child_slot_id, child in self.children_state.items()
+                if not self._is_helper_child(child_slot_id)
+            )
         if plan:
             engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
             completion = _require_completion(self)
             requests = requested_mounts(body_elements)
+            def note_plan() -> None:
+                self._used_authored_mount_plan = True
+                completion.note_authored_mount_plan(self._authored_component_name, requests)
+
             try:
                 return place_authored_children(
                     engine,
                     roots,
                     body_elements,
-                    on_plan=lambda: completion.note_authored_mount_plan(
-                        self._authored_component_name, requests
-                    ),
+                    on_plan=note_plan,
+                    accepted_plan=self.current._used_authored_mount_plan,
                 )
             except AuthoredMountError:
                 raise

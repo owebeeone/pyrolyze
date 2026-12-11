@@ -270,12 +270,14 @@ def place_authored_children(
     roots: tuple[UIElement, ...],
     children: tuple[EmittedNode, ...],
     on_plan: Callable[[], None] | None = None,
+    *,
+    accepted_plan: bool = False,
 ) -> tuple[UIElement, ...]:
     exposed: list[tuple[UIElement, PyrolyzeMountAdvertisement]] = []
     for root in roots:
         _collect_exposed(root, exposed)
     ads_at_root = local_advertisements(roots[0].children) if len(roots) == 1 else ()
-    if not exposed and not needs_route_plan(roots, children):
+    if not accepted_plan and not exposed and not needs_route_plan(roots, children):
         (root,) = roots
         return (replace(root, children=root.children + children),)
     if on_plan is not None:

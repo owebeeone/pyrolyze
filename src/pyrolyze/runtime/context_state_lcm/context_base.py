@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Callable, Iterable, Iterator, TYPE_CHECKING, TypeVar
 
+from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE
 from pyrolyze.api import UIElement
 from .lifecycle_adapter import PASS_TX_KEY, const, managed, managed_context
 from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_LOOKUP
@@ -300,7 +301,27 @@ class ContextBaseStateMgr(StateMgrBase):
         return slot.stage_callback(callback=binding.callback, dirty=binding.dirty)
 
     def build_committed_ui(self) -> tuple[Any, ...]:
+        if self.own_ui_entries_state and self.children_state and self.has_app_context(AUTHORED_MOUNT_ENGINE):
+            return self._ordered_emissions(self.own_ui_entries_state, None)
         return self.own_ui_state + self.child_ui(self.children_state.values())
+
+    def _ordered_emissions(
+        self, own_entries: Iterable[_CommittedUiEntry], select_child: Callable[[Any], bool] | None
+    ) -> tuple[Any, ...]:
+        """Merge native calls with child slots in their original emission order."""
+        ordered: list[Any] = []
+        entries = iter(own_entries)
+        entry = next(entries, None)
+        for position, (slot_id, child) in enumerate(self.children_state.items()):
+            while entry is not None and entry.child_position <= position:
+                ordered.append(entry.element)
+                entry = next(entries, None)
+            if select_child is None or select_child(slot_id):
+                ordered.extend(self.child_ui((child,)))
+        if entry is not None:
+            ordered.append(entry.element)
+        ordered.extend(entry.element for entry in entries)
+        return tuple(ordered)
 
     @staticmethod
     def child_ui(children: Iterable[Any]) -> tuple[Any, ...]:
@@ -541,6 +562,8 @@ class ContextBaseStateMgr(StateMgrBase):
                 _CommittedUiEntry(
                     generation_id=self.current_generation_id(),
                     element=result,
+                    child_position=len(self.children_state),
+                    helper_output=bool(getattr(self, "_helper_scope_depth", 0)),
                 ),
             )
             self.own_ui_entries_state = next_entries

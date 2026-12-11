@@ -135,70 +135,42 @@ with mount(no_emit, some_selector):
 
 ## Advertising mount points (`advertise_mount`)
 
-Backend mount selectors (`Qt.mounts.*`, `Tk.mounts.*`, …) are often detailed and
-backend-specific. A container component can **publish a stable public key** that
-maps to those internal selectors so callers use `with mount(public_key):`
-instead of importing your layout details.
+Backend mount selectors carry toolkit details such as grid coordinates. Use
+`advertise_mount(key, target=selector)` to give a destination a stable key.
+Select it with `with mount(mount_key(key)):`.
 
-`advertise_mount(...)` declares that mapping for the **current native
-container** surface. It is a `@pyrolyze_slotted` helper: it compiles like other
-slotted calls and becomes part of the emitted tree as mount-advert metadata.
+- `key` is the advertised key. Supply `target=` or pass selector terms after
+  the key.
+- `expose=False` is the default. The advertisement is native-local to
+  the container that owns it.
+- `expose=True` publishes the destination to callers of the authored
+  component. A nested component's public keys reach an outer caller through
+  an explicit forward in the body of the nested `with` invocation.
+- `default=True` matches `mount(default)`. An exposed default also receives
+  ordinary caller children. Native-local defaults keep the container's
+  existing rules for ordinary children.
 
-**What you gain**
+A grid widget mount requires `row`, `column`, `rowSpan`, and `columnSpan`.
 
-- Callers depend on a **small, stable** name (string, enum-like value, or
-  `mount_key(...)`) rather than on internal grid indices or toolkit paths.
-- **`default=True`** marks which advert receives children when the caller uses
-  `with mount(default):` (see the generic-backend tests under
-  `tests/test_generic_backend_mount_advert_readable.py` for the routing shape).
-
-**Author-time shape**
-
-- Pass the public key as **`key=`** or **`name=`** (not both).
-- Pass internal selectors either as **`target=`** or as **positional** selector
-  arguments after the key—**not** both.
-- Optional **`default=`** (boolean) marks the default-routing advert for that
-  surface.
-
-Examples:
-
-```python
-advertise_mount("body", target=Qt.mounts.menu_bar, default=True)
-advertise_mount("sidebar", Qt.mounts.widget(row=0, column=1, rowSpan=1, columnSpan=1))
-```
-
-The `QGridLayout` `widget` mount point requires `rowSpan` and `columnSpan` as
-well as `row` and `column`; a selector that omits them is rejected when the
-child mounts.
-
-For non-string public keys, build a key value with `mount_key(...)` and use
-the same value in `with mount(...):`.
-
-**Call site**
-
-`advertise_mount(...)` must run in a context owned by a **native container** (the
-same class of owner that can emit native children). Invalid placement is rejected
-at runtime; see `tests/test_mount_advert_binding.py`.
-
-**PySide6 example** (public `"body"` mapped to the menu bar, then filled by the
-caller):
+The Qt example below advertises a native-local destination for a menu bar.
 
 ```python
 #@pyrolyze
-from pyrolyze.api import advertise_mount, mount, pyrolyze
+from pyrolyze.api import advertise_mount, mount, mount_key, pyrolyze
 from pyrolyze_qt6.generated_library import PySide6UiLibrary as Qt
 
 
 @pyrolyze
 def shell() -> None:
     with Qt.CQMainWindow(windowTitle="Advert"):
-        advertise_mount("body", target=Qt.mounts.menu_bar, default=True)
-        with mount("body"):
+        advertise_mount("menu", target=Qt.mounts.menu_bar, default=True)
+        with mount(mount_key("menu")):
             Qt.CQMenuBar(objectName="main_menu")
 ```
 
-Design background and graph behavior are described under `dev-docs/`
-(`MountAdvertsDagBuilder.md`, `mount_advert_plan/`).
+See [authored container mounts](../guide/layout-and-mount-points.md#authored-container-mounts)
+for a multi-root example with an exposed default and a forward to a
+specific nested invocation.
 
 ## Relationship to generated UI libraries
 

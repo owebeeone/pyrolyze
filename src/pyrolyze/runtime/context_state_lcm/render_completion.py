@@ -307,6 +307,7 @@ class _RenderCompletion:
         default_factory=dict, init=False
     )
     _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
+    authored_invocations_seen: bool = field(default=False, init=False)
     _projecting_authored: ContextBaseStateMgr | None = field(default=None, init=False)
     _snapshots: _CompletionSnapshots = field(
         default_factory=_CompletionSnapshots, init=False
@@ -1116,6 +1117,7 @@ class _RenderCompletion:
     # --------------------------------------------------------------- completion
 
     def defer_authored_projection(self, context: ContextBaseStateMgr) -> bool:
+        self.authored_invocations_seen = True
         if context is self._projecting_authored:
             return False
         self._authored_projections[id(context)] = context

@@ -11,6 +11,7 @@ from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
 from .container_slot_context import ContainerSlotContextStateMgr
+from .component_call_slot_context import ComponentCallSlotContextStateMgr
 from .completion_lookup import _completion_of, _require_completion
 from ._support import DuplicateMountAdvertisementError, MountAdvertisementContextError, _InvalidationScheduler, _resolve_mount_advertisement_owner
 
@@ -249,21 +250,37 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         post(callback)
         return True
 
-    def _authored_mount_scopes(self) -> set[int]:
+    def _authored_mount_scopes(self) -> tuple[set[int], ContainerSlotContextStateMgr | None]:
         scopes = set()
+        host = None
         state = self._owner_slot_state_mgr
         while state is not None:
             if isinstance(state, ContainerSlotContextStateMgr):
                 if state.current._authored_invocation:
                     scopes.add(id(state))
-                elif scopes and state.current._committed_native_root:
-                    scopes.add(id(state))
-                    break
+                elif state.current._committed_native_root:
+                    if host is None:
+                        host = state
+                    if scopes:
+                        scopes.add(id(state))
+                        break
             parent = getattr(state, "_parent_state_mgr", None)
             if parent is None:
                 parent = getattr(state, "_owner_slot_state_mgr", None)
             state = parent
-        return scopes
+        return scopes, host
+
+    @staticmethod
+    def _host_has_authored_roots(host: ContainerSlotContextStateMgr) -> bool:
+        def authored(state: ContextBaseStateMgr) -> bool:
+            if isinstance(state, ContainerSlotContextStateMgr) and state.current._committed_native_root:
+                return state.current._authored_invocation
+            if isinstance(state, ComponentCallSlotContextStateMgr):
+                render = state.current._child_context_state_mgr
+                return render is not None and authored(render)
+            return any(authored(child) for child in state.current.children_state.values())
+
+        return any(authored(child) for child in host.current.children_state.values())
 
     def run_pending_invalidations(self) -> None:
         self._drain_pending_invalidations(posted=False)
@@ -303,13 +320,16 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         retries[identity] = boundary
                     continue
                 group = [(boundary, revision)]
-                if scheduler_root.has_app_context(AUTHORED_MOUNT_ENGINE):
-                    scopes = boundary._authored_mount_scopes()
-                    if scopes:
+                shared_host = False
+                if completion.authored_invocations_seen:
+                    scopes, host = boundary._authored_mount_scopes()
+                    shared_host = host is not None and self._host_has_authored_roots(host)
+                    if scopes or shared_host:
                         for pending in scheduler.queue:
                             if id(pending) in failed_revisions or not pending._is_installed_boundary():
                                 continue
-                            if scopes & pending._authored_mount_scopes():
+                            pending_scopes, pending_host = pending._authored_mount_scopes()
+                            if scopes & pending_scopes or (shared_host and host is pending_host):
                                 group.append((pending, pending._requested_revision))
                                 scheduler.remove(pending)
                 previous = completion.last
@@ -318,10 +338,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     # revision: it keeps its dirty marks and reruns on its next
                     # invalidation, so a component that keeps failing cannot
                     # turn the flush into a busy loop.
-                    if len(group) == 1:
+                    if len(group) == 1 and not shared_host:
                         boundary._run_boundary()
                     else:
                         with completion.attempt_scope():
+                            if shared_host:
+                                completion.note_authored_mount_plan("shared native host", ())
                             for participant, _ in group:
                                 if participant._is_installed_boundary():
                                     participant._run_boundary()
@@ -587,17 +609,17 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             for advertisement in advertisements_by_slot.values()
             if advertisement.surface_owner_id == surface_owner_id
         ]
-        seen_keys: list[object] = []
-        seen_default = False
+        seen_keys: list[tuple[bool, object]] = []
+        defaults: set[bool] = set()
         for advertisement in surface_entries:
-            if any(advertisement.key == existing_key for existing_key in seen_keys):
+            if any((advertisement.expose, advertisement.key) == prior for prior in seen_keys):
                 raise DuplicateMountAdvertisementError(
                     f"duplicate mount advertisement key {advertisement.key!r}"
                 )
-            seen_keys.append(advertisement.key)
+            seen_keys.append((advertisement.expose, advertisement.key))
             if advertisement.default:
-                if seen_default:
+                if advertisement.expose in defaults:
                     raise DuplicateMountAdvertisementError(
                         "duplicate default mount advertisement"
                     )
-                seen_default = True
+                defaults.add(advertisement.expose)

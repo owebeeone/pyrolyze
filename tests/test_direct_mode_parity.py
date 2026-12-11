@@ -486,7 +486,7 @@ for name in ("empty_app", "twin_app"):
 """
     assert _run_paired(source, driver) == [
         ["empty_app", "native container helpers must emit exactly one root UIElement"],
-        ["twin_app", "native container helpers must emit exactly one root UIElement"],
+        ["twin_app", "TwinPanel requires a host with authored mount planning"],
     ]
 
 
@@ -817,7 +817,7 @@ attempt("two roots", lambda: ctrl["set_inner"](2))
 attempt("body while broken", lambda: ctrl["set_b"]("b2"))
 attempt("one root", lambda: ctrl["set_inner"](1))
 """
-    error = "native container helpers must emit exactly one root UIElement"
+    error = "Inner requires a host with authored mount planning"
 
     def tree(body: str) -> list[object]:
         return ["root", [["inner0", [["ph", []], [body, []]]]]]

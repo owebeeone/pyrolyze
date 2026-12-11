@@ -122,6 +122,8 @@ class PendingEventHandlerBinding:
 class _CommittedUiEntry:
     generation_id: int
     element: UIElement | MountDirective
+    child_position: int = 0
+    helper_output: bool = False
 
 
 @dataclass(frozen=True, slots=True)

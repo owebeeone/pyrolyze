@@ -21,7 +21,7 @@ applies to the design.
 | --- | --- | --- |
 | Pyrolyze | `f565e7199b2f3878b6ca2450c74d509e4d0e61cd` | Commit introducing this document |
 | Pyrolyze Qt 6 | `677d1a569f27ecfc98720892349a0ac40a7b8621` | `ab048916ae2dcb8606630d359c7c1e96078d670d` |
-| Pyrolyze Tk | `f9f7779105f74a786213375e424875656d135ad4` | `a057858c10abea54f68f818d1114694cb39fe106` |
+| Pyrolyze Tk | `f9f7779105f74a786213375e446875656d135ad4` | `a057858c10abea54f68f818d1114694cb39fe106` |
 | Grip Pyrolyze | `dcce831e405a47e64a197e3793438287a38cbb89` | `42a7c5332131a4b3578af1d0d05a7469f2921b82` |
 
 The Pyrolyze change covers Direct and Transactional placement, the public

@@ -493,7 +493,9 @@ class MountableEngine:
                 node_by_el_id: dict[int, MountedMountableNode] = {}
                 mount_inputs: list[object] = []
                 for item, selectors in entries:
-                    if isinstance(item, PyrolyzeMountAdvertisement) and item.forwarded:
+                    if isinstance(item, PyrolyzeMountAdvertisement) and (
+                        item.expose or item.sealed or item.forwarded
+                    ):
                         continue
                     if isinstance(item, PyrolyzeMountAdvertisement):
                         mount_inputs.append(_NaturalMountAdvertisementAnchor(advertisement=item))
@@ -1431,7 +1433,7 @@ class MountableEngine:
         inputs: list[object] = []
         for child in children:
             if isinstance(child, PyrolyzeMountAdvertisement):
-                if not child.forwarded:
+                if not (child.expose or child.sealed or child.forwarded):
                     inputs.append(_NaturalMountAdvertisementAnchor(advertisement=child))
                 continue
             if isinstance(child, MountDirective):

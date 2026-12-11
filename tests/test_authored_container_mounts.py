@@ -797,3 +797,347 @@ assert node.mountable.children[0].text == "second"
         preamble=FAKE_ENGINE_PREAMBLE,
         env_overrides={"PYROLYZE_RUNTIME_MODE": "direct"},
     )
+
+
+def _run_placement_regression(mode: str, source: str, script: str, driver=None) -> None:
+    prelude = SOURCE.split("@pyrolyze\ndef heading", 1)[0].replace(
+        "default, mount,", "MountSelector, default, keyed, mount, use_effect,"
+    )
+    if driver is None:
+        driver = DRIVER.split("def update(", 1)[0]
+    _run_py(
+        f"SOURCE = {(prelude + source)!r}\n" + driver + script,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": mode},
+    )
+
+
+FLUSH = '''
+def flush():
+    context.run_pending_invalidations()
+    if not is_direct_mode():
+        (element,) = context.committed_ui()
+        engine.update(node, element)
+'''
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_authored_roots_keep_native_call_order_and_caller_provenance(mode: str) -> None:
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel() -> None:
+    Leaf(text="A")
+    call_native(leaf)(text="B")
+    with Box(text="C"):
+        advertise_mount("body", target=default, default=True, expose=True)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        with panel():
+            call_native(leaf)(text="caller")
+''', '''
+assert snapshot(node.mountable) == ["root", [["A", []], ["B", []], ["C", [["caller", []]]]]]
+''')
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_only_structural_scopes_contributing_roots_are_rejected(mode: str) -> None:
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    items, set_items = use_state(())
+    control["set_items"] = set_items
+    Leaf(text="first")
+    for item in keyed(items, key=lambda item: item):
+        Leaf(text=item)
+    Leaf(text="second")
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        with panel(control):
+            pass
+''', FLUSH + '''
+original = snapshot(node.mountable)
+assert original == ["root", [["first", []], ["second", []]]]
+control["set_items"](("illegal",))
+writes.clear()
+try:
+    flush()
+except (RuntimeError, ValueError):
+    assert writes == []
+else:
+    raise AssertionError("structural root was admitted")
+control["set_items"](())
+flush()
+assert snapshot(node.mountable) == original
+''')
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_public_and_local_keys_have_distinct_scopes_on_one_host(mode: str) -> None:
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    public, set_public = use_state(True)
+    control["set_public"] = set_public
+    with Box(text="panel"):
+        advertise_mount("same", target=default)
+        Leaf(text="between anchors")
+        if public:
+            advertise_mount("same", target=default, expose=True)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        with panel(control):
+            with mount(mount_key("same")):
+                Leaf(text="caller")
+''', FLUSH + '''
+assert snapshot(node.mountable)[1][0][1] == [["between anchors", []], ["caller", []]]
+control["set_public"](False)
+flush()
+assert snapshot(node.mountable)[1][0][1] == [["caller", []], ["between anchors", []]]
+''')
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_last_exposure_removal_still_validates_accepted_route(mode: str) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        'box_spec = engine._spec_for("Box")',
+        '''box_spec = engine._mountable_specs["Box"]
+box_spec = replace(box_spec, default_attach_mount_point_names=())
+engine._mountable_specs["Box"] = box_spec''',
+    )
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    phase, set_phase = use_state(0)
+    control["set_phase"] = set_phase
+    with Box(text=f"panel:{phase}"):
+        if phase != 1:
+            advertise_mount("body", target=MountSelector.named("children"), default=True, expose=True)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with panel(control):
+        Leaf(text="caller")
+''', '''
+previous = snapshot(node.mountable)
+control["set_phase"](1)
+writes.clear()
+try:
+    context.run_pending_invalidations()
+except ValueError as error:
+    assert "panel" in str(error) and "default" in str(error)
+else:
+    raise AssertionError("an invalid fallback was published")
+assert writes == []
+assert snapshot(node.mountable) == previous
+if not is_direct_mode():
+    (element,) = context.committed_ui()
+    assert element.props["text"] == "panel:0"
+control["set_phase"](2)
+''' + FLUSH + '''
+flush()
+assert snapshot(node.mountable) == ["panel:2", [["caller", []]]]
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_nested_boundary_checks_application_root_before_writes(mode: str) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)",
+        "from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ROOT_LIMIT\n"
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)\n"
+        "store.provide(AUTHORED_MOUNT_ROOT_LIMIT, 1)",
+    )
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(phase: int) -> None:
+    Box(text=f"panel:{phase}")
+    if phase == 1:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def wrapper(control: dict) -> None:
+    phase, set_phase = use_state(0)
+    control["set_phase"] = set_phase
+    with panel(phase):
+        pass
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    wrapper(control)
+''', FLUSH + '''
+control["set_phase"](1)
+writes.clear()
+try:
+    flush()
+except ValueError as error:
+    assert "root widget" in str(error)
+else:
+    raise AssertionError("an invalid app root was accepted")
+assert writes == []
+assert snapshot(node.mountable) == ["panel:0", []]
+control["set_phase"](2)
+flush()
+assert snapshot(node.mountable) == ["panel:2", []]
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_legacy_body_state_survives_first_public_route(mode: str) -> None:
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    public, set_public = use_state(False)
+    control["set_public"] = set_public
+    Box(text="old")
+    if public:
+        with Box(text="new"):
+            advertise_mount("body", target=default, default=True, expose=True)
+
+
+@pyrolyze
+def action(control: dict) -> None:
+    count, set_count = use_state(0)
+    control["set_count"] = set_count
+
+    def effect():
+        control.setdefault("effects", []).append("mount")
+        return lambda: control["effects"].append("cleanup")
+
+    use_effect(effect, deps=())
+    Leaf(text=f"value:{count}")
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        with panel(control):
+            action(control)
+''', FLUSH + '''
+setter = control["set_count"]
+setter(7)
+flush()
+assert snapshot(node.mountable) == ["root", [["old", [["value:7", []]]]]]
+control["set_public"](True)
+flush()
+setter(8)
+flush()
+assert snapshot(node.mountable) == ["root", [["old", []], ["new", [["value:8", []]]]]]
+assert control["effects"] == ["mount"]
+context.unmount()
+assert control["effects"] == ["mount", "cleanup"]
+''')
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_missing_planner_preserves_enclosing_native_props(mode: str) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace("store.provide(AUTHORED_MOUNT_ENGINE, engine)", "")
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(phase: int) -> None:
+    with Box(text="panel"):
+        advertise_mount("local", target=default)
+    if phase == 1:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    phase, set_phase = use_state(0)
+    control["set_phase"] = set_phase
+    with Box(text=f"root:{phase}"):
+        with panel(phase):
+            with mount(mount_key("local")):
+                Leaf(text="caller")
+''', FLUSH + '''
+assert snapshot(node.mountable) == ["root:0", [["panel", [["caller", []]]]]]
+control["set_phase"](1)
+writes.clear()
+try:
+    flush()
+except RuntimeError as error:
+    assert "mount planning" in str(error)
+else:
+    raise AssertionError("an unsupported mount was accepted")
+assert writes == []
+assert snapshot(node.mountable)[0] == "root:0"
+control["set_phase"](2)
+flush()
+assert snapshot(node.mountable)[0] == "root:2"
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_pending_ordinary_sibling_participates_in_authored_capacity(mode: str, reverse: bool) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        'box_spec = engine._spec_for("Box")',
+        '''box_spec = engine._mountable_specs["Box"]
+box_spec = replace(box_spec, mount_points=frozendict({
+    **box_spec.mount_points,
+    "children": replace(box_spec.mount_points["children"], max_children=2),
+}))
+engine._mountable_specs["Box"] = box_spec''',
+    )
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(control: dict) -> None:
+    expanded, set_expanded = use_state(False)
+    control["set_expanded"] = set_expanded
+    Leaf(text="panel")
+    if expanded:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def authored(control: dict) -> None:
+    with panel(control):
+        pass
+
+
+@pyrolyze
+def plain(control: dict) -> None:
+    shown, set_shown = use_state(True)
+    control["set_shown"] = set_shown
+    if shown:
+        Leaf(text="plain")
+
+
+@pyrolyze
+def ordinary(control: dict) -> None:
+    plain(control)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        authored(control)
+        ordinary(control)
+''', FLUSH + f'''
+requests = [(control["set_expanded"], True), (control["set_shown"], False)]
+for setter, value in reversed(requests) if {reverse!r} else requests:
+    setter(value)
+flush()
+assert snapshot(node.mountable) == ["root", [["panel", []], ["extra", []]]]
+control["set_shown"](True)
+writes.clear()
+try:
+    flush()
+except ValueError as error:
+    assert "max_children=2" in str(error)
+else:
+    raise AssertionError("an invalid attachment set was accepted")
+assert writes == []
+assert snapshot(node.mountable) == ["root", [["panel", []], ["extra", []]]]
+''', driver=driver)
