@@ -29,10 +29,13 @@ theme-aware children use the same theme schema on every backend.
   roots appear in emission order and follow the enclosing parent's normal
   attachment and cardinality rules. The container can work without an extra
   native wrapper. Both direct references and passed components must work.
-  A `with` invocation requires at least one eligible root even with an empty
-  caller body. Keep the existing eligibility rules for how authored calls
-  produce roots, including rejection when roots are emitted only through
-  structural slots such as keyed loops.
+  A `with` invocation requires at least one root even with an empty caller
+  body. Every emitted root must meet the existing eligibility rules. Reject
+  an invocation if a disallowed structural slot, such as a keyed loop,
+  contributes a root, including alongside eligible roots. This supersedes
+  the single-widget limit for authored `with` calls in the [component guide]
+  and its module rules table. The backend still defines application-root
+  admission.
 - **Named destinations.** The caller can select a named mount with
   `with mount(mount_key(key)):`. The selector identifies the advertised key,
   which can refer to a root or to a destination hosted inside a root. A caller
@@ -45,23 +48,40 @@ theme-aware children use the same theme schema on every backend.
   the specific child invocation and public mount key. The outer component
   chooses the name its own callers see.
 - **Default destination.** An exposed advertisement with `default=True`
-  takes precedence for unqualified caller children and caller-side
-  `mount(default)`. For several emitted roots and no exposed default, infer
-  the default only when exactly one root has a native default child mount.
-  A sole root uses the native-local fallback described under compatibility.
+  selects the destination for unqualified caller children and matches the
+  caller's `default` selector. For a multi-root invocation without an
+  exposed default, the default can be inferred only when exactly one root
+  has a native default child attachment. Use that attachment directly for
+  an inferred default. A sole root uses its existing native attachment
+  rules for any fallback.
+- **Selector order.** Try advertised alternatives in the order supplied
+  to `mount(...)`, including unpacked lists. For each selector, look
+  for a matching public route first, then a native-local advert on the
+  sole root if applicable. Use the first matching term. A missing term
+  falls through. Multiple eligible targets for one term at the selected
+  scope are ambiguous. If no advertisement matches, use the existing
+  native selector fallback for a sole root. With several roots, a
+  requested `default` can use the inferred attachment if available.
 - **Ambiguity and errors.** Before publishing or applying a candidate
-  invocation's attachment changes, including root placement, resolve its
-  caller routes and check known backend child type and capacity constraints.
-  Count children sharing an attachment, including children arriving
-  through different keys. For missing, ambiguous, or incompatible routes,
-  report the container and the requested name or default. Reject the candidate
-  and retain
-  the last committed roots, routes, and caller state on update, including
-  when another change in that candidate could have applied on its own.
+  invocation's attachment changes, including root placement, validate
+  all affected caller routes against known backend child type and capacity
+  constraints. Include live routes that reach the changed invocation
+  through one or more forwarding declarations, even when the forwarding
+  components and the caller do not rerender. Count children sharing an
+  attachment, including children arriving through different keys. When a
+  route request has no valid destination or is ambiguous or incompatible,
+  report the container and requested selectors. Reject the candidate on
+  update and retain the committed roots, bindings, placement, and caller
+  state, including when another change could have applied on its own.
   Unexpected failures during native operations follow the [runtime mode rules].
 - **Instance scope.** Two invocations can expose the same mount name. The
   caller's children go to the destinations belonging to their invocation.
-  Children routed to the same destination retain their relative order.
+- **Insertion order.** An advertisement's position is its insertion anchor
+  in the destination host. Insert children routed to the same anchor in
+  caller emission order, including when different forwarded keys reach
+  that anchor. Distinct anchors retain their position relative to each
+  other and authored content even when they share a native attachment.
+  Routes without an anchor follow ordinary native attachment order.
 
 ## Compatibility and State
 
@@ -69,14 +89,12 @@ theme-aware children use the same theme schema on every backend.
   Existing generated containers, local native-container advertisements,
   and native-local `mount(default)` retain their documented behavior.
   See the [component guide] and the [mount point reference].
-- For a single-root invocation, give an applicable exposed route precedence
-  for the requested name or default. Otherwise pass the caller's children
-  and selectors to the sole root's existing native attachment path. Plain
-  children use that root's ordinary attachment. A named selector can select
-  a native-local advert on the root, and `mount(default)` can select its
-  native-local default advert, including its attachment and anchor order.
-  Only exposed or explicitly forwarded public routes participate in public
-  lookup. The native-local fallback does not forward nested public routes.
+- An unchanged single-root caller can still select a native-local advert
+  on that root by name or with `mount(default)`, preserving attachment and
+  anchor order. Plain children use the root's ordinary attachment when
+  there is no exposed default. Public lookup includes exposed and explicitly
+  forwarded routes of the current invocation. The native-local fallback
+  stays on the sole root's native-local surface.
 - An author can evolve a component from one root to several without changing
   its callers when their existing destinations remain available and
   unambiguous. The same applies to moving a named destination within a
@@ -304,9 +322,9 @@ Tk and run the theming scenario on both.
 3. A multi-root component with exactly one native root default accepts
    unqualified content without a separate declaration. An exposed default
    takes precedence for unqualified content and caller-side `mount(default)`.
-   A component receiving only named content works without a default. The
-   existing authored-root rejection still applies to zero roots and to
-   roots supplied only through structural slots.
+   A component receiving only named content works without a default.
+   Compare a valid sibling-root invocation with zero roots, roots supplied
+   by a disallowed structural slot, and a mix of eligible and disallowed roots.
 4. Two instances expose the same names. Each receives only its own content.
    The result is the same when the caller supplies the component as a function
    argument.
@@ -318,9 +336,13 @@ Tk and run the theming scenario on both.
    exceeding capacity at one attachment. Each failed update preserves
    the previously committed roots, placement, order, and caller state.
    A later valid update recovers.
-7. An outer component forwards one named mount from a specific nested
-   invocation. Callers can use the forwarded name, and a request for an
-   unforwarded name produces a routing diagnostic.
+7. An outer component forwards an actions mount from one of two nested
+   invocations advertising it. An unforwarded name produces a routing
+   diagnostic. Mount a stateful child through the forwarded name, then
+   invalidate only the chosen invocation and make its target disappear.
+   Verify that the old host and child survive with the original binding.
+   Change that invocation to offer the same mount at a valid new host and
+   verify that the same Pyrolyze child recovers there with its state.
 8. On Qt 6 and Tk, mount themed and unthemed peers together using the same
    portable widget source and theme data across backends. Change the routed
    button's local state, edit one supported theme parameter through Grip,
@@ -329,6 +351,18 @@ Tk and run the theming scenario on both.
    unthemed peer's appearance and the caller children's Pyrolyze identity,
    edited state, placement, and order. A backend can ignore an unsupported
    field while applying the supported fields from the same theme.
+9. Keep one caller's ordered selector list as its container evolves from
+   one root with native-local adverts to several roots with exposed adverts.
+   Check preference when both keys exist, fallback when only the second key
+   exists, and a diagnostic when neither exists. Repeat with an unpacked
+   list. On a sole-root container with a native-local named advert and an
+   exposed default, check that reversing their selector order changes the
+   selected destination accordingly.
+10. Use two advertised anchors on one ordered attachment with an authored
+    child between them. Emit caller children in reverse anchor order and
+    verify their placement follows anchor order. Expose two names that
+    forward to one anchor and verify caller order there despite the
+    different names. Scenario 6 checks capacity at the shared attachment.
 
 ## Open Decisions
 
