@@ -29,24 +29,36 @@ theme-aware children use the same theme schema on every backend.
   roots appear in emission order and follow the enclosing parent's normal
   attachment and cardinality rules. The container can work without an extra
   native wrapper. Both direct references and passed components must work.
+  A `with` invocation requires at least one eligible root even with an empty
+  caller body. Keep the existing eligibility rules for how authored calls
+  produce roots, including rejection when roots are emitted only through
+  structural slots such as keyed loops.
 - **Named destinations.** The caller can select a named mount with
-  `with mount(key):`. A name can refer to a root or to a destination hosted
-  inside one of the roots. A caller using only named mounts can omit a default.
+  `with mount(mount_key(key)):`. The selector identifies the advertised key,
+  which can refer to a root or to a destination hosted inside a root. A caller
+  using only named mounts can omit a default.
 - **Explicit exposure.** Use `advertise_mount(..., expose=True)` to publish a
-  mount to callers of the authored component. A nested component's exposed
-  mounts are visible to its direct caller. They are visible to callers of
-  the outer component only when it explicitly forwards them. Forwarding
-  identifies the specific child invocation and public mount key. The outer
-  component chooses the name its own callers see.
+  mount to callers of the authored component. The default, `expose=False`,
+  declares a native-local advertisement. A nested component's exposed mounts
+  are visible to its direct caller. They are visible to callers of the outer
+  component only when it explicitly forwards them. Forwarding identifies
+  the specific child invocation and public mount key. The outer component
+  chooses the name its own callers see.
 - **Default destination.** An exposed advertisement with `default=True`
   takes precedence for unqualified caller children and caller-side
-  `mount(default)`. Without an exposed default, infer one only when exactly
-  one emitted root has a native default child mount.
-- **Ambiguity and errors.** When supplied content needs a destination and
-  Pyrolyze cannot resolve it uniquely, report the container and the requested
-  name or default. An invalid route must leave the last committed UI intact
-  on update. Resolved destinations follow the backend's existing child type
-  and capacity rules.
+  `mount(default)`. For several emitted roots and no exposed default, infer
+  the default only when exactly one root has a native default child mount.
+  A sole root uses the native-local fallback described under compatibility.
+- **Ambiguity and errors.** Before publishing or applying a candidate
+  invocation's attachment changes, including root placement, resolve its
+  caller routes and check known backend child type and capacity constraints.
+  Count children sharing an attachment, including children arriving
+  through different keys. For missing, ambiguous, or incompatible routes,
+  report the container and the requested name or default. Reject the candidate
+  and retain
+  the last committed roots, routes, and caller state on update, including
+  when another change in that candidate could have applied on its own.
+  Unexpected failures during native operations follow the [runtime mode rules].
 - **Instance scope.** Two invocations can expose the same mount name. The
   caller's children go to the destinations belonging to their invocation.
   Children routed to the same destination retain their relative order.
@@ -57,6 +69,14 @@ theme-aware children use the same theme schema on every backend.
   Existing generated containers, local native-container advertisements,
   and native-local `mount(default)` retain their documented behavior.
   See the [component guide] and the [mount point reference].
+- For a single-root invocation, give an applicable exposed route precedence
+  for the requested name or default. Otherwise pass the caller's children
+  and selectors to the sole root's existing native attachment path. Plain
+  children use that root's ordinary attachment. A named selector can select
+  a native-local advert on the root, and `mount(default)` can select its
+  native-local default advert, including its attachment and anchor order.
+  Only exposed or explicitly forwarded public routes participate in public
+  lookup. The native-local fallback does not forward nested public routes.
 - An author can evolve a component from one root to several without changing
   its callers when their existing destinations remain available and
   unambiguous. The same applies to moving a named destination within a
@@ -85,7 +105,9 @@ theme-aware children use the same theme schema on every backend.
 - **Theme-aware composition.** The panel and theme-aware children supplied by
   its caller use the same active theme, including children routed through
   named mounts. Changing the theme updates appearance while preserving
-  caller-child identity, state, placement, and order.
+  caller-child identity, state, placement, and order. A live edit or preset
+  change affects the widgets using that theme. Unthemed peers and widgets
+  using another theme keep their own appearance within the same application.
 - **Native rendering.** Each backend maps the same schema to its toolkit.
   Qt can use palettes or style sheets, and Tk can use ttk styles. A backend
   can skip a schema field it cannot represent and retain its normal
@@ -134,7 +156,7 @@ status label goes into the main area.
 
 ```python
 #@pyrolyze
-from pyrolyze.api import advertise_mount, mount, pyrolyze
+from pyrolyze.api import advertise_mount, mount, mount_key, pyrolyze
 from pyrolyze_tk.generated_library import TkinterUiLibrary as Tk
 
 
@@ -153,7 +175,9 @@ def workspace(title: str) -> None:
                 )
 
     with Tk.CTtkFrame(padding=8):
-        advertise_mount("body", target=Tk.mounts.pack, default=True, expose=True)
+        advertise_mount(
+            "body", target=Tk.mounts.pack, default=True, expose=True
+        )
 
     with Tk.CTtkFrame(padding=4):
         advertise_mount("footer", target=Tk.mounts.pack, expose=True)
@@ -163,13 +187,13 @@ def workspace(title: str) -> None:
 def dashboard() -> None:
     with Tk.CTtkFrame():
         with workspace("Workspace"):
-            with mount("title_extra"):
+            with mount(mount_key("title_extra")):
                 Tk.CTtkLabel(text="Draft")
-            with mount("actions"):
+            with mount(mount_key("actions")):
                 Tk.CTtkButton(text="Refresh")
                 Tk.CTtkButton(text="Filter")
             Tk.CTtkLabel(text="Status: ready")
-            with mount("footer"):
+            with mount(mount_key("footer")):
                 Tk.CTtkLabel(text="Last updated at 10:00")
 ```
 
@@ -177,7 +201,7 @@ def dashboard() -> None:
 
 If the workspace uses a separate authored header, it can forward that
 invocation's public actions mount as `header_actions`. The workspace's
-caller uses `with mount("header_actions"):`.
+caller uses `with mount(mount_key("header_actions")):`.
 
 ```python
 with header():
@@ -211,32 +235,68 @@ def overview() -> None:
 
 ### Applying a live Grip theme to the portable panel
 
-This sketch reads the active appearance parameters from an app-owned Grip.
-The theme scope and portable widget calls are illustrative. Editing a value
-such as the header's foreground color updates the mounted panel through the
-same subscription that handles a preset change.
+This sketch reads appearance parameters from an app-owned Grip. The
+illustrative portable widgets are selected by each backend's registration.
+`column` supplies one application root with a sibling-capable layout.
+`workspace_panel` supplies the theme-aware header and title, body, and
+footer, with the same mount keys as the Tk attachment example. Qt and Tk
+use the same sketch, including the stateful action button supplied by the
+caller. An app can mount `portable_dashboard` for normal toolkit styling.
+The comparison puts two copies under one root, with Grip driving one of
+them through the app's `APP_THEME` value.
 
 ```python
 # Illustrative authoring API
+from grip_pyrolyze import use_grip
+from pyrolyze.api import mount, mount_key, pyrolyze, use_state
+
+from portable_widgets import button, column, text, theme_scope, workspace_panel
+
+
 @pyrolyze
-def themed_dashboard() -> None:
+def action_counter() -> None:
+    clicks, set_clicks = use_state(0)
+    button(f"Refresh ({clicks})", on_click=lambda: set_clicks(clicks + 1))
+
+
+@pyrolyze
+def dashboard_content() -> None:
+    with workspace_panel("Workspace"):
+        with mount(mount_key("actions")):
+            action_counter()
+        text("Status: ready")
+        with mount(mount_key("footer")):
+            text("Last updated at 10:00")
+
+
+@pyrolyze
+def portable_dashboard() -> None:
+    with column():
+        dashboard_content()
+
+
+@pyrolyze
+def theme_comparison() -> None:
     active_theme = use_grip(APP_THEME)
-    with theme_scope(active_theme):
-        with workspace("Workspace"):
-            with mount("actions"):
-                button("Refresh")
-            text("Status: ready")
-            with mount("footer"):
-                text("Last updated at 10:00")
+    with column():
+        with column():
+            with theme_scope(active_theme):
+                dashboard_content()
+        portable_dashboard()
 ```
 
 ## Acceptance Scenarios
 
-Run the mount scenarios in both modes on the generic test backend. Confirm
-native attachment with Qt 6 or Tk and run the theming scenario on both.
+Run the same mount scenarios in Direct and Transactional Mode using the
+existing [paired-mode tests] as a model. Verify the active mode and compare
+effective attachments in both runs. Confirm native attachment with Qt 6 or
+Tk and run the theming scenario on both.
 
 1. A single-root panel still puts its own header before the caller's children.
-   Existing local named mounts and `mount(default)` behave as before.
+   Give the root a native-local default advert targeting a different
+   attachment from its ordinary default. From the authored caller, check
+   the attachment and order for a named selector, `mount(default)`, and an
+   unqualified child relative to the content at the advert's anchor.
 2. A workspace emits header, main-area, and footer roots in order under a
    parent that accepts siblings. Title accessories and actions reach their
    separate nested hosts, default content goes into the main area, and footer
@@ -244,25 +304,31 @@ native attachment with Qt 6 or Tk and run the theming scenario on both.
 3. A multi-root component with exactly one native root default accepts
    unqualified content without a separate declaration. An exposed default
    takes precedence for unqualified content and caller-side `mount(default)`.
-   A component receiving only named content works without a default.
+   A component receiving only named content works without a default. The
+   existing authored-root rejection still applies to zero roots and to
+   roots supplied only through structural slots.
 4. Two instances expose the same names. Each receives only its own content.
    The result is the same when the caller supplies the component as a function
    argument.
 5. A stateful child keeps its state when its named host moves within the
    component. Unaffected children remain mounted and correctly ordered.
-6. A missing or ambiguous selected destination produces a routing diagnostic.
-   A failed update preserves the previously committed children and a later
-   valid update recovers.
+6. A missing or ambiguous destination produces a routing diagnostic.
+   On update, combine a valid host move with a uniquely resolved route
+   that cannot accept its child type. Repeat with different public keys
+   exceeding capacity at one attachment. Each failed update preserves
+   the previously committed roots, placement, order, and caller state.
+   A later valid update recovers.
 7. An outer component forwards one named mount from a specific nested
    invocation. Callers can use the forwarded name, and a request for an
    unforwarded name produces a routing diagnostic.
-8. Run the opt-in Grip theme demo on Qt 6 and Tk with the same theme data
-   and portable widget source. While the panel is mounted, edit one theme
-   parameter and then select a distinct preset through Grip. Verify
-   visible updates to supported roles and preserve caller-child state,
-   placement, and order. A backend can ignore an unsupported field while
-   applying supported fields from the same theme. With theming disabled,
-   the workspace uses normal toolkit styling.
+8. On Qt 6 and Tk, mount themed and unthemed peers together using the same
+   portable widget source and theme data across backends. Change the routed
+   button's local state, edit one supported theme parameter through Grip,
+   and then select a distinct preset while mounted. Verify visible style
+   updates for themed panel regions and routed children. Verify the
+   unthemed peer's appearance and the caller children's Pyrolyze identity,
+   edited state, placement, and order. A backend can ignore an unsupported
+   field while applying the supported fields from the same theme.
 
 ## Open Decisions
 
@@ -274,3 +340,5 @@ native attachment with Qt 6 or Tk and run the theming scenario on both.
 
 [component guide]: ../docs/guide/components.md#your-own-with-containers
 [mount point reference]: ../docs/user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount
+[runtime mode rules]: ../docs/user/Runtime_Modes.md
+[paired-mode tests]: ../tests/test_direct_mode_parity.py
