@@ -222,10 +222,14 @@ teardown checks enabled on both sides.
 - Use the [visible Qt latency cases](QtUpdateLatency.md) to check redraw
   impact separately from offscreen timings.
 
-The operator requires no serious slowdown. As a proposed review trigger,
-investigate a median slowdown of 10% or more in a workload, or any visible
-responsiveness loss. Repeat flagged comparisons in at least three matched
-pairs and examine run-to-run spread and milliseconds lost. A smaller
-repeatable change that harms interaction also counts. Resolve serious
-regressions before implementation acceptance. The numerical trigger is a
-working default. This design review establishes no performance result.
+The operator considers up to **5% slower in Direct Mode** generally
+acceptable. Compare each workload's median elapsed time with its Direct
+baseline. Investigate a slowdown above 5%. Transactional Mode retains
+the proposed investigation trigger of 10% or more against its own
+baseline.
+
+In either mode, investigate visible responsiveness loss at any percentage.
+Repeat flagged comparisons in at least three matched pairs and examine
+run-to-run spread and milliseconds lost. Resolve serious regressions before
+implementation acceptance. This design review establishes no performance
+result.

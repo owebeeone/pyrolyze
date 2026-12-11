@@ -35,7 +35,13 @@ deferral remains unchanged.
 The [performance checks](AuthoredContainerMountRecoveryDesign.md#performance-acceptance)
 compare both modes with their own pre-change implementation, including
 sparse and bulk updates and visible Qt latency. Retain individual samples
-alongside the visible profiler summaries. The proposed 10% investigation
-trigger is a working default. Smaller changes that hurt responsiveness
-also warrant action. No benchmarks or runtime tests ran in this design
-review.
+alongside the visible profiler summaries. The reviewed revision proposed a 10%
+investigation trigger. No benchmarks or runtime tests ran in this review.
+
+## Operator clarification after review
+
+The operator subsequently set a working tolerance of up to 5% slower
+for Direct Mode only. Investigate larger median slowdowns per workload
+against the Direct baseline. Transactional Mode retains the proposed
+10% investigation trigger. Any visible responsiveness loss still
+warrants investigation in either mode.
