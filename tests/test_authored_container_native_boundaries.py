@@ -195,3 +195,96 @@ try:
 finally:
     root.close()
 """)
+
+
+
+@pytest.mark.parametrize(
+    ("mode", "dependent"),
+    [("direct", False), ("transactional", False), ("transactional", True)],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("application", [False, True])
+def test_rejected_parent_preserves_queued_child(
+    mode: str, dependent: bool, reverse: bool, application: bool,
+) -> None:
+    source = f"""
+from pyrolyze.api import advertise_mount, default, mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(invalid):
+    with Qt.CQGroupBox(objectName="panel"):
+        advertise_mount("local", target=default, expose={application!r})
+    if invalid:
+        Qt.CQMenuBar(nativeMenuBar=False)
+
+@pyrolyze
+def sibling(control):
+    text, set_text = use_state("before")
+    control["update"] = set_text
+    use_effect(lambda: control["effects"].append(text), deps=(text,))
+    if {dependent!r} and text == "after":
+        if {application!r}:
+            Qt.CQWidget(objectName="competing")
+            Qt.CQWidget(objectName="another")
+        else:
+            Qt.CQLabel(text, objectName="competing central widget")
+    elif not {application!r}:
+        Qt.CQStatusBar(toolTip=text, objectName="status")
+
+@pyrolyze
+def app(control):
+    invalid, set_invalid = use_state(False)
+    control["invalidate"] = set_invalid
+    if {application!r}:
+        if not invalid:
+            with panel(False):
+                pass
+        sibling(control)
+    else:
+        with Qt.CQMainWindow():
+            with panel(invalid):
+                with mount(mount_key("local")):
+                    Qt.CQVBoxLayout()
+            sibling(control)
+"""
+    if application:
+        diagnostic = "received 2" if dependent else "received 0"
+    else:
+        diagnostic = "no exposed mount matched"
+    expected = ["before"] if dependent else ["before", "after"]
+    _run_qt(mode, f"""
+import logging
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze_qt6.native_host import mount_root
+
+errors = []
+
+class CaptureErrors(logging.Handler):
+    def emit(self, record):
+        if record.exc_info:
+            errors.append(record.exc_info[1])
+
+logger = logging.getLogger("pyrolyze_qt6.native_host")
+logger.addHandler(CaptureErrors())
+control = {{"effects": []}}
+app = load_transformed_namespace({source!r}, module_name="rejected_parent_qt")["app"]
+root = mount_root(app, control)
+try:
+    window = root.widget
+    status = None if {application!r} else window.statusBar()
+    requests = [(control["invalidate"], True), (control["update"], "after")]
+    for setter, value in reversed(requests) if {reverse!r} else requests:
+        setter(value)
+    for _ in range(8):
+        root.host.app.processEvents()
+    assert root.widget is window and not root.closed
+    assert len(errors) == 1, errors
+    assert {diagnostic!r} in str(errors[0])
+    assert control["effects"] == {expected!r}, control["effects"]
+    if status is not None:
+        assert window.statusBar() is status and status.toolTip() == {expected[-1]!r}
+        assert window.centralWidget().objectName() == "panel"
+finally:
+    root.close()
+""")

@@ -371,21 +371,14 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 previous = completion.last
                 body_failure = None
                 recovered: set[RenderContextStateMgr] = set()
-                affected: dict[int, ContextBaseStateMgr | None] | None = None
+                separate_hosts: tuple[RenderContextStateMgr, ...] | None = None
                 try:
                     # A boundary that raises is not re-queued at the same
                     # revision: it keeps its dirty marks and reruns on its next
                     # invalidation, so a component that keeps failing cannot
                     # turn the flush into a busy loop.
-                    if len(group) == 1 and not shared_host:
-                        if covered and engine is not None:
-                            # The scheduler consumed the descendant's queue entry,
-                            # but its admitted input still belongs to this attempt.
-                            inputs = completion.existing_render_inputs((boundary,))
-                            with hold_render_state(scheduler_root, inputs):
-                                boundary._run_boundary()
-                        else:
-                            boundary._run_boundary()
+                    if len(group) == 1 and not shared_host and not (covered and engine is not None):
+                        boundary._run_boundary()
                     else:
                         inputs = completion.existing_render_inputs(participant for participant, _ in group)
                         with hold_render_state(scheduler_root, inputs):
@@ -407,9 +400,17 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                     and rejected.reuse_ready and rejected.published is False
                                     and completion._quarantine_cause is None
                                 ):
-                                    affected = dict(completion.authored_hosts)
+                                    # Covered entries were dequeued with the ancestor.
+                                    # Try them against accepted output while their
+                                    # original inputs are still held.
+                                    separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
+                                    separate = set(separate_hosts)
+                                    candidates = [
+                                        participant for participant, _ in group if participant is not body_failure
+                                    ]
+                                    candidates.extend(child for child in covered if child not in separate)
                                     recovered = self._recover_unchanged_attachments(
-                                        (participant for participant, _ in group if participant is not body_failure),
+                                        candidates,
                                         rejection,
                                         failures,
                                     )
@@ -441,10 +442,11 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             scheduler.request(participant)
                             continue
                         failed_revisions[id(participant)] = (participant, attempted_revision)
-                    if isinstance(error, AuthoredMountError) and affected is None and finished.published is False:
-                        affected = completion.authored_hosts
-                    if affected and id(None) not in affected:
-                        self._requeue_independent_hosts(covered, affected, scheduler)
+                    if isinstance(error, AuthoredMountError) and separate_hosts is None and finished.published is False:
+                        separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
+                    for child in separate_hosts or ():
+                        if child._is_installed_boundary() and child._invoke_dirty:
+                            scheduler.request(child)
                     published |= finished.published
                 else:
                     finished = completion.last
@@ -486,7 +488,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         completion = _require_completion(self._scheduler_root_state_mgr)
         published = set()
         for boundary in boundaries:
-            if not boundary._is_installed_boundary():
+            if not boundary._is_installed_boundary() or not boundary._invoke_dirty:
                 continue
             previous = completion.last
             try:
@@ -508,17 +510,20 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         return published
 
     @staticmethod
-    def _requeue_independent_hosts(
+    def _independent_hosts(
         covered: list[RenderContextStateMgr],
         affected: dict[int, ContextBaseStateMgr | None],
-        scheduler: _InvalidationScheduler,
-    ) -> None:
+    ) -> tuple[RenderContextStateMgr, ...]:
+        if not affected or id(None) in affected:
+            return ()
+
         def containing_hosts(host: ContextBaseStateMgr | None) -> Iterator[int]:
             while host is not None:
                 yield id(host)
                 host = enclosing_native_host(host)
 
         enclosing_affected = {identity for host in affected.values() for identity in containing_hosts(host)}
+        independent = []
         for boundary in covered:
             if not boundary._is_installed_boundary() or not boundary._invoke_dirty:
                 continue
@@ -526,9 +531,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             if host is not None and id(host) not in enclosing_affected and all(
                 identity not in affected for identity in containing_hosts(host)
             ):
-                scheduler.request(boundary)
-
-
+                independent.append(boundary)
+        return tuple(independent)
 
     def debug_children_of(self, slot_id: Any = None) -> tuple[Any, ...]:
         if slot_id is None:
