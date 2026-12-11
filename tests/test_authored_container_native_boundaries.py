@@ -376,3 +376,118 @@ finally:
     root.close()
     grok.close()
 """)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("source_kind", ["state", "store", "grip"])
+def test_notification_to_rejected_owner_renders_latest(
+    mode: str, nested: bool, source_kind: str,
+) -> None:
+    if source_kind == "grip":
+        pytest.importorskip("grip_core")
+        pytest.importorskip("grip_pyrolyze")
+    read = (
+        'phase, control_set = use_state(0)\n    control["publish"] = control_set'
+        if source_kind == "state" else 'phase = use_grip(control["value"])'
+    )
+    source = f"""
+from pyrolyze.api import advertise_mount, mount, mount_key, pyrolyze, use_state, use_effect
+from {"grip_pyrolyze" if source_kind == "grip" else "pyrolyze.api"} import use_grip
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(phase):
+    if {source_kind == "store"!r}:
+        with Qt.CQStatusBar(objectName="fixed"):
+            advertise_mount("local")
+        if phase == 1:
+            Qt.CQLabel("extra")
+    else:
+        Qt.CQLabel(str(phase), objectName="phase")
+        Qt.CQMenuBar(nativeMenuBar=False)
+        if phase == 1:
+            Qt.CQStatusBar(objectName="duplicate")
+
+@pyrolyze
+def {"window" if nested else "app"}(control):
+    {read}
+    control["reads"].append(phase)
+    use_effect(lambda: control["effects"].append(phase), deps=(phase,))
+    if phase == 1 and control.pop("advance", False):
+        control["publish"](2)
+    with Qt.CQMainWindow(windowTitle=str(phase)):
+        with panel(phase):
+            if {source_kind == "store"!r}:
+                with mount(mount_key("local")):
+                    Qt.CQLabel(str(phase), objectName="phase")
+        if {source_kind != "store"!r}:
+            Qt.CQStatusBar(objectName="fixed")
+"""
+    if nested:
+        source += "\n@pyrolyze\ndef app(control):\n    window(control)\n"
+    _run_qt(mode, f"""
+import logging
+from PySide6.QtWidgets import QLabel
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze.runtime import ExternalStoreRef
+from pyrolyze_qt6.native_host import mount_root
+
+class Store:
+    def __init__(self):
+        self.value = 0
+        self.listeners = []
+
+    def ref(self):
+        def subscribe(callback):
+            self.listeners.append(callback)
+            return lambda: self.listeners.remove(callback)
+        return ExternalStoreRef(identity=self, subscribe=subscribe, get=lambda: self.value)
+
+    def publish(self, value):
+        self.value = value
+        for callback in tuple(self.listeners):
+            callback()
+
+errors = []
+class Capture(logging.Handler):
+    def emit(self, record):
+        if record.exc_info:
+            errors.append(str(record.exc_info[1]))
+
+logging.getLogger("pyrolyze_qt6.native_host").addHandler(Capture())
+control = {{"reads": [], "effects": [], "advance": True}}
+options = {{}}
+if {source_kind == "grip"!r}:
+    from grip_core import GripRegistry, Grok, create_atom_value_tap
+    from grip_pyrolyze import install_grip_session
+    registry = GripRegistry()
+    value = registry.add("AuthoredMounts.OwnerRefresh", 0)
+    grok = Grok(registry=registry)
+    tap = create_atom_value_tap(value, initial=0)
+    grok.main_home_context.register_tap(tap)
+    control.update(value=value, publish=tap.set)
+    options["configure_store"] = lambda store: install_grip_session(store, grok)
+elif {source_kind == "store"!r}:
+    store = Store()
+    control.update(value=store, publish=store.publish)
+app = load_transformed_namespace({source!r}, module_name="rejected_owner_refresh")["app"]
+root = mount_root(app, control, **options)
+try:
+    window = root.widget
+    status = window.statusBar()
+    for expected_errors in (1, 2):
+        control["publish"](1)
+        for _ in range(12):
+            root.host.app.processEvents()
+        assert len(errors) == expected_errors, errors
+        assert {"no exposed mount matched" if source_kind == "store" else "status_bar"!r} in errors[-1], errors
+        assert root.widget is window and window.statusBar() is status
+        assert window.windowTitle() == window.findChild(QLabel, "phase").text() == "2", control["reads"]
+        assert control["effects"] == [0, 2], control["effects"]
+    assert control["reads"] == [0, 1, 2, 1], control["reads"]
+finally:
+    root.close()
+    if {source_kind == "grip"!r}:
+        grok.close()
+""")

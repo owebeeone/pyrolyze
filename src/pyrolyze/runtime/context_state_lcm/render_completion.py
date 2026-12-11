@@ -27,6 +27,7 @@ from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AUTHORED_MOUNT_ROOT_LIMIT,
     ON_APPLICATION_ROOT_EMPTIED,
+    NativeCapacityError,
     disjoint_recovery_roles,
     route_error,
     same_attachment_tree,
@@ -1750,6 +1751,15 @@ class _RenderCompletion:
                 if isinstance(element, UIElement):
                     validate_attachments(engine, element)
         except ValueError as error:
+            if isinstance(error, NativeCapacityError):
+                for host in self.authored_hosts.values():
+                    if not isinstance(host, ContainerSlotContextStateMgr):
+                        continue
+                    if any(element is error.host for element in host.ui_state):
+                        # Earlier independent recoveries can replace the
+                        # committed projection before the next group runs.
+                        error.bind_host(host._accepted_native_root(), read_host=host._accepted_native_root)
+                        break
             requests = tuple(
                 request for terms in self._authored_mount_plans.values() for request in terms
             )

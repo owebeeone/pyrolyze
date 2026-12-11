@@ -56,6 +56,22 @@ class RejectedNativeRoles:
     read_host: Callable[[], UIElement | None] | None = None
 
 
+class NativeCapacityError(ValueError):
+    """Retain all conflicting roles on the projected host until its owner is known."""
+
+    def __init__(self, error: ValueError, host: UIElement, roles: frozenset[str]) -> None:
+        super().__init__(str(error))
+        self.host = host
+        self.roles = roles
+        self.native_roles: RejectedNativeRoles | None = None
+
+    def bind_host(
+        self, accepted: UIElement | None, *, read_host: Callable[[], UIElement | None] | None = None,
+    ) -> None:
+        if accepted is not None and accepted.kind == self.host.kind:
+            self.native_roles = RejectedNativeRoles(accepted, self.roles, read_host)
+
+
 class AuthoredMountError(ValueError):
     """An authored invocation could not place its contributions."""
 
@@ -83,6 +99,8 @@ def route_error(
             descriptions.append(terms)
     selected = ", ".join(descriptions) if descriptions else "enclosing placement"
     result = AuthoredMountError(f"{component} [{selected}]: {error}")
+    if native_roles is None and isinstance(error, NativeCapacityError):
+        native_roles = error.native_roles
     result.native_roles = native_roles
     return result
 
@@ -483,8 +501,21 @@ def validate_attachments(
         (attachment.element, attachment.element.slot_id, attachment.mount_point, attachment.values)
         for attachment in attachments
     ))
+    # Keep the first diagnostic while excluding every competing role on
+    # this host from recovery, even when one participant spans two roles.
+    conflicts: dict[str, ValueError] | None = None
     for state in states.values():
-        _validate_mount_state(state)
+        try:
+            _validate_mount_state(state)
+        except ValueError as error:
+            if engine._has_cross_role_attachment_constraints():
+                raise
+            if conflicts is None:
+                conflicts = {}
+            conflicts.setdefault(state.mount_point.name, error)
+    if conflicts:
+        first = next(iter(conflicts.values()))
+        raise NativeCapacityError(first, element, frozenset(conflicts)) from first
     engine._validate_planned_host(spec, states)
     if nested:
         for attachment in attachments:
