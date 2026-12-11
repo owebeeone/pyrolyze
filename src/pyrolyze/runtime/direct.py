@@ -86,7 +86,7 @@ _CTX_PARAM_CACHE_ATTR = "_pyrolyze_direct_ctx_param"
 _CLEAN_DIRTY_CACHE_ATTR = "_pyrolyze_direct_clean_dirty_state"
 _BUILTIN_USE_STATE: Any = None
 _EMPTY_DIRTY_STATE = dirtyof()
-_NO_NATIVE_SYNC_DEFERRAL = nullcontext()
+_NO_RENDER_SCOPE = nullcontext()
 # Key, inside each slot-locals map, of the token naming the slot instance that
 # owns the map. Copies made for later renders of the same instance keep it; a
 # slot retired and later re-created starts a new token.
@@ -395,6 +395,7 @@ class _MountPreparation:
     changed_providers: set[_ContextProvider] = field(default_factory=set)
     prepared_subscribers: dict[_ContextProvider, set[_ComponentFiber]] = field(default_factory=dict)
     retained_components: list[tuple[_ComponentFiber, _ComponentEmit]] = field(default_factory=list)
+    affected_hosts: set[_NativeFiber] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -1719,7 +1720,7 @@ class DirectRenderContext:
         # their children) that have not fired it yet. Releasing one skips its
         # ``on_unmount``, keeping the two paired per native object.
         self._unfired_nodes: dict[int, MountedMountableNode] = {}
-        self._deferred_native_syncs: dict[_NativeFiber, bool] = {}
+        self._deferred_native_syncs: dict[_NativeFiber | None, bool] = {}
 
     @property
     def root_mounted(self) -> MountedMountableNode | None:
@@ -1968,7 +1969,8 @@ class DirectRenderContext:
                 batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
                 self._dirty_fibers.clear()
             shared_hosts: dict[_NativeFiber | None, list[_ComponentFiber]] = {}
-            if self.app_context_store.has(AUTHORED_MOUNT_ENGINE):
+            can_plan_mounts = self.app_context_store.has(AUTHORED_MOUNT_ENGINE)
+            if can_plan_mounts:
                 for fiber in batch:
                     if fiber is not self._root_fiber:
                         shared_hosts.setdefault(fiber.parent_native, []).append(fiber)
@@ -1980,13 +1982,17 @@ class DirectRenderContext:
             for fiber in batch:
                 if self._closed:
                     return
-                if fiber.unmounted or not fiber.dirty or fiber in handled:
+                # Re-armed fibers belong to the next snapshot of the dirty set.
+                if (
+                    fiber.unmounted or not fiber.dirty or fiber in handled
+                    or fiber in self._dirty_fibers
+                ):
                     continue
                 try:
                     parent = fiber.parent_native
                     group = [
                         candidate for candidate in shared_hosts.get(parent, ())
-                        if candidate.dirty and not candidate.unmounted
+                        if candidate.dirty and not candidate.unmounted and candidate not in self._dirty_fibers
                     ]
                     if group and fiber is not self._root_fiber:
                         owner = self._root_fiber if parent is None else parent
@@ -1996,13 +2002,19 @@ class DirectRenderContext:
                         with hold_render_state(self, self._existing_render_inputs(participants)):
                             self._render_shared_mount_host(parent, participants, attempt)
                     else:
-                        self._render_component_fiber(
-                            fiber,
-                            dirty_state=_clean_dirty_state_for_fiber(fiber),
-                            attempt=attempt,
-                            is_initial=False,
-                            slot_children=None,
+                        input_scope = (
+                            hold_render_state(self, self._existing_render_inputs((fiber,)))
+                            if can_plan_mounts and fiber is self._root_fiber and len(batch) > 1
+                            else _NO_RENDER_SCOPE
                         )
+                        with input_scope:
+                            self._render_component_fiber(
+                                fiber,
+                                dirty_state=_clean_dirty_state_for_fiber(fiber),
+                                attempt=attempt,
+                                is_initial=False,
+                                slot_children=None,
+                            )
                 except _BodyExecutionError as wrapped:
                     attempt.body_errors.append(wrapped.original)
 
@@ -2137,11 +2149,11 @@ class DirectRenderContext:
                         accepted.append(fiber)
                     else:
                         steps.close()
-            with self._defer_native_syncs({host}) if host is not None else _NO_NATIVE_SYNC_DEFERRAL:
+            with self._defer_native_syncs({host}):
                 for fiber in accepted:
                     self._apply_component_render(stages[fiber])
-            if host is None:
-                self._sync_application_root()
+                if host is None:
+                    self._sync_application_root()
         finally:
             for steps in stages.values():
                 steps.close()
@@ -2802,7 +2814,9 @@ class DirectRenderContext:
         mount_preparation: _MountPreparation,
     ) -> None:
         """Prepare changed calls through ordinary wrappers before native writes."""
-        def stage(entry: _ComponentEmit, previous: _ChildFiber | None) -> None:
+        def stage(
+            entry: _ComponentEmit, previous: _ChildFiber | None, native_host: _NativeFiber | None
+        ) -> None:
             try:
                 prepared = entry.prepared_root or self._stage_mounted_call(
                     fiber, entry, previous, attempt, prepared_children, mount_preparation=mount_preparation,
@@ -2816,7 +2830,9 @@ class DirectRenderContext:
                     for child in previous.child_fibers:
                         visit_retained(child)
             else:
-                visit(prepared.fiber, prepared.emitted)
+                if native_host is not None and prepared.authored_requests is not None:
+                    mount_preparation.affected_hosts.add(native_host)
+                visit(prepared.fiber, prepared.emitted, native_host=native_host)
 
         def visit_retained(child: _ChildFiber) -> None:
             if not mount_preparation.changed_providers or isinstance(child, _AdvertFiber):
@@ -2837,7 +2853,7 @@ class DirectRenderContext:
                     is_classmethod_owner=child.is_classmethod_owner,
                 )
                 mount_preparation.retained_components.append((child, entry))
-                stage(entry, child)
+                stage(entry, child, child.parent_native)
                 return
             for nested in child.child_fibers:
                 visit_retained(nested)
@@ -2846,6 +2862,8 @@ class DirectRenderContext:
             owner: _OwnerFiber | None,
             entries: list[_EmitItem],
             adoption: _BodyAdoption | None = None,
+            *,
+            native_host: _NativeFiber | None,
         ) -> None:
             for entry in entries:
                 key = (entry.slot_id, entry.key_path)
@@ -2853,13 +2871,23 @@ class DirectRenderContext:
                 if previous is None and adoption is not None and key in adoption.keys:
                     previous = adoption.host.child_by_key.get(key)
                 if isinstance(entry, _NativeEmit):
+                    matched_host = previous if isinstance(previous, _NativeFiber) else entry.previous
+                    if matched_host is not None and matched_host.authored_roots_seen:
+                        # Removing the last authored contribution still changes
+                        # the same native attachment set as introducing it.
+                        mount_preparation.affected_hosts.add(matched_host)
                     visit(
-                        previous if isinstance(previous, _NativeFiber) else entry.previous,
+                        matched_host,
                         entry.children,
                         entry.body_adoption,
+                        native_host=matched_host,
                     )
                 elif isinstance(entry, _GroupEmit):
-                    visit(previous if isinstance(previous, _GroupFiber) else None, entry.children)
+                    visit(
+                        previous if isinstance(previous, _GroupFiber) else None,
+                        entry.children,
+                        native_host=native_host,
+                    )
                 elif isinstance(entry, _RetainEmit) and previous is not None:
                     visit_retained(previous)
                 elif isinstance(entry, _ComponentEmit):
@@ -2872,9 +2900,9 @@ class DirectRenderContext:
                         for child in previous.child_fibers:
                             visit_retained(child)
                     else:
-                        stage(entry, previous)
+                        stage(entry, previous, native_host)
 
-        visit(fiber, emitted)
+        visit(fiber, emitted, native_host=fiber.parent_native)
 
     @staticmethod
     def _has_exposure(entries: list[_EmitItem]) -> bool:
@@ -3286,14 +3314,15 @@ class DirectRenderContext:
                         prepared.fiber.layout_dependency = fiber
             if moves:
                 self._detach_routed_moves(moves)
-            sync_scope: AbstractContextManager[None] = _NO_NATIVE_SYNC_DEFERRAL
-            if prepared_children:
-                enclosing_hosts = {
-                    plan.fiber.parent_native for plan in prepared_children
-                    if plan.authored_requests is not None and plan.fiber.parent_native is not None
-                }
-                if enclosing_hosts:
-                    sync_scope = self._defer_native_syncs(enclosing_hosts)
+            sync_scope: AbstractContextManager[None] = _NO_RENDER_SCOPE
+            enclosing_hosts = {
+                plan.fiber.parent_native for plan in prepared_children
+                if plan.authored_requests is not None and plan.fiber.parent_native is not None
+            }
+            if owns_preparation and mount_preparation is not None:
+                enclosing_hosts.update(mount_preparation.affected_hosts)
+            if enclosing_hosts:
+                sync_scope = self._defer_native_syncs(enclosing_hosts)
             with sync_scope:
                 structure_changed = self._reconcile_children(
                     fiber,
@@ -3328,6 +3357,9 @@ class DirectRenderContext:
         return structure_changed
 
     def _sync_application_root(self) -> bool:
+        if None in self._deferred_native_syncs:
+            self._deferred_native_syncs[None] = True
+            return False
         assert self._root_fiber is not None
         native_nodes = self._root_native_nodes(self._root_fiber)
         if len(native_nodes) != 1 and not (not native_nodes and self._allows_empty_root()):
@@ -4081,8 +4113,9 @@ class DirectRenderContext:
                 self._collect_native_entries_into(ch.child_fibers, eff, out)
 
     @contextmanager
-    def _defer_native_syncs(self, hosts: set[_NativeFiber]) -> Iterator[None]:
-        owned = hosts.difference(self._deferred_native_syncs)
+    def _defer_native_syncs(self, hosts: Iterable[_NativeFiber | None]) -> Iterator[None]:
+        """Hold attachment syncs until apply completes. None is the application host."""
+        owned = set(hosts).difference(self._deferred_native_syncs)
         self._deferred_native_syncs.update(dict.fromkeys(owned, False))
         try:
             yield
@@ -4093,7 +4126,10 @@ class DirectRenderContext:
         else:
             pending = [host for host in owned if self._deferred_native_syncs.pop(host)]
             for host in pending:
-                self._sync_native_parent(host)
+                if host is None:
+                    self._sync_application_root()
+                else:
+                    self._sync_native_parent(host)
 
     def _sync_native_parent(self, parent_nf: _NativeFiber) -> None:
         if parent_nf in self._deferred_native_syncs:

@@ -141,6 +141,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._unmounted = False
         scheduler_root = self._scheduler_root_state_mgr
         scheduler_root._render_thread_id = get_ident()
+        if self is scheduler_root and self.has_app_context(AUTHORED_MOUNT_ENGINE):
+            # A covered subscriber can share an attachment with the first
+            # authored invocation, so keep its queue membership from startup.
+            scheduler_root._scheduler.remember_covered = True
         # A mount is a render in progress: a flush pumped from inside it (a
         # mount-time effect that runs the host event loop) must wait for it.
         was_running = scheduler_root._flush_running
@@ -374,7 +378,14 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     # invalidation, so a component that keeps failing cannot
                     # turn the flush into a busy loop.
                     if len(group) == 1 and not shared_host:
-                        boundary._run_boundary()
+                        if covered and engine is not None:
+                            # The scheduler consumed the descendant's queue entry,
+                            # but its admitted input still belongs to this attempt.
+                            inputs = completion.existing_render_inputs((boundary,))
+                            with hold_render_state(scheduler_root, inputs):
+                                boundary._run_boundary()
+                        else:
+                            boundary._run_boundary()
                     else:
                         inputs = completion.existing_render_inputs(participant for participant, _ in group)
                         with hold_render_state(scheduler_root, inputs):
