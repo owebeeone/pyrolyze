@@ -25,13 +25,16 @@ def _run_qt(mode: str, script: str) -> None:
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("allow_empty", [False, True])
 @pytest.mark.parametrize("old_first", [False, True])
-@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("reverse", "app_owned"), [(False, False), (True, False), (False, True)])
 def test_wrapped_application_root_exchange_never_publishes_empty(
-    mode: str, allow_empty: bool, old_first: bool, reverse: bool,
+    mode: str, allow_empty: bool, old_first: bool, reverse: bool, app_owned: bool,
 ) -> None:
-    calls = "outgoing(control)\n    incoming(control)" if old_first else (
-        "incoming(control)\n    outgoing(control)"
-    )
+    outgoing = "outgoing(control, not swapped)" if app_owned else "outgoing(control)"
+    incoming = "incoming(control, swapped)" if app_owned else "incoming(control)"
+    calls = (outgoing, incoming) if old_first else (incoming, outgoing)
+    body = "\n    ".join(calls)
+    if app_owned:
+        body = 'swapped, control_setter = use_state(False)\n    control["swap"] = control_setter\n    ' + body
     source = f"""
 from pyrolyze.api import advertise_mount, default, mount, mount_key, pyrolyze, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -43,9 +46,10 @@ def replacement():
             advertise_mount("body", target=default, expose=True)
 
 @pyrolyze
-def incoming(control):
-    opened, set_opened = use_state(False)
-    control["incoming"] = set_opened
+def incoming(control, opened=False):
+    if not {app_owned!r}:
+        opened, set_opened = use_state(False)
+        control["incoming"] = set_opened
     if opened:
         with replacement():
             with mount(mount_key("body")):
@@ -57,14 +61,15 @@ def ordinary(visible):
         Qt.CQWidget(windowTitle="initial")
 
 @pyrolyze
-def outgoing(control):
-    visible, set_visible = use_state(True)
-    control["outgoing"] = set_visible
+def outgoing(control, visible=True):
+    if not {app_owned!r}:
+        visible, set_visible = use_state(True)
+        control["outgoing"] = set_visible
     ordinary(visible)
 
 @pyrolyze
 def app(control):
-    {calls}
+    {body}
 """
     _run_qt(mode, f"""
 from PySide6.QtWidgets import QLabel
@@ -83,7 +88,10 @@ NativePySide6Host._clear_application_root = record_empty
 control = {{}}
 root = mount_root(app, control, allow_empty_root={allow_empty!r})
 try:
-    requests = [(control["outgoing"], False), (control["incoming"], True)]
+    requests = (
+        [(control["swap"], True)] if {app_owned!r} else
+        [(control["outgoing"], False), (control["incoming"], True)]
+    )
     for setter, value in reversed(requests) if {reverse!r} else requests:
         setter(value)
     root.context.run_pending_invalidations()
@@ -103,11 +111,16 @@ def test_app_owned_authored_exchange_applies_complete_native_roles(
     mode: str, external: bool, reverse: bool,
 ) -> None:
     source = f"""
-from pyrolyze.api import pyrolyze, use_grip, use_state
+from pyrolyze.api import pyrolyze, use_effect, use_grip, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+def observe(control):
+    control["panel_lifetime"].append("mount")
+    return lambda: control["panel_lifetime"].append("cleanup")
 
 @pyrolyze
 def panel(control):
+    use_effect(lambda: observe(control), deps=())
     if {external!r} and control.pop("late", False):
         control["store"].publish(False)
     Qt.CQLabel("panel", objectName="panel")
@@ -163,7 +176,7 @@ class Store:
 
 app = load_transformed_namespace({source!r}, module_name="app_owned_authored_exchange")["app"]
 store = Store()
-control = {{"store": store, "late": {external!r}}}
+control = {{"store": store, "late": {external!r}, "panel_lifetime": []}}
 root = mount_root(app, control)
 try:
     window = root.widget
@@ -184,14 +197,31 @@ try:
     assert window.centralWidget().objectName() == "panel"
     assert window.statusBar().objectName() == "status"
     assert window.menuBar().objectName() == "menu"
-    control["gate"](False)
+    assert control["panel_lifetime"] == ["mount"]
     if not {external!r}:
+        control["gate"](False)
+        try:
+            root.context.run_pending_invalidations()
+        except ValueError as error:
+            assert "status_bar" in str(error), str(error)
+        else:
+            raise AssertionError("invalid status placement was published")
+        root.reconcile()
+        assert not root.closed and root.widget is window
+        assert window.centralWidget().objectName() == "panel"
+        assert window.statusBar().objectName() == "status"
+        assert control["panel_lifetime"] == ["mount"]
+        control["gate"](True)
+        root.context.run_pending_invalidations()
+        root.reconcile()
         update_plain(False)
+    control["gate"](False)
     root.context.run_pending_invalidations()
     root.reconcile()
     assert root.widget is window
     assert window.centralWidget().objectName() == "plain"
     assert window.statusBar().objectName() == "old"
+    assert control["panel_lifetime"] == ["mount", "cleanup"]
 finally:
     root.close()
 """)
@@ -287,4 +317,57 @@ try:
         assert window.centralWidget().objectName() == "panel"
 finally:
     root.close()
+""")
+
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+def test_grip_notification_during_render_refreshes_current_value(mode: str) -> None:
+    pytest.importorskip("grip_core")
+    pytest.importorskip("grip_pyrolyze")
+    _run_qt(mode, """
+from time import monotonic, sleep
+
+from grip_core import GripRegistry, Grok, create_atom_value_tap
+from grip_pyrolyze import install_grip_session
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze_qt6.native_host import mount_root
+
+source = '''
+from grip_pyrolyze import use_grip
+from pyrolyze.api import pyrolyze, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def app(control):
+    value = use_grip(control["grip"])
+    trigger, set_trigger = use_state(False)
+    control["start"] = set_trigger
+    control["reads"].append(value)
+    if trigger and control.pop("publish", False):
+        control["tap"].set("new")
+    Qt.CQLabel(value)
+'''
+registry = GripRegistry()
+grip = registry.add("AuthoredMounts.PostedRefresh", "old")
+grok = Grok(registry=registry)
+tap = create_atom_value_tap(grip, initial="old")
+grok.main_home_context.register_tap(tap)
+control = {"grip": grip, "tap": tap, "reads": [], "publish": True}
+app = load_transformed_namespace(source, module_name="grip_posted_refresh")["app"]
+root = mount_root(app, control, configure_store=lambda store: install_grip_session(store, grok))
+try:
+    widget = root.widget
+    assert widget.text() == "old"
+    control["start"](True)
+    deadline = monotonic() + 2.0
+    while widget.text() != "new" and monotonic() < deadline:
+        root.host.app.processEvents()
+        sleep(0.005)
+    assert root.widget is widget
+    assert widget.text() == "new", control["reads"]
+    assert control["reads"][-1] == "new"
+finally:
+    root.close()
+    grok.close()
 """)

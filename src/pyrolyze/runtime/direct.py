@@ -395,7 +395,7 @@ class _MountPreparation:
     changed_providers: set[_ContextProvider] = field(default_factory=set)
     prepared_subscribers: dict[_ContextProvider, set[_ComponentFiber]] = field(default_factory=dict)
     retained_components: list[tuple[_ComponentFiber, _ComponentEmit]] = field(default_factory=list)
-    affected_hosts: set[_NativeFiber] = field(default_factory=set)
+    affected_hosts: set[_NativeFiber | None] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -2774,7 +2774,7 @@ class DirectRenderContext:
         *,
         validate_parent: bool,
         reuse_prepared: bool = False,
-        check_accepted_root: bool = False,
+        check_accepted_placement: bool = False,
     ) -> None:
         try:
             nodes = self._project_candidate(
@@ -2783,7 +2783,7 @@ class DirectRenderContext:
                 reuse_prepared=reuse_prepared,
             )
             plans = [plan for plan in prepared_children if plan.authored_requests is not None]
-            if not plans and not check_accepted_root:
+            if not plans and not check_accepted_placement:
                 return
             elements = tuple(node for node in nodes if isinstance(node, UIElement))
             if fiber.parent_native is None and validate_parent:
@@ -2815,7 +2815,8 @@ class DirectRenderContext:
     ) -> None:
         """Prepare changed calls through ordinary wrappers before native writes."""
         def stage(
-            entry: _ComponentEmit, previous: _ChildFiber | None, native_host: _NativeFiber | None
+            entry: _ComponentEmit, previous: _ChildFiber | None, native_host: _NativeFiber | None,
+            at_application_host: bool,
         ) -> None:
             try:
                 prepared = entry.prepared_root or self._stage_mounted_call(
@@ -2830,9 +2831,12 @@ class DirectRenderContext:
                     for child in previous.child_fibers:
                         visit_retained(child)
             else:
-                if native_host is not None and prepared.authored_requests is not None:
+                if prepared.authored_requests is not None and (native_host is not None or at_application_host):
                     mount_preparation.affected_hosts.add(native_host)
-                visit(prepared.fiber, prepared.emitted, native_host=native_host)
+                visit(
+                    prepared.fiber, prepared.emitted,
+                    native_host=native_host, at_application_host=at_application_host,
+                )
 
         def visit_retained(child: _ChildFiber) -> None:
             if not mount_preparation.changed_providers or isinstance(child, _AdvertFiber):
@@ -2853,7 +2857,7 @@ class DirectRenderContext:
                     is_classmethod_owner=child.is_classmethod_owner,
                 )
                 mount_preparation.retained_components.append((child, entry))
-                stage(entry, child, child.parent_native)
+                stage(entry, child, child.parent_native, child.parent_native is None)
                 return
             for nested in child.child_fibers:
                 visit_retained(nested)
@@ -2864,6 +2868,7 @@ class DirectRenderContext:
             adoption: _BodyAdoption | None = None,
             *,
             native_host: _NativeFiber | None,
+            at_application_host: bool,
         ) -> None:
             for entry in entries:
                 key = (entry.slot_id, entry.key_path)
@@ -2881,12 +2886,14 @@ class DirectRenderContext:
                         entry.children,
                         entry.body_adoption,
                         native_host=matched_host,
+                        at_application_host=False,
                     )
                 elif isinstance(entry, _GroupEmit):
                     visit(
                         previous if isinstance(previous, _GroupFiber) else None,
                         entry.children,
                         native_host=native_host,
+                        at_application_host=at_application_host,
                     )
                 elif isinstance(entry, _RetainEmit) and previous is not None:
                     visit_retained(previous)
@@ -2900,9 +2907,12 @@ class DirectRenderContext:
                         for child in previous.child_fibers:
                             visit_retained(child)
                     else:
-                        stage(entry, previous, native_host)
+                        stage(entry, previous, native_host, at_application_host)
 
-        visit(fiber, emitted, native_host=fiber.parent_native)
+        visit(
+            fiber, emitted, native_host=fiber.parent_native,
+            at_application_host=fiber.parent_native is None,
+        )
 
     @staticmethod
     def _has_exposure(entries: list[_EmitItem]) -> bool:
@@ -2953,6 +2963,7 @@ class DirectRenderContext:
         moves: list[_RoutedMove] = []
         requests: list[tuple[SlotSelector, ...] | None] | None = None
         routed_body = False
+        check_accepted_root = False
         prepare_mounts = self.app_context_store.has(AUTHORED_MOUNT_ENGINE)
         owns_preparation = (
             (not self._mounting_root or prepare_mounts) and prepared_call is None
@@ -3102,14 +3113,15 @@ class DirectRenderContext:
                     prepare_mounts and self._root_fiber is not None and fiber.parent_native is None
                     and not shared_host and self._has_accepted_authored_root(self._root_fiber)
                 )
-                if check_accepted_root or (
+                check_accepted_host = bool(mount_preparation.affected_hosts)
+                if check_accepted_root or check_accepted_host or (
                     prepare_mounts and not frame.has_authored_call
                     and any(child.authored_requests is not None for child in prepared_children)
                 ):
                     self._preflight_enclosing_layout(
                         fiber, emitted, attempt, prepared_children,
                         validate_parent=not shared_host, reuse_prepared=True,
-                        check_accepted_root=check_accepted_root,
+                        check_accepted_placement=check_accepted_root or check_accepted_host,
                     )
         except (Exception, GeneratorExit) as exc:
             for prepared in prepared_children:
@@ -3315,12 +3327,19 @@ class DirectRenderContext:
             if moves:
                 self._detach_routed_moves(moves)
             sync_scope: AbstractContextManager[None] = _NO_RENDER_SCOPE
-            enclosing_hosts = {
+            enclosing_hosts: set[_NativeFiber | None] = {
                 plan.fiber.parent_native for plan in prepared_children
                 if plan.authored_requests is not None and plan.fiber.parent_native is not None
             }
             if owns_preparation and mount_preparation is not None:
                 enclosing_hosts.update(mount_preparation.affected_hosts)
+                if (
+                    not is_initial and fiber.parent_native is None
+                    and (check_accepted_root or routed_body or any(
+                        plan.authored_requests is not None for plan in prepared_children
+                    ))
+                ):
+                    enclosing_hosts.add(None)
             if enclosing_hosts:
                 sync_scope = self._defer_native_syncs(enclosing_hosts)
             with sync_scope:

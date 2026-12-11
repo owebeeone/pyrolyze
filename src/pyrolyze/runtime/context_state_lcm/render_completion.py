@@ -77,7 +77,7 @@ from .component_call_slot_context import (
     _ComponentSelection,
 )
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
-from .container_slot_context import ContainerSlotContextStateMgr
+from .container_slot_context import ContainerSlotContextStateMgr, enclosing_native_host
 from .effect_binding import _EffectBinding
 from .event_handler_slot_context import EventHandlerSlotContextStateMgr
 from .expression_execution import (
@@ -1179,6 +1179,7 @@ class _RenderCompletion:
             if owner.first_failure is None and propagating is None:
                 try:
                     self._prepare_authored_projections()
+                    self._note_departing_authored_hosts()
                     if keep_attachments and not same_attachment_tree(
                         self.root.get_app_context(AUTHORED_MOUNT_ENGINE),
                         self.root.current.ui_state,
@@ -1708,6 +1709,19 @@ class _RenderCompletion:
     ) -> None:
         self._authored_mount_plans[name] = self._authored_mount_plans.get(name, ()) + requests
         self.authored_hosts[id(host)] = host
+
+    def _note_departing_authored_hosts(self) -> None:
+        if (
+            not self.authored_invocations_seen or not self._membership_changed
+            or self.root._retiring_root
+        ):
+            return
+        for state in self._removed_states():
+            if not isinstance(state, ContainerSlotContextStateMgr) or not state.current._used_authored_mount_plan:
+                continue
+            host = enclosing_native_host(state)
+            if host is not None and self._reachable(host, current=False):
+                self.note_authored_mount_plan(state.current._authored_component_name, (), host)
 
     def _validate_authored_mount_plan(self) -> None:
         engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)

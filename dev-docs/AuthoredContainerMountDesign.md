@@ -181,9 +181,12 @@ caller changes the request to `new` from the same state update. If both
 renders are pending, prepare them together in either queue order. Use
 retained contributions for clean callers and retained layout for clean
 providers. Independent work keeps its own prepare and apply boundary.
-Revisions that arrive during preparation remain pending for a later
-pass. An invalid group uses the existing failure and retry rule for its
-pending revisions and leaves other groups eligible to complete.
+A notification arriving during preparation can be incorporated into that
+render or scheduled for a later refresh. The runtime must account for the
+notification and apply the latest valid proposed layout. A superseded
+intermediate layout need not be published. An invalid group uses the
+existing failure and retry rule for its pending revisions and leaves
+other groups eligible to complete.
 
 ### Route and attachment checks
 
