@@ -22,6 +22,7 @@ import weakref
 from yidl_lifecycle.bindings_refcount import BindingBase as RefCountedBindingBase
 
 from pyrolyze.runtime._equality import values_changed
+from pyrolyze.runtime.render_state import defer_state_change, read_render_input
 from pyrolyze.runtime.slot_call_semantics import ExternalStoreRef, SlotCallBinding
 from .resource_ownership import _ResourceOwner
 from .override_lookup import _OverrideDrip, _OverrideRead, _OverrideReadReceipt
@@ -55,6 +56,8 @@ class _StoreSubscription(RefCountedBindingBase):
             # on the render thread, where the subscription is re-checked.
             root = render_root()
             if root is not None and root.post_if_off_render_thread(apply_notification):
+                return
+            if root is not None and defer_state_change(lambda: root, apply_notification):
                 return
             apply_notification()
 
@@ -143,7 +146,7 @@ class _SubscriptionBinding(SlotCallBinding):
             value, receipt = (
                 ref.get.read()
                 if isinstance(ref.get, _OverrideRead)
-                else (ref.get(), None)
+                else (read_render_input(completion.root, resource, ref.get), None)
             )
             completion.require_resource_owner()
             return cls(resource, ref, value, revision, receipt)
@@ -166,7 +169,7 @@ class _SubscriptionBinding(SlotCallBinding):
         value, receipt = (
             self.ref.get.read()
             if isinstance(self.ref.get, _OverrideRead)
-            else (self.ref.get(), None)
+            else (read_render_input(completion.root, self.resource, self.ref.get), None)
         )
         completion.require_resource_owner()
         dirty = values_changed(self.value, value)

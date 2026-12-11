@@ -1,6 +1,6 @@
 """Hold incoming state changes while a related group is being rendered."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -11,6 +11,7 @@ class _RenderStateHold:
     owner: object
     pending: list[Callable[[], None]] = field(default_factory=list)
     active: bool = True
+    inputs: dict[int, tuple[object, object, Exception | None]] = field(default_factory=dict)
 
 
 _pending: ContextVar[tuple[_RenderStateHold, ...]] = ContextVar(
@@ -29,12 +30,30 @@ def defer_state_change(owner: Callable[[], object], apply: Callable[[], None]) -
     return False
 
 
+def read_render_input(owner: object, key: object, read: Callable[[], object]) -> object:
+    for hold in reversed(_pending.get()):
+        if hold.active and hold.owner is owner and id(key) in hold.inputs:
+            _, value, error = hold.inputs[id(key)]
+            if error is not None:
+                raise error
+            return value
+    return read()
+
+
 @contextmanager
-def hold_render_state(owner: object) -> Iterator[None]:
+def hold_render_state(
+    owner: object, inputs: Iterable[tuple[object, Callable[[], object]]] = (),
+) -> Iterator[None]:
     hold = _RenderStateHold(owner)
     token = _pending.set((*_pending.get(), hold))
     errors: list[Exception] = []
     try:
+        for key, read in inputs:
+            if id(key) not in hold.inputs:
+                try:
+                    hold.inputs[id(key)] = (key, read(), None)
+                except Exception as error:
+                    hold.inputs[id(key)] = (key, None, error)
         yield
     except Exception as error:
         errors.append(error)

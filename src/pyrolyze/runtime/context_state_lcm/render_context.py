@@ -73,6 +73,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._mounted_callback: Callable[[], None] | None = None
         # Set by unmount() on a root; cleared by the next mount().
         self._unmounted = False
+        self._retiring_root = False
         self._flush_poster: Callable[[Callable[[], None]], None] | None = None
         self._flush_posted = False
         self._flush_running = False
@@ -176,6 +177,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         completion = self._field_only_completion
         previous_attempt = None if completion is None else completion.last
         self._mounted_callback = retire_all
+        self._retiring_root = True
         self._flush_running = True
         try:
             self._run_boundary()
@@ -189,6 +191,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             raise
         finally:
             self._flush_running = False
+            self._retiring_root = False
         self._retire_unmounted()
 
     def _retire_unmounted(self) -> None:
@@ -343,6 +346,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             and engine._has_shared_attachment_constraints(element.kind)
                             for element in host.current.ui_state
                         )
+                    ) or (
+                        host is None and boundary is not scheduler_root
                     )
                     if scopes or can_share_host:
                         for pending in scheduler.queue:
@@ -356,6 +361,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                 scheduler.remove(pending)
                                 shared_host = shared_host or shares_host
                 previous = completion.last
+                body_failure = None
                 try:
                     # A boundary that raises is not re-queued at the same
                     # revision: it keeps its dirty marks and reruns on its next
@@ -364,12 +370,17 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     if len(group) == 1 and not shared_host:
                         boundary._run_boundary()
                     else:
-                        with hold_render_state(scheduler_root), completion.attempt_scope():
+                        inputs = completion.existing_render_inputs(participant for participant, _ in group)
+                        with hold_render_state(scheduler_root, inputs), completion.attempt_scope():
                             if shared_host:
                                 completion.note_authored_mount_plan("shared native host", (), host)
                             for participant, _ in group:
                                 if participant._is_installed_boundary():
-                                    participant._run_boundary()
+                                    try:
+                                        participant._run_boundary()
+                                    except Exception:
+                                        body_failure = participant
+                                        raise
                 except Exception as error:
                     finished = completion.last
                     if (
@@ -385,6 +396,14 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         raise
                     failures.append(error)
                     for participant, attempted_revision in group:
+                        if (
+                            body_failure is not None and participant is not body_failure
+                            and not isinstance(error, AuthoredMountError)
+                        ):
+                            # The other boundaries can prepare against the failed
+                            # participant's accepted output.
+                            scheduler.request(participant)
+                            continue
                         failed_revisions[id(participant)] = (participant, attempted_revision)
                     if (
                         isinstance(error, AuthoredMountError)

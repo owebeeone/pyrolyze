@@ -66,7 +66,7 @@ from pyrolyze.runtime.authored_mounts import (
 )
 from pyrolyze.runtime._equality import values_changed, values_equal
 from pyrolyze.runtime.app_context import AppContextKey, AppContextStore
-from pyrolyze.runtime.render_state import defer_state_change, hold_render_state
+from pyrolyze.runtime.render_state import defer_state_change, hold_render_state, read_render_input
 from pyrolyze.runtime.context import (
     DuplicateKeyError,
     ExternalStoreRef,
@@ -391,7 +391,7 @@ class _PreparedRoot:
 
 
 @dataclass(slots=True)
-class _LegacyMountPreparation:
+class _MountPreparation:
     changed_providers: set[_ContextProvider] = field(default_factory=set)
     prepared_subscribers: dict[_ContextProvider, set[_ComponentFiber]] = field(default_factory=dict)
     retained_components: list[tuple[_ComponentFiber, _ComponentEmit]] = field(default_factory=list)
@@ -848,7 +848,7 @@ class _DirectSlotExpr:
                 else:
                     frame.read_providers.update(existing.read_providers)
             if slot_key in dirty_slots:
-                new_val = existing.get()
+                new_val = read_render_input(runtime, existing, existing.get)
                 is_dirty = values_changed(existing.last_value, new_val)
                 frame.stage_subscription_value(existing, new_val, None)
                 handle = _DirectSlotCallHandle(new_val, is_dirty)
@@ -931,7 +931,7 @@ class _DirectSlotExpr:
                 and existing.identity is result.identity
                 and existing.active
             ):
-                new_val = result.get()
+                new_val = read_render_input(runtime, existing, result.get)
                 is_dirty = values_changed(existing.last_value, new_val)
                 frame.stage_subscription_value(existing, new_val, call_read_providers or None)
                 return _DirectSlotCallHandle(new_val, is_dirty)
@@ -940,6 +940,8 @@ class _DirectSlotExpr:
                 if runtime._closed or fiber.unmounted or not entry.active:
                     return
                 if runtime.post_if_off_render_thread(on_change):
+                    return
+                if defer_state_change(lambda: runtime, on_change):
                     return
                 if runtime._closed or fiber.unmounted or not entry.active:
                     return
@@ -1965,19 +1967,14 @@ class DirectRenderContext:
             else:
                 batch = sorted(self._dirty_fibers, key=lambda f: f.depth)
                 self._dirty_fibers.clear()
-            shared_hosts: dict[_NativeFiber, list[_ComponentFiber]] = {}
+            shared_hosts: dict[_NativeFiber | None, list[_ComponentFiber]] = {}
             if self.app_context_store.has(AUTHORED_MOUNT_ENGINE):
                 for fiber in batch:
-                    if fiber.parent_native is not None:
+                    if fiber is not self._root_fiber:
                         shared_hosts.setdefault(fiber.parent_native, []).append(fiber)
                 shared_hosts = {
                     host: group for host, group in shared_hosts.items()
-                    if host.authored_roots_seen or (
-                        len(group) > 1 and (
-                            self.engine._has_shared_attachment_constraints(host.kind)
-                            or any(self._contributes_authored_roots(item) for item in group)
-                        )
-                    )
+                    if self._needs_shared_preparation(host, group)
                 }
             handled: set[_ComponentFiber] = set()
             for fiber in batch:
@@ -1991,10 +1988,12 @@ class DirectRenderContext:
                         candidate for candidate in shared_hosts.get(parent, ())
                         if candidate.dirty and not candidate.unmounted
                     ]
-                    if parent is not None and group:
-                        participants = self._enclosing_participants(parent.child_fibers, set(group))
+                    if group and fiber is not self._root_fiber:
+                        owner = self._root_fiber if parent is None else parent
+                        assert owner is not None
+                        participants = self._enclosing_participants(owner.child_fibers, set(group))
                         handled.update(participants)
-                        with hold_render_state(self):
+                        with hold_render_state(self, self._existing_render_inputs(participants)):
                             self._render_shared_mount_host(parent, participants, attempt)
                     else:
                         self._render_component_fiber(
@@ -2007,6 +2006,19 @@ class DirectRenderContext:
                 except _BodyExecutionError as wrapped:
                     attempt.body_errors.append(wrapped.original)
 
+    def _needs_shared_preparation(
+        self, host: _NativeFiber | None, group: list[_ComponentFiber],
+    ) -> bool:
+        if host is None:
+            # The application host is one attachment with no native parent.
+            return len(group) > 1
+        return host.authored_roots_seen or (
+            len(group) > 1 and (
+                self.engine._has_shared_attachment_constraints(host.kind)
+                or any(self._contributes_authored_roots(item) for item in group)
+            )
+        )
+
     @staticmethod
     def _contributes_authored_roots(fiber: _ComponentFiber | _GroupFiber) -> bool:
         if isinstance(fiber, _ComponentFiber) and fiber.body_children is not None:
@@ -2016,6 +2028,34 @@ class DirectRenderContext:
             for child in fiber.child_fibers
             if isinstance(child, (_ComponentFiber, _GroupFiber))
         )
+
+    @staticmethod
+    def _has_accepted_authored_root(fiber: _ComponentFiber | _GroupFiber) -> bool:
+        if isinstance(fiber, _ComponentFiber) and fiber.uses_authored_routing:
+            return True
+        return any(
+            DirectRenderContext._has_accepted_authored_root(child)
+            for child in fiber.child_fibers
+            if isinstance(child, (_ComponentFiber, _GroupFiber))
+        )
+
+    @staticmethod
+    def _existing_render_inputs(
+        children: Iterable[_ChildFiber],
+    ) -> Iterable[tuple[object, Callable[[], object]]]:
+        for fiber in children:
+            if isinstance(fiber, _AdvertFiber):
+                continue
+            if isinstance(fiber, _ComponentFiber):
+                for slot, hook in fiber.hooks.items():
+                    if (
+                        isinstance(hook, _SubscriptionHook)
+                        and hook.active
+                        and not isinstance(hook.identity, _ContextProvider)
+                    ):
+                        read = hook.get if slot in fiber.dirty_slots else lambda hook=hook: hook.last_value
+                        yield hook, read
+            yield from DirectRenderContext._existing_render_inputs(fiber.child_fibers)
 
     @staticmethod
     def _enclosing_participants(
@@ -2031,7 +2071,7 @@ class DirectRenderContext:
 
     def _render_shared_mount_host(
         self,
-        host: _NativeFiber,
+        host: _NativeFiber | None,
         group: list[_ComponentFiber],
         attempt: _AttemptResourceLog,
     ) -> None:
@@ -2048,11 +2088,28 @@ class DirectRenderContext:
                     slot_children=None,
                     shared_host=True,
                 )
-                emitted = next(steps)
+                try:
+                    emitted = next(steps)
+                except _BodyExecutionError as failure:
+                    if isinstance(failure.original, (AuthoredMountError, _MissingAuthoredMountPlanning)):
+                        raise
+                    # The failed body contributes its retained attachments. A
+                    # sibling can still apply if the resulting set is valid.
+                    attempt.body_errors.append(failure.original)
+                    continue
                 stages.append(steps)
-                proposals[fiber] = self._project_candidate(fiber, emitted, fiber, attempt, prepared)
+                proposals[fiber] = self._project_candidate(
+                    fiber, emitted, fiber, attempt, prepared, reuse_prepared=True,
+                )
 
-            self._validate_enclosing_attachments(host, proposals)
+            if host is None:
+                assert self._root_fiber is not None
+                roots = self._proposed_attachments(self._root_fiber.child_fibers, proposals)
+                count = _native_element_count(roots)
+                if count != 1 and not (count == 0 and self._allows_empty_root()):
+                    raise ValueError(f"application host requires 1 root widget; received {count}")
+            else:
+                self._validate_enclosing_attachments(host, proposals)
         except _BodyExecutionError:
             raise
         except ValueError as error:
@@ -2061,9 +2118,11 @@ class DirectRenderContext:
             problem.__cause__ = error
             raise _BodyExecutionError(problem) from problem
         else:
-            with self._defer_native_syncs({host}):
+            with self._defer_native_syncs({host}) if host is not None else _NO_NATIVE_SYNC_DEFERRAL:
                 for steps in stages:
                     self._apply_component_render(steps)
+            if host is None:
+                self._sync_application_root()
         finally:
             for steps in stages:
                 steps.close()
@@ -2073,6 +2132,16 @@ class DirectRenderContext:
     def _validate_enclosing_attachments(
         self, host: _NativeFiber, proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]]
     ) -> None:
+        validate_attachments(
+            self.engine,
+            replace(host.mounted.element, children=tuple(self._proposed_attachments(host.child_fibers, proposals))),
+            nested=False,
+        )
+
+    @staticmethod
+    def _proposed_attachments(
+        fibers: list[_ChildFiber], proposals: dict[_ComponentFiber, tuple[EmittedNode, ...]]
+    ) -> Iterable[EmittedNode]:
         def attachments(
             children: list[_ChildFiber], inherited: tuple[SlotSelector, ...] | None
         ) -> Iterable[EmittedNode]:
@@ -2092,11 +2161,7 @@ class DirectRenderContext:
                 else:
                     yield from attachments(child.child_fibers, selectors)
 
-        validate_attachments(
-            self.engine,
-            replace(host.mounted.element, children=tuple(attachments(host.child_fibers, None))),
-            nested=False,
-        )
+        return attachments(fibers, None)
 
     def _fault_retire(self, attempt: _AttemptResourceLog) -> None:
         """Retire the root after a native fault and tell the host.
@@ -2240,7 +2305,7 @@ class DirectRenderContext:
         attempt: _AttemptResourceLog,
         prepared_children: list[_PreparedRoot],
         *,
-        legacy: _LegacyMountPreparation | None = None,
+        mount_preparation: _MountPreparation | None = None,
     ) -> _PreparedRoot:
         if item.route_owner is fiber:
             located = self._find_caller_child(fiber, (item.slot_id, item.key_path))
@@ -2259,13 +2324,13 @@ class DirectRenderContext:
             child_fiber = previous
         steps = self._component_render_steps(
             child_fiber,
-            dirty_state=_EMPTY_DIRTY_STATE if is_initial and legacy is not None else item.dirty_state,
+            dirty_state=_EMPTY_DIRTY_STATE if is_initial and mount_preparation is not None else item.dirty_state,
             attempt=attempt,
             is_initial=is_initial,
             slot_children=item.slot_children,
             body_host=item.body_host,
             prepared_call=item,
-            legacy=legacy,
+            mount_preparation=mount_preparation,
         )
         nested = next(steps)
         prepared = _PreparedRoot(child_fiber, steps, nested, authored_requests=item.authored_requests)
@@ -2524,6 +2589,7 @@ class DirectRenderContext:
         prepared_children: list[_PreparedRoot],
         *,
         capability_only: bool = False,
+        reuse_prepared: bool = False,
     ) -> tuple[EmittedNode, ...]:
         def project(
             entries: list[_EmitItem],
@@ -2561,6 +2627,13 @@ class DirectRenderContext:
                             entry.children, previous if isinstance(previous, _GroupFiber) else None,
                             effective,
                         )
+                    elif reuse_prepared and entry.prepared_root is None:
+                        if isinstance(previous, _ComponentFiber):
+                            for node, inherited in self._collect_native_entries([previous], effective):
+                                yield (
+                                    node if isinstance(node, PyrolyzeMountAdvertisement)
+                                    else _with_mount_selector(node.element, inherited)
+                                )
                     elif not capability_only or entry.slot_children is not None:
                         prepared = self._prepare_mounted_call(
                             fiber, entry, previous, attempt, prepared_children, structural=True
@@ -2628,31 +2701,27 @@ class DirectRenderContext:
         prepared_children: list[_PreparedRoot],
         *,
         validate_parent: bool,
+        reuse_prepared: bool = False,
+        check_accepted_root: bool = False,
     ) -> None:
         try:
             nodes = self._project_candidate(
                 fiber, emitted, fiber, attempt, prepared_children,
                 capability_only=not self.app_context_store.has(AUTHORED_MOUNT_ENGINE),
+                reuse_prepared=reuse_prepared,
             )
             plans = [plan for plan in prepared_children if plan.authored_requests is not None]
-            if not plans:
+            if not plans and not check_accepted_root:
                 return
             elements = tuple(node for node in nodes if isinstance(node, UIElement))
-            if fiber.parent_native is None:
-                def native_count(children: tuple[EmittedNode, ...]) -> int:
-                    return sum(
-                        1 if isinstance(node, UIElement) else native_count(node.children)
-                        if isinstance(node, MountDirective) else 0
-                        for node in children
-                    )
-
-                count = native_count(nodes)
+            if fiber.parent_native is None and validate_parent:
+                count = _native_element_count(nodes)
                 if self._root_fiber is not None:
                     count += len(self._root_native_nodes(self._root_fiber)) - len(self._root_native_nodes(fiber))
                 needs_root = self._root_fiber is not None or fiber.full_path == ("root",)
                 if count > 1 or (count == 0 and needs_root and not self._allows_empty_root()):
                     raise ValueError(f"application host requires 1 root widget; received {count}")
-            elif validate_parent:
+            elif fiber.parent_native is not None and validate_parent:
                 self._validate_enclosing_attachments(fiber.parent_native, {fiber: nodes})
             for element in elements:
                 validate_attachments(self.engine, element)
@@ -2664,22 +2733,22 @@ class DirectRenderContext:
             names = ", ".join(dict.fromkeys(plan.fiber.meta.name for plan in plans))
             raise route_error(names or fiber.meta.name, requests, error) from error
 
-    def _preflight_legacy_mounts(
+    def _prepare_nested_mounts(
         self,
         fiber: _ComponentFiber,
         emitted: list[_EmitItem],
         attempt: _AttemptResourceLog,
         prepared_children: list[_PreparedRoot],
-        legacy: _LegacyMountPreparation,
+        mount_preparation: _MountPreparation,
     ) -> None:
-        """Detect unsupported placement before applying a render on an older host."""
+        """Prepare changed calls through ordinary wrappers before native writes."""
         def stage(entry: _ComponentEmit, previous: _ChildFiber | None) -> None:
             try:
-                prepared = self._stage_mounted_call(
-                    fiber, entry, previous, attempt, prepared_children, legacy=legacy,
+                prepared = entry.prepared_root or self._stage_mounted_call(
+                    fiber, entry, previous, attempt, prepared_children, mount_preparation=mount_preparation,
                 )
             except _BodyExecutionError as failure:
-                if isinstance(failure.original, _MissingAuthoredMountPlanning):
+                if isinstance(failure.original, (AuthoredMountError, _MissingAuthoredMountPlanning)):
                     raise failure.original from failure
                 # Report the ordinary error at the child boundary on apply.
                 entry.prepared_error = failure
@@ -2690,11 +2759,11 @@ class DirectRenderContext:
                 visit(prepared.fiber, prepared.emitted)
 
         def visit_retained(child: _ChildFiber) -> None:
-            if not legacy.changed_providers or isinstance(child, _AdvertFiber):
+            if not mount_preparation.changed_providers or isinstance(child, _AdvertFiber):
                 return
             if (
                 isinstance(child, _ComponentFiber)
-                and child.subscribed_providers & legacy.changed_providers
+                and child.subscribed_providers & mount_preparation.changed_providers
             ):
                 entry = _ComponentEmit(
                     slot_id=child.slot_id,
@@ -2707,7 +2776,7 @@ class DirectRenderContext:
                     providers=child.providers,
                     is_classmethod_owner=child.is_classmethod_owner,
                 )
-                legacy.retained_components.append((child, entry))
+                mount_preparation.retained_components.append((child, entry))
                 stage(entry, child)
                 return
             for nested in child.child_fibers:
@@ -2738,7 +2807,7 @@ class DirectRenderContext:
                         isinstance(previous, _ComponentFiber)
                         and _compatible_fiber(previous, entry)
                         and not _component_needs_render(previous, entry)
-                        and not previous.subscribed_providers & legacy.changed_providers
+                        and not previous.subscribed_providers & mount_preparation.changed_providers
                     ):
                         for child in previous.child_fibers:
                             visit_retained(child)
@@ -2779,7 +2848,7 @@ class DirectRenderContext:
         body_host: _NativeFiber | None = None,
         prepared_call: _ComponentEmit | None = None,
         shared_host: bool = False,
-        legacy: _LegacyMountPreparation | None = None,
+        mount_preparation: _MountPreparation | None = None,
     ) -> Generator[list[_EmitItem], None, bool]:
         """Expose body output before applying it. Return whether native roots changed.
 
@@ -2797,24 +2866,26 @@ class DirectRenderContext:
         requests: list[tuple[SlotSelector, ...] | None] | None = None
         routed_body = False
         prepare_mounts = self.app_context_store.has(AUTHORED_MOUNT_ENGINE)
-        owns_legacy_preparation = not prepare_mounts and not self._mounting_root and legacy is None
-        if owns_legacy_preparation:
-            legacy = _LegacyMountPreparation()
+        owns_preparation = (
+            not self._mounting_root and mount_preparation is None and prepared_call is None
+        )
+        if owns_preparation:
+            mount_preparation = _MountPreparation()
         # Take the dirt this render consumes. Invalidations made while the body
         # runs (a setter called during render, a store that notifies at once)
         # collect in a fresh set and keep the fiber scheduled after the commit.
         entry_dirty_slots = fiber.dirty_slots
         fiber.dirty_slots = set()
         render_dirty_slots = entry_dirty_slots
-        if legacy is not None:
-            updated_providers = fiber.subscribed_providers & legacy.changed_providers
+        if mount_preparation is not None:
+            updated_providers = fiber.subscribed_providers & mount_preparation.changed_providers
             if updated_providers:
                 render_dirty_slots = entry_dirty_slots | {_PROVIDER_DIRTY}
                 for key, hook in fiber.hooks.items():
                     if isinstance(hook, _SubscriptionHook) and hook.read_providers & updated_providers:
                         render_dirty_slots.add(key)
                 for provider in updated_providers:
-                    legacy.prepared_subscribers.setdefault(provider, set()).add(fiber)
+                    mount_preparation.prepared_subscribers.setdefault(provider, set()).add(fiber)
         dirty_enclosing: set[Any] = set()
         if render_dirty_slots and fiber.hook_enclosing_slots:
             for sk in render_dirty_slots:
@@ -2932,13 +3003,26 @@ class DirectRenderContext:
                     assert isinstance(root, _ComponentEmit)
                     root.slot_children = [*(root.slot_children or ()), *slot_children]
                     root.body_host = body_host
-            if legacy is not None and frame.staged_provider_updates:
-                legacy.changed_providers.update(
+            if mount_preparation is not None and frame.staged_provider_updates:
+                mount_preparation.changed_providers.update(
                     provider for provider, _ in frame.staged_provider_updates if provider.subscribers
                 )
-            if owns_legacy_preparation:
-                assert legacy is not None
-                self._preflight_legacy_mounts(fiber, emitted, attempt, prepared_children, legacy)
+            if owns_preparation:
+                assert mount_preparation is not None
+                self._prepare_nested_mounts(fiber, emitted, attempt, prepared_children, mount_preparation)
+                check_accepted_root = (
+                    prepare_mounts and self._root_fiber is not None and fiber.parent_native is None
+                    and not shared_host and self._has_accepted_authored_root(self._root_fiber)
+                )
+                if check_accepted_root or (
+                    prepare_mounts and not frame.has_authored_call
+                    and any(child.authored_requests is not None for child in prepared_children)
+                ):
+                    self._preflight_enclosing_layout(
+                        fiber, emitted, attempt, prepared_children,
+                        validate_parent=not shared_host, reuse_prepared=True,
+                        check_accepted_root=check_accepted_root,
+                    )
         except (Exception, GeneratorExit) as exc:
             for prepared in prepared_children:
                 prepared.steps.close()
@@ -2965,7 +3049,7 @@ class DirectRenderContext:
                 # An independently retried legacy helper still needs its latest
                 # caller body. The requested emissions remain unapplied.
                 fiber.body_children = raw_body
-            if not is_initial and (prepare_mounts or prepared_call is None):
+            if not is_initial and (prepared_call is None or mount_preparation is None):
                 # Stay dirty so the parent re-runs this call on its next render;
                 # do not retry within this flush.
                 fiber.dirty = True
@@ -3111,7 +3195,7 @@ class DirectRenderContext:
             fiber.context_providers.update(frame.staged_providers)
         if frame.staged_provider_updates:
             for updated_prov, _new_val in frame.staged_provider_updates:
-                prepared = None if legacy is None else legacy.prepared_subscribers.get(updated_prov)
+                prepared = None if mount_preparation is None else mount_preparation.prepared_subscribers.get(updated_prov)
                 self._mark_provider_subscribers(updated_prov, prepared=prepared)
 
         if fiber.dirty_slots:
@@ -3158,8 +3242,8 @@ class DirectRenderContext:
                     attempt=attempt,
                     is_initial=is_initial,
                 )
-                if owns_legacy_preparation and legacy is not None:
-                    for child, entry in legacy.retained_components:
+                if owns_preparation and mount_preparation is not None:
+                    for child, entry in mount_preparation.retained_components:
                         if not child.unmounted:
                             self._update_child_component(child, entry, attempt=attempt)
         finally:
@@ -3179,29 +3263,32 @@ class DirectRenderContext:
             if structure_changed or _entries_differ(prev_root_snapshot, next_root_snapshot):
                 self._sync_native_parent(fiber.parent_native)
                 return True
-        elif not is_initial and fiber.parent_native is None and self._root_fiber is not None:
-            native_nodes = self._root_native_nodes(self._root_fiber)
-            if len(native_nodes) != 1 and not (not native_nodes and self._allows_empty_root()):
-                raise _NativeFault(
-                    ValueError(
-                        "DirectRenderContext requires exactly one root native widget; "
-                        f"received {len(native_nodes)}"
-                    )
-                )
-            next_root = native_nodes[0] if native_nodes else None
-            if next_root is not self._root_mounted:
-                self._root_mounted = next_root
-                try:
-                    if next_root is None:
-                        on_empty = self.app_context_store.get(ON_APPLICATION_ROOT_EMPTIED)
-                        assert on_empty is not None
-                        on_empty()
-                    elif self._on_root_replaced is not None:
-                        self._on_root_replaced(next_root)
-                except Exception as exc:
-                    raise _NativeFault(exc) from exc
-                return True
+        elif not is_initial and not shared_host and fiber.parent_native is None and self._root_fiber is not None:
+            return self._sync_application_root() or structure_changed
         return structure_changed
+
+    def _sync_application_root(self) -> bool:
+        assert self._root_fiber is not None
+        native_nodes = self._root_native_nodes(self._root_fiber)
+        if len(native_nodes) != 1 and not (not native_nodes and self._allows_empty_root()):
+            raise _NativeFault(ValueError(
+                "DirectRenderContext requires exactly one root native widget; "
+                f"received {len(native_nodes)}"
+            ))
+        next_root = native_nodes[0] if native_nodes else None
+        if next_root is self._root_mounted:
+            return False
+        self._root_mounted = next_root
+        try:
+            if next_root is None:
+                on_empty = self.app_context_store.get(ON_APPLICATION_ROOT_EMPTIED)
+                assert on_empty is not None
+                on_empty()
+            elif self._on_root_replaced is not None:
+                self._on_root_replaced(next_root)
+        except Exception as exc:
+            raise _NativeFault(exc) from exc
+        return True
 
     def _allows_empty_root(self) -> bool:
         return (
@@ -4178,6 +4265,14 @@ def _copy_body_emissions(entries: list[_EmitItem]) -> list[_EmitItem]:
         else:
             result.append(replace(item))
     return result
+
+
+def _native_element_count(nodes: Iterable[EmittedNode]) -> int:
+    return sum(
+        1 if isinstance(node, UIElement) else _native_element_count(node.children)
+        if isinstance(node, MountDirective) else 0
+        for node in nodes
+    )
 
 
 def _with_mount_selector(

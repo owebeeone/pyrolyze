@@ -1265,6 +1265,258 @@ if is_direct_mode():
 
 
 @pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_strict_host_rejects_removing_accepted_authored_root_before_cleanup(mode: str) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)",
+        "from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ROOT_LIMIT\n"
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)\n"
+        "store.provide(AUTHORED_MOUNT_ROOT_LIMIT, 1)",
+    ).replace('"heading_runs": []', '"events": []')
+    _run_placement_regression(mode, '''
+def observe(events):
+    events.append("mounted")
+    return lambda: events.append("unmounted")
+
+
+@pyrolyze
+def panel(control: dict, phase: int) -> None:
+    use_effect(lambda: observe(control["events"]), deps=())
+    with Box(text=f"root:{phase}"):
+        advertise_mount("body", target=default, expose=True)
+
+
+@pyrolyze
+def wrapper(control: dict) -> None:
+    phase, set_phase = use_state(0)
+    control["set_phase"] = set_phase
+    if phase != 1:
+        with panel(control, phase):
+            pass
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    wrapper(control)
+''', FLUSH + '''
+widget = node.mountable
+control["set_phase"](1)
+writes.clear()
+try:
+    flush()
+except ValueError as error:
+    assert "received 0" in str(error)
+else:
+    raise AssertionError("strict host accepted empty authored projection")
+assert writes == []
+assert control["events"] == ["mounted"]
+control["set_phase"](2)
+flush()
+assert snapshot(widget) == ["root:2", []]
+context.unmount()
+assert control["events"] == ["mounted", "unmounted"]
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_application_root_swap_holds_external_input_and_keeps_independent_work(
+    mode: str, reverse: bool,
+) -> None:
+    prelude = SOURCE.split("@pyrolyze\ndef heading", 1)[0].replace(
+        "from pyrolyze.api import UIElement",
+        "from pyrolyze.runtime import ExternalStoreRef\n"
+        "from pyrolyze.api import UIElement, use_grip, use_effect",
+    )
+    source = prelude + '''
+class Feed:
+    def __init__(self):
+        self.value = True
+        self.listeners = []
+
+    def ref(self):
+        def subscribe(callback):
+            self.listeners.append(callback)
+            return lambda: self.listeners.remove(callback)
+        return ExternalStoreRef(identity=self, subscribe=subscribe, get=lambda: self.value)
+
+    def publish(self, value):
+        self.value = value
+        for callback in tuple(self.listeners):
+            callback()
+
+
+@pyrolyze
+def panel(label: str) -> None:
+    with Box(text=label):
+        advertise_mount("body", target=default, expose=True)
+
+
+@pyrolyze
+def outgoing(control: dict) -> None:
+    shown = use_grip(control["feed"])
+    if shown:
+        with panel("old"):
+            pass
+
+
+@pyrolyze
+def incoming(control: dict) -> None:
+    shown, set_shown = use_state(False)
+    control["show"] = set_shown
+    if shown:
+        if control.pop("late", False):
+            control["feed"].publish(True)
+        with panel("new"):
+            pass
+
+
+@pyrolyze
+def independent(control: dict) -> None:
+    count, count_to = use_state(0)
+    control["count"] = count_to
+    use_effect(lambda: control["events"].append(count), deps=(count,))
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    outgoing(control)
+    incoming(control)
+    independent(control)
+'''
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)",
+        "from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ROOT_LIMIT\n"
+        "store.provide(AUTHORED_MOUNT_ENGINE, engine)\n"
+        "store.provide(AUTHORED_MOUNT_ROOT_LIMIT, 1)",
+    ).replace('"heading_runs": []', '"feed": ns["Feed"](), "events": []')
+    script = f'''
+control["late"] = True
+requests = [(control["show"], True), (control["feed"].publish, False), (control["count"], 1)]
+for setter, value in reversed(requests) if {reverse!r} else requests:
+    setter(value)
+try:
+    context.run_pending_invalidations()
+except ValueError as error:
+    assert "received 2" in str(error)
+else:
+    raise AssertionError("later two-root proposal was accepted")
+if is_direct_mode():
+    mounted = context.root_mounted
+else:
+    (element,) = context.committed_ui()
+    engine.update(node, element)
+    mounted = node
+assert snapshot(mounted.mountable) == ["new", []]
+assert control["events"] == [0, 1]
+'''
+    _run_py(
+        f"SOURCE = {source!r}\n" + driver + script,
+        preamble=FAKE_ENGINE_PREAMBLE,
+        env_overrides={"PYROLYZE_RUNTIME_MODE": mode},
+    )
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_wrapped_invalid_route_preserves_enclosing_props(mode: str) -> None:
+    _run_placement_regression(mode, '''
+@pyrolyze
+def panel(phase: int) -> None:
+    with Box(text="panel"):
+        advertise_mount("local", target=default)
+    if phase == 1:
+        Leaf(text="extra")
+
+
+@pyrolyze
+def wrapper(phase: int) -> None:
+    with panel(phase):
+        with mount(mount_key("local")):
+            Leaf(text=f"caller:{phase}")
+
+
+@pyrolyze
+def intermediate(phase: int) -> None:
+    wrapper(phase)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    phase, set_phase = use_state(0)
+    control["set_phase"] = set_phase
+    with Box(text=f"root:{phase}"):
+        intermediate(phase)
+''', FLUSH + '''
+original = ["root:0", [["panel", [["caller:0", []]]]]]
+assert snapshot(node.mountable) == original
+control["set_phase"](1)
+writes.clear()
+try:
+    flush()
+except ValueError as error:
+    assert "no exposed mount matched" in str(error)
+else:
+    raise AssertionError("invalid wrapped route was accepted")
+assert writes == [] and snapshot(node.mountable) == original
+control["set_phase"](2)
+flush()
+assert snapshot(node.mountable) == ["root:2", [["panel", [["caller:2", []]]]]]
+''')
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_ordinary_body_error_preserves_pending_sibling_on_constrained_host(
+    mode: str, reverse: bool,
+) -> None:
+    driver = DRIVER.split("def update(", 1)[0].replace(
+        'box_spec = engine._spec_for("Box")',
+        '''box_spec = engine._mountable_specs["Box"]
+box_spec = replace(box_spec, mount_points=frozendict({
+    **box_spec.mount_points,
+    "children": replace(box_spec.mount_points["children"], max_children=2),
+}))
+engine._mountable_specs["Box"] = box_spec''',
+    )
+    _run_placement_regression(mode, '''
+@pyrolyze
+def flaky(control: dict) -> None:
+    fails, fail = use_state(False)
+    control["fail"] = fail
+    if fails:
+        raise RuntimeError("ordinary body failed")
+    Leaf(text="kept")
+
+
+@pyrolyze
+def independent(control: dict) -> None:
+    label, set_label = use_state("before")
+    control["set_label"] = set_label
+    Leaf(text=label)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    with Box(text="root"):
+        flaky(control)
+        independent(control)
+''', FLUSH + f'''
+requests = [(control["fail"], True), (control["set_label"], "after")]
+for setter, value in reversed(requests) if {reverse!r} else requests:
+    setter(value)
+try:
+    flush()
+except RuntimeError as error:
+    assert str(error) == "ordinary body failed"
+    if not is_direct_mode():
+        (element,) = context.committed_ui()
+        engine.update(node, element)
+else:
+    raise AssertionError("ordinary body error was swallowed")
+assert snapshot(node.mountable) == ["root", [["kept", []], ["after", []]]]
+''', driver=driver)
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
 @pytest.mark.parametrize("reverse", [True, False])
 def test_rejected_authored_parent_leaves_independent_pending_host_eligible(
     mode: str, reverse: bool,

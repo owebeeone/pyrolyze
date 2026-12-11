@@ -76,6 +76,7 @@ from .component_call_slot_context import (
     _ComponentSelection,
 )
 from .context_base import PASS_TX_KEY, ContextBaseStateMgr
+from .container_slot_context import ContainerSlotContextStateMgr
 from .effect_binding import _EffectBinding
 from .event_handler_slot_context import EventHandlerSlotContextStateMgr
 from .expression_execution import (
@@ -85,7 +86,7 @@ from .expression_execution import (
     _ExpressionResourceHost,
 )
 from .mount_binding import _MountAdvertisementBinding
-from .override_lookup import _OverrideSelection
+from .override_lookup import _OverrideRead, _OverrideSelection
 from .render_attempt import _LocalRenderScope, _RenderAttempt, _raise_with_cleanup
 from .render_context import RenderContextStateMgr
 from .resource_ownership import _ResourceOwner
@@ -1117,6 +1118,28 @@ class _RenderCompletion:
             snapshots.published = _graph_states(self.root, current=True)
         return snapshots.published
 
+    def existing_render_inputs(
+        self, roots: Iterable[RenderContextStateMgr],
+    ) -> Iterator[tuple[object, Callable[[], object]]]:
+        for state in _graph_states_many(roots, current=True):
+            if isinstance(state, SlotCallSlotContextStateMgr):
+                bindings = (state._binding,)
+            elif isinstance(state, SlotExprSlotContextStateMgr):
+                bindings = (
+                    context.binding.binding
+                    for context in state._call_site_context_manager.iter_current()
+                    if context.binding is not None
+                )
+            else:
+                continue
+            for binding in bindings:
+                if type(binding) is _SubscriptionBinding and not isinstance(binding.ref.get, _OverrideRead):
+                    read = (
+                        binding.ref.get if binding.resource.revision != binding.revision
+                        else lambda binding=binding: binding.value
+                    )
+                    yield binding.resource, read
+
     # --------------------------------------------------------------- completion
 
     def defer_authored_projection(self, context: ContextBaseStateMgr) -> bool:
@@ -1153,6 +1176,13 @@ class _RenderCompletion:
             if owner.first_failure is None and propagating is None:
                 try:
                     self._prepare_authored_projections()
+                    if (
+                        not self.root._retiring_root and not self._authored_mount_plans
+                        and self.authored_invocations_seen
+                        and self._invalid_root_count(len(self.root.ui_state))
+                        and self._had_authored_application_root()
+                    ):
+                        self.note_authored_mount_plan("application host", (), None)
                     if self._authored_mount_plans:
                         self._validate_authored_mount_plan()
                 except BaseException as error:
@@ -1672,15 +1702,10 @@ class _RenderCompletion:
 
     def _validate_authored_mount_plan(self) -> None:
         engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
-        limit = self.root.get_app_context(AUTHORED_MOUNT_ROOT_LIMIT)
         elements = self.root.ui_state
         try:
-            allows_empty = (
-                not elements
-                and self.root.has_app_context(ON_APPLICATION_ROOT_EMPTIED)
-                and self.root.get_app_context(ON_APPLICATION_ROOT_EMPTIED) is not None
-            )
-            if limit is not None and len(elements) != limit and not allows_empty:
+            if self._invalid_root_count(len(elements)):
+                limit = self.root.get_app_context(AUTHORED_MOUNT_ROOT_LIMIT)
                 raise ValueError(f"application host requires {limit} root widget; received {len(elements)}")
             for element in elements:
                 if isinstance(element, UIElement):
@@ -1690,6 +1715,25 @@ class _RenderCompletion:
                 request for terms in self._authored_mount_plans.values() for request in terms
             )
             raise route_error(", ".join(self._authored_mount_plans), requests, error) from error
+
+    def _invalid_root_count(self, count: int) -> bool:
+        limit = self.root.get_app_context(AUTHORED_MOUNT_ROOT_LIMIT)
+        if limit is None or count == limit:
+            return False
+        return not (
+            count == 0
+            and self.root.has_app_context(ON_APPLICATION_ROOT_EMPTIED)
+            and self.root.get_app_context(ON_APPLICATION_ROOT_EMPTIED) is not None
+        )
+
+    def _had_authored_application_root(self) -> bool:
+        accepted = self.root.current.ui_state
+        return bool(accepted) and any(
+            isinstance(state, ContainerSlotContextStateMgr)
+            and state.current._used_authored_mount_plan
+            and any(element is root for element in state.current.ui_state for root in accepted)
+            for state in self._accepted_root_states()
+        )
 
     def _complete_outcome(self, propagating: BaseException | None) -> None:
         # Decide publication, then generation, pass state and the registry.
