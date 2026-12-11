@@ -4,6 +4,8 @@
 Both Code and State rejected implementation acceptance. The topic commits
 and review evidence remain local.**
 
+The [round 4 checkpoint](AuthoredContainerMountImplementation-ReviewCheckpoint-4.md) records the next independent review.
+
 Review completed 12 December 2026 (Australia/Sydney). The operator
 authorized the [continuation](AuthoredContainerMountImplementation-RemPlan-2.md)
 after the [previous review](AuthoredContainerMountImplementation-ReviewCheckpoint.md)
