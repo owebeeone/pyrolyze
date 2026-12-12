@@ -6,7 +6,7 @@ from .context_base import PASS_TX_KEY
 from .completion_lookup import _note_membership_change, _require_completion
 from .lifecycle_adapter import local_store, managed, managed_context
 from .slot_context import SlotContextStateMgr
-from ._support import _BOUND_METHOD_SELF_MISSING
+from ._support import PendingEventHandlerBinding, _BOUND_METHOD_SELF_MISSING
 
 
 def _callback_key(callback: Callable[..., Any]) -> object:
@@ -108,6 +108,20 @@ class EventHandlerDispatch:
         if callback is None:
             raise RuntimeError("event handler is inactive")
         callback(*args, **kwargs)
+
+    def _matches_binding(self, owner: Any, binding: PendingEventHandlerBinding) -> bool:
+        """Compare a resolved call without staging or retiring any handlers."""
+        handler = self._handler
+        if owner.current.children_state.get(binding.slot_id) is not handler:
+            return False
+        accepted = handler.current._callback
+        if accepted is None:
+            return False
+        if accepted is binding.callback:
+            return True
+        # Attribute lookup can produce a fresh bound method on every call.
+        key = handler.current._callback_key
+        return key is not accepted and key == _callback_key(binding.callback)
 
     def final_callback(self) -> Callable[..., Any] | None:
         """The committed callback, or the last one selected before retirement.

@@ -10,6 +10,7 @@ from pyrolyze.runtime._equality import values_equal
 from ._base import _copy_parent_state_mgr, _copy_slot_id
 from ._support import (
     PUBLIC_CONTEXTS,
+    PendingEventHandlerBinding,
     _BOUND_METHOD_SELF_MISSING,
     _bind_pending_event_plain_value,
     _clean_dirty_state,
@@ -23,6 +24,7 @@ from pyrolyze.runtime.function_arg_helpers import build_function_arg_dirty_map, 
 
 from .context_base import PASS_TX_KEY
 from .completion_lookup import _note_membership_change, _require_completion
+from .event_handler_slot_context import EventHandlerDispatch
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
 
 
@@ -115,6 +117,12 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
     def _child_context_state_mgr(self, child: Any) -> None:
         self._set_selection(replace(self._selection_record(), child=child))
 
+    def _same_input(self, accepted: Any, incoming: Any) -> bool:
+        value, _ = _unwrap(incoming)
+        if isinstance(value, PendingEventHandlerBinding):
+            return isinstance(accepted, EventHandlerDispatch) and accepted._matches_binding(self, value)
+        return values_equal(accepted, value)
+
     def invoke(
         self,
         component: Callable[..., Any],
@@ -172,7 +180,11 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 old_args, old_kwargs = previous._call_author_args, previous._call_author_kwargs
             else:
                 old_args, old_kwargs = previous._call_args, previous._call_kwargs
-            if values_equal(old_args, args) and values_equal(old_kwargs, kwargs):
+            if (
+                old_kwargs is not None
+                and all(self._same_input(old, new) for old, new in zip(old_args, args, strict=True))
+                and all(self._same_input(old_kwargs[key], new) for key, new in kwargs.items())
+            ):
                 self._pass_requested_revision = self._handled_revision
                 return None
 

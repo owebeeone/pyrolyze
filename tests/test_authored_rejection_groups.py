@@ -186,6 +186,7 @@ def app(control):
     "shared", "corrected", "child-only", "independent",
     "actions", "swap-action", "correct-action", "blocked-child", "retry-child",
     "equal-actions", "equal-child-only", "equal-retry-child", "parent-successor", "changed-input",
+    "event-actions", "event-retry-child", "bound-actions", "nested-corrected", "blocked-menu",
 ])
 def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     reverse: bool, case: str,
@@ -194,14 +195,37 @@ def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     computed = case.startswith("equal-")
     parent_successor = case == "parent-successor"
     changed_input = case == "changed-input"
-    case = case.removeprefix("equal-")
+    bound = case == "bound-actions"
+    event = bound or case.startswith("event-")
+    nested = case == "nested-corrected"
+    blocked_menu = case == "blocked-menu"
+    if computed or event or nested:
+        case = case.split("-", 1)[1]
+    if blocked_menu:
+        case = "correct-action"
     if parent_successor:
         case = "blocked-child"
     if changed_input:
         case = "independent"
+    urgent = "active == 2" if computed else "active == 1" if changed_input else "False"
+    handler = ", on_click=click" if event else ""
+    if bound:
+        handler = ", on_click=(second if active >= 2 else first).click"
     source = f"""
-from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze.api import PyrolyzeHandler, mount, mount_key, pyrolyze, use_effect, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+class Receiver:
+    def __init__(self):
+        self.calls = 0
+
+    def click(self):
+        self.calls += 1
+
+first, second = Receiver(), Receiver()
+
+def click():
+    pass
 
 @pyrolyze
 def menu():
@@ -230,7 +254,7 @@ def panel(active):
     Qt.CQAction("action")
 
 @pyrolyze
-def child(control, urgent):
+def child(control, urgent{", *, on_click: PyrolyzeHandler[[], None]" if event else ""}):
     phase, update = use_state(0)
     control["set_right"] = update
     use_effect(lambda: control["right"].append(phase), deps=(phase,))
@@ -240,7 +264,7 @@ def child(control, urgent):
         if {case == "blocked-child"!r}:
             Qt.CQMenuBar(nativeMenuBar=False)
         elif {case == "actions"!r}:
-            Qt.CQAction("urgent" if urgent else "child action")
+            Qt.CQAction("urgent" if urgent else "child action"{", on_triggered=on_click" if event else ""})
         else:
             Qt.CQStatusBar(objectName="selected" if urgent else "child")
     elif phase == 2 and {case != "retry-child"!r}:
@@ -252,7 +276,10 @@ def additional(control):
     control["extra"] = update
     use_effect(lambda: control.setdefault("effects", []).append(active), deps=(active,))
     if active:
-        Qt.CQAction("additional")
+        if {blocked_menu!r}:
+            Qt.CQMenuBar(nativeMenuBar=False)
+        else:
+            Qt.CQAction("additional")
 
 @pyrolyze
 def parent(control):
@@ -263,17 +290,19 @@ def parent(control):
         update(2)
     with panel(active):
         pass
-    child(control, {"active == 2" if computed else "active == 1" if changed_input else "False"})
+    child(control, {urgent}{handler})
+    {"unrelated(control)" if nested else ""}
     if {case in ("actions", "swap-action", "correct-action")!r}:
         additional(control)
 
 @pyrolyze
 def app(control):
+    control["receivers"] = (first, second)
     with Qt.CQMainWindow():
         if {case == "retry-child"!r}:
             Qt.CQStatusBar(objectName="incumbent")
         parent(control)
-        unrelated(control)
+        {"" if nested else "unrelated(control)"}
 """
     _run_posted("transactional", reverse, source, f"""
     original = window.centralWidget()
@@ -290,11 +319,30 @@ def app(control):
     assert not window.findChildren(QMenuBar)
     actions = [action.text() for action in window.actions()]
     if "extra" in control:
-        assert control["effects"] == [0, 1], control
+        assert control["effects"] == {[0] if blocked_menu else [0, 1]}, control
     if {case == "actions"!r}:
         assert actions == ["action", "child action", "additional"], actions
         assert len(errors) == 1 and window.centralWidget() is original
         assert control["left"] == [0] and control["right"] == [0, 1], control
+        if {bound!r}:
+            first, second = control["receivers"]
+            window.actions()[1].trigger()
+            assert (first.calls, second.calls) == (1, 0)
+            # A rejected handler replacement cannot change the live action.
+            control["invalidate"](False)
+            drain()
+            control["invalidate"](True)
+            control["set_left"](2)
+            drain()
+            window.actions()[1].trigger()
+            assert (first.calls, second.calls) == (2, 0)
+            assert len(errors) == 2, errors
+            control["invalidate"](False)
+            control["set_left"](3)
+            drain()
+            window.actions()[1].trigger()
+            assert (first.calls, second.calls) == (2, 1)
+            assert len(errors) == 2, errors
     elif {case == "blocked-child"!r}:
         assert len(errors) == 1 and actions == ["extra", "action"], (errors, actions)
         assert window.centralWidget() is None
@@ -320,11 +368,22 @@ def app(control):
         conflicts = {int(case != "swap-action")}
         assert len(errors) == 1 + conflicts and sum("status_bar" in e for e in errors) == conflicts, errors
         if "extra" in control:
-            assert actions == ["action", "additional"]
+            assert actions == {["action"] if blocked_menu else ["action", "additional"]}
         if {case != "shared"!r}:
             assert window.centralWidget().text() == "latest"
             assert window.statusBar().objectName() == "parent"
             assert control["left"] == [0, 1] and control["right"] == [0, 2], control
+            if {blocked_menu!r}:
+                control["extra"](2)
+                drain()
+                assert control["effects"] == [0, 2] and len(window.findChildren(QMenuBar)) == 1
+                assert len(errors) == 2, errors
+            if {nested!r}:
+                control["invalidate"](False)
+                drain()
+                control["invalidate"](True)
+                drain()
+                assert sum("third-slot" in e for e in errors) == 2, errors
         else:
             assert window.centralWidget() is original and not window.findChildren(QStatusBar)
             assert control["left"] == control["right"] == [0], control
