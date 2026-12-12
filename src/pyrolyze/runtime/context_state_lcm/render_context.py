@@ -657,6 +657,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 while writer is not None and writer not in owners:
                     slot = writer._owner_slot_state_mgr
                     writer = slot._render_context_state_mgr if slot is not None else None
+                if writer is None:
+                    # A waiter may have no queued ancestor. Its projections
+                    # still depend on the owner that released the slot.
+                    writer = fallback
                 if writer is not None:
                     claims[writer] = claims.get(writer, frozenset()) | roles
 

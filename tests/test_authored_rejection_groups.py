@@ -433,12 +433,17 @@ def app(control):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("case", ["plain", "collision", "withdraw", "ticker", "route", "both"])
+@pytest.mark.parametrize("case", [
+    "plain", "collision", "withdraw", "ticker", "route", "both",
+    "route-status", "both-status", "route-label", "both-label",
+])
 def test_transactional_capacity_during_independent_recovery(
     reverse: bool, nested: bool, case: str,
 ) -> None:
     """A missing menu route must not strand a newly eligible central widget."""
+    case, _, extra = case.partition("-")
     competing = case != "plain"
+    expected_errors = 5 if extra else 4 if competing else 2
     withdraw = case not in ("plain", "collision")
     ticker = case in ("ticker", "both")
     route_failure = case in ("route", "both")
@@ -462,6 +467,13 @@ def plain(control):
         Qt.CQStatusBar(objectName="original")
 
 @pyrolyze
+def extra_panel():
+    if {extra == "status"!r}:
+        Qt.CQStatusBar()
+    else:
+        Qt.CQLabel("extra")
+
+@pyrolyze
 def competitor(control):
     moved, update = use_state(False)
     control["compete"] = update
@@ -475,6 +487,10 @@ def competitor(control):
                 with panel():
                     with mount(mount_key("other-slot")):
                         Qt.CQLabel("nested")
+                if {bool(extra)!r}:
+                    with extra_panel():
+                        with mount(mount_key("extra-slot")):
+                            Qt.CQLabel("nested extra")
             else:
                 Qt.CQLabel("competitor")
         else:
@@ -536,14 +552,15 @@ def app(control):
     drain()
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
-        assert len(errors) == 4, errors
+        assert len(errors) == {expected_errors}, errors
         assert sum("central_widget" in e for e in errors) == {2 if route_failure else 3}, errors
         assert sum("other-slot" in e for e in errors) == {int(route_failure)}, errors
+        assert sum("extra-slot" in e for e in errors) == {int(bool(extra))}, errors
     if {competing and not withdraw!r}:
         assert window.centralWidget() is original and window.statusBar() is status
         assert control["left"] == control["right"] == [False], control
     else:
-        assert len(errors) == {4 if withdraw else 2}, errors
+        assert len(errors) == {expected_errors}, errors
         assert window.centralWidget() is not None and window.centralWidget().text() == "plain", control
         # Qt disposes the old status bar after the posted render completes.
         from PySide6.QtCore import QCoreApplication, QEvent
@@ -551,7 +568,7 @@ def app(control):
         assert not window.findChildren(QStatusBar) and control["left"] == [False, True], control
         control["invalidate"](False)
         drain()
-        assert len(errors) == {4 if withdraw else 2} and control["left"] == [False, True], (errors, control)
+        assert len(errors) == {expected_errors} and control["left"] == [False, True], (errors, control)
         if {withdraw!r}:
             assert control["right"] == [False, 2], control
         if {ticker!r}:

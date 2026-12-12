@@ -73,3 +73,16 @@ dependencies. Check both the next boundary and pending peers.
 The two new cases and their combination failed in all twelve variants
 on `cee2034`. All 24 recovery cases passed with posted and synchronous
 updates after correction.
+
+## Final local correction
+
+The [third review](TransactionalCapacityRecovery-RemPlan-3.md) isolated
+a duplicate menu diagnostic when two routes fail in a waiting component.
+For each failure, keep the nearest admitted writer's claim. If no such
+writer exists, associate the known roles with the owner whose release
+triggered discovery. The unrelated menu then stays outside the retry.
+
+All 16 added variants duplicated the menu error on `b1a4fe0`. After
+correction all 40 cases pass with both posted and synchronous delivery.
+The aggregate cases report two initial capacity conflicts and one error
+for each of three missing routes, with no repeat after menu repair.
