@@ -544,17 +544,34 @@ def test_transactional_capacity_without_parent_retry() -> None:
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case", ["route-label", "both-label"])
+@pytest.mark.parametrize("blocked_retry", [False, True])
+def test_transactional_capacity_with_persistent_conflict(
+    reverse: bool, nested: bool, wrapper_index: int, case: str, blocked_retry: bool,
+) -> None:
+    """A retry must account for an unresolved conflict even if another route fails first."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, replace_status=True, owner_status=True,
+        helper_effect=True, pass_visible=True, helper_replaces=True,
+        persistent=True, blocked_retry=blocked_retry,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
     prior_action: bool = False, owner_status: bool = False,
     nested_wrapper: bool = False, withdraw_bar: bool = False,
     helper_effect: bool = False, pass_visible: bool = False, helper_replaces: bool = False,
+    persistent: bool = False, blocked_retry: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
-    unresolved = helper_replaces and independent
-    expected_errors = (5 if extra else 4 if competing else 2) + int(unresolved)
+    unresolved = persistent or (helper_replaces and independent)
+    expected_errors = (5 if extra else 4 if competing else 2) + int(unresolved) + int(blocked_retry)
     withdraw = case not in ("plain", "collision")
     ticker = case in ("ticker", "both")
     route_failure = case in ("route", "both")
@@ -573,7 +590,7 @@ def helper(control, visible):
     ticked, update = use_state(False)
     control["helper"] = update
     use_effect(lambda: control.setdefault("helper_ticks", []).append(ticked), deps=(ticked,))
-    if visible:
+    if visible or ({persistent!r} and ticked):
         if {helper_replaces!r} and ticked:
             Qt.CQStatusBar(objectName="ticked")
         else:
@@ -625,6 +642,10 @@ def competitor(control):
                 Qt.CQLabel("competitor")
         else:
             Qt.CQLabel("competitor")
+    elif moved == 2 and {blocked_retry!r}:
+        with panel():
+            with mount(mount_key("new-slot")):
+                Qt.CQLabel("blocked retry")
 
 @pyrolyze
 def wrapper(control):
@@ -741,8 +762,10 @@ def app(control):
                 drain()
             assert window.centralWidget() is original and window.statusBar().objectName() == "original"
             assert control["wrapper"] == control["helper_ticks"] == [False], control
-            assert control["left"] == control["right"] == [False], control
-            assert len(errors) == 6 and sum("status_bar" in e for e in errors) == 1, errors
+            assert control["left"] == [False], control
+            assert control["right"] == {[False, 2] if persistent and not blocked_retry else [False]!r}, control
+            assert len(errors) == {expected_errors} and sum("status_bar" in e for e in errors) == 1, errors
+            assert sum("new-slot" in e for e in errors) == {int(blocked_retry)}, errors
     elif {independent!r}:
         def check_independent():
             assert window.centralWidget() is original

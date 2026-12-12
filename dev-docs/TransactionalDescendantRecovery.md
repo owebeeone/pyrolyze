@@ -80,3 +80,20 @@ On `ee8cf88` all 16 visibility variants reported a sixth error. After
 correction all 16 report five errors and retain the intended replacement.
 A control without a successor still reports the real capacity error once
 and keeps the previously accepted bar and effects.
+
+## Retry interrupted by a different route error
+
+The [third review](TransactionalDescendantRecovery-RemPlan-3.md) verified
+the original competing replacement cases. If a second missing mount
+stops the retry before it can validate capacity, scheduling alone loses
+the confirmed conflict. Carry the message, attachment keys, host slot
+and weak references to the participating renders across the retry.
+Release the diagnostic on retirement or recovery, or when validation
+reports the conflict itself. If the participants remain rejected and
+no further joint retry will run, report the unresolved conflict once.
+Root retirement clears the pending diagnostics.
+
+All 16 blocked-retry cases missed the status diagnostic on `fa804e5`.
+After correction all 49 competing-replacement checks passed, including
+16 blocked retries with seven errors each, 16 persistent conflicts that
+reach validation, 16 successful withdrawals and the no-retry case.

@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from threading import get_ident
 from typing import Any, Callable
+from weakref import ref
 
 from .lifecycle_adapter import TransactionManager
 from pyrolyze.api import MountDirective, UIElement
@@ -45,6 +46,24 @@ class _PlacementRecovery:
     rejection: RejectedNativeRoles | None
     allowed_roles: frozenset[AttachmentKey] = frozenset()
     waiters: dict[RenderContextStateMgr, int] = field(default_factory=dict, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingCapacityConflict:
+    """Diagnostic carried to a joint retry without retaining its staged UI."""
+
+    participants: tuple[ref[RenderContextStateMgr], ...]
+    host_slot: object
+    roles: frozenset[AttachmentKey]
+    message: str
+
+    def matches(self, error: Exception) -> bool:
+        cause = error.__cause__
+        return (
+            isinstance(cause, NativeCapacityError)
+            and cause.host.slot_id == self.host_slot
+            and self.roles.issubset(cause.roles)
+        )
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -112,6 +131,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._render_thread_id: int | None = None
         if scheduler_root_state_mgr is None:
             self._scheduler_root_state_mgr = self
+            self._pending_capacity: list[_PendingCapacityConflict] = []
             self._scheduler = scheduler if scheduler is not None else _InvalidationScheduler()
             self._app_context_store = app_context_store
             self._authored_app_context_lookup = authored_app_context_lookup
@@ -232,6 +252,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
     def _retire_unmounted(self) -> None:
         self._mounted_callback = None
         self._unmounted = True
+        self._pending_capacity.clear()
         scheduler = self._scheduler
         for boundary in (*scheduler.queue, *scheduler.deferred):
             scheduler.remove(boundary)
@@ -587,9 +608,34 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     retries.update((id(member), member) for member, _ in outstanding)
             # A replacement tested against the retained parent's inputs
             # may conflict only until the linked withdrawal is retried.
+            pending_conflicts = tuple(scheduler_root._pending_capacity)
+            scheduler_root._pending_capacity.clear()
             for participants, conflict in provisional:
-                if not all(id(member) in retries for member in participants):
+                cause = conflict.__cause__
+                if isinstance(cause, NativeCapacityError) and all(
+                    id(member) in retries for member in participants
+                ):
+                    scheduler_root._pending_capacity.append(_PendingCapacityConflict(
+                        tuple(ref(member) for member in participants),
+                        cause.host.slot_id, cause.roles, str(conflict),
+                    ))
+                else:
                     failures.append(conflict)
+            for diagnostic in pending_conflicts:
+                # Publication or retirement ends the original dispute. If all
+                # writers failed again, another route may have prevented the
+                # host from reaching capacity validation on this retry.
+                members = [weak() for weak in diagnostic.participants]
+                if not all(member is not None and id(member) in failed_revisions for member in members):
+                    continue
+                if any(diagnostic.matches(error) for error in failures) or any(
+                    diagnostic.matches(error) for _, error in provisional
+                ):
+                    continue
+                if all(id(member) in retries for member in members):
+                    scheduler_root._pending_capacity.append(diagnostic)
+                else:
+                    failures.append(AuthoredMountError(diagnostic.message))
             if failures:
                 def report_failures() -> None:
                     if len(failures) == 1:
