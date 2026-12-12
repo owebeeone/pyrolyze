@@ -13,6 +13,22 @@ def WorkbenchView(workbench: Workbench, surface: ComponentRef[[Workbench, Arrang
     The surface exposes each tab's current mount, in a docked pane or an
     app-owned floating window. Moving the mount preserves the authored view.
     """
+    for attachment in keyed((workbench,), key=lambda item: item):
+        _AttachedWorkbench(attachment, surface)
+
+
+@pyrolyze
+def FloatingOutlet(workbench: Workbench) -> None:
+    """Register availability in the app's mounted child-window outlet.
+
+    Compose floating windows beside this registration. Keep the outlet
+    available until its floating tabs have re-docked or closed.
+    """
+    use_effect(workbench.register_outlet, deps=(workbench,))
+
+
+@pyrolyze
+def _AttachedWorkbench(workbench: Workbench, surface: ComponentRef[[Workbench, Arrangement]]) -> None:
     arrangement = use_grip(workbench._ref())
     use_effect(workbench._attach_view, deps=(workbench,))
     use_effect(lambda: workbench._after_render(arrangement.revision), deps=(workbench, arrangement.revision))
