@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import NewType
@@ -10,6 +11,7 @@ from pyrolyze.api import ComponentRef
 from pyrolyze.runtime import ExternalStoreRef
 
 TabId = NewType("TabId", int)
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,8 +117,8 @@ def _without(region: Region, tab_id: TabId) -> Region:
 class Workbench:
     """Own one workbench's tabs. Make commands on the owning UI thread.
 
-    Enable detach only when the app supplies an owned-window outlet in its
-    workbench surface. Floating windows re-dock into their last region.
+    Enable detach and register the app's owned-window outlet before floating
+    a tab. Floating windows re-dock into their last region.
     """
 
     def __init__(
@@ -132,6 +134,7 @@ class Workbench:
         self._snapshot = Arrangement(tuple(Region(region) for region in region_ids))
         self._bind = bind
         self._allow_detach = allow_detach
+        self._outlet: object | None = None
         self._on_closed = on_closed
         self._bindings: dict[TabId, _BindingLifetime] = {}
         self._listeners: list[Callable[[], None]] = []
@@ -139,6 +142,7 @@ class Workbench:
         self._view_attached = False
         self._rendered_revision = -1
         self._disposed = False
+        self._disposal_pending = False
         self._busy = False
 
     @property
@@ -147,37 +151,38 @@ class Workbench:
 
     def open(self, descriptor: object, *, region: str) -> Applied | Rejected:
         """Bind a new tab and open it in an explicit destination region."""
-        if self._disposed or self._busy:
-            return Rejected("workbench is disposed or handling a command")
+        return self._run(lambda: self._open(descriptor, region))
+
+    def _open(self, descriptor: object, region: str) -> Applied | Rejected:
         if self._region(region) is None:
             return Rejected(f"unknown region {region!r}")
-        self._busy = True
+        self._next_id += 1
+        tab_id = TabId(self._next_id)
         try:
-            self._next_id += 1
-            tab_id = TabId(self._next_id)
-            try:
-                binding = self._bind(BindRequest(self, tab_id, descriptor))
-            except Exception as error:
-                return Rejected(str(error) or type(error).__name__)
-            if self._disposed:
-                if binding.release is not None:
-                    binding.release()
-                return Rejected("workbench was disposed while binding the tab")
-            self._bindings[tab_id] = _BindingLifetime(binding)
-            tab = Tab(tab_id, binding.title, binding.context_label)
-            state = replace(self._snapshot, tabs=(*self._snapshot.tabs, tab))
-            self._publish(self._place(state, tab, region, before=None))
-            return Applied(tab_id)
-        finally:
-            self._busy = False
+            binding = self._bind(BindRequest(self, tab_id, descriptor))
+        except Exception as error:
+            return Rejected(str(error) or type(error).__name__)
+        lifetime = _BindingLifetime(binding)
+        if self._disposed:
+            self._deliver_retirement(lifetime)
+            return Rejected("workbench was disposed while binding the tab")
+        self._bindings[tab_id] = lifetime
+        tab = Tab(tab_id, binding.title, binding.context_label)
+        state = replace(self._snapshot, tabs=(*self._snapshot.tabs, tab))
+        self._publish(self._place(state, tab, region, before=None))
+        return Applied(tab_id)
 
-    def select(self, tab_id: TabId) -> Result:
-        """Activate a live tab and select it in its region if docked."""
-        return self._run(lambda: self._select(tab_id))
+    def select(self, tab_id: TabId, *, from_region: str | None = None) -> Result:
+        """Activate a tab, validating the source region of native selections."""
+        return self._run(lambda: self._select(tab_id, from_region))
 
-    def _select(self, tab_id: TabId) -> Result:
+    def _select(self, tab_id: TabId, from_region: str | None) -> Result:
         if self._tab(tab_id) is None:
             return Rejected("tab is closed")
+        if from_region is not None:
+            region = self._region(from_region)
+            if region is None or not any(tab.id == tab_id for tab in region.tabs):
+                return Rejected("tab is no longer in the sending region")
         regions = tuple(
             replace(region, selected=tab_id) if any(tab.id == tab_id for tab in region.tabs) else region
             for region in self._snapshot.regions
@@ -204,8 +209,8 @@ class Workbench:
         return self._run(lambda: self._detach(tab_id))
 
     def _detach(self, tab_id: TabId) -> Result:
-        if not self._allow_detach:
-            return Rejected("workbench has no floating outlet")
+        if not self._allow_detach or self._outlet is None:
+            return Rejected("workbench has no enabled floating outlet")
         for region in self._snapshot.regions:
             for tab in region.tabs:
                 if tab.id == tab_id:
@@ -252,7 +257,6 @@ class Workbench:
             state, regions=regions, tabs=tuple(tab for tab in state.tabs if tab.id != tab_id),
             floating=floating, active=active,
         ))
-        self._release_retired()
         return Applied(tab_id)
 
     def dispose(self) -> None:
@@ -260,12 +264,29 @@ class Workbench:
         if self._disposed:
             return
         self._disposed = True
+        self._disposal_pending = True
+        self._release_retired()
+
+    def _dispose_now(self) -> None:
+        self._disposal_pending = False
         for tab in self._snapshot.tabs:
             lifetime = self._bindings[tab.id]
             lifetime.retired_at = self._snapshot.revision + 1
             lifetime.close_event = WorkbenchDisposed(tab.id)
         self._publish(Arrangement(tuple(Region(region.id) for region in self._snapshot.regions)))
-        self._release_retired()
+
+    def register_outlet(self) -> Callable[[], None]:
+        """Register the workbench's available outlet and return its teardown."""
+        if self._outlet is not None:
+            raise ValueError("a workbench can register only one floating outlet")
+        token = object()
+        self._outlet = token
+
+        def unregister() -> None:
+            if self._outlet is token:
+                self._outlet = None
+
+        return unregister
 
     def hold_presentation(self, tab_id: TabId) -> Callable[[], None]:
         """Hold a native presentation until the adapter has finished unmounting it."""
@@ -300,7 +321,7 @@ class Workbench:
         return replace(state, regions=tuple(regions), active=tab.id,
                        floating=tuple(host for host in state.floating if host.tab.id != tab.id))
 
-    def _run(self, command: Callable[[], Result]) -> Result:
+    def _run[Outcome: Result](self, command: Callable[[], Outcome]) -> Outcome | Rejected:
         if self._disposed or self._busy:
             return Rejected("workbench is disposed or handling a command")
         self._busy = True
@@ -308,6 +329,7 @@ class Workbench:
             return command()
         finally:
             self._busy = False
+            self._release_retired()
 
     def _change(self, tab_id: TabId, state: Arrangement) -> Applied | Unchanged:
         if state == self._snapshot:
@@ -345,28 +367,41 @@ class Workbench:
         self._rendered_revision = max(self._rendered_revision, revision)
         self._release_retired()
 
+    def _ready_to_release(self, lifetime: _BindingLifetime) -> bool:
+        return (
+            lifetime.retired_at is not None
+            and lifetime.presentations == 0
+            and (not self._view_attached or self._rendered_revision >= lifetime.retired_at)
+        )
+
     def _release_retired(self) -> None:
-        errors: list[Exception] = []
-        was_busy = self._busy
+        if self._busy:
+            return
         self._busy = True
         try:
-            for tab_id, lifetime in tuple(self._bindings.items()):
-                if (lifetime.retired_at is None or lifetime.presentations
-                        or self._view_attached and self._rendered_revision < lifetime.retired_at):
-                    continue
-                if self._bindings.pop(tab_id, None) is None:
-                    continue
-                if lifetime.binding.release is not None:
-                    try:
-                        lifetime.binding.release()
-                    except Exception as error:
-                        errors.append(error)
-                if lifetime.close_event is not None and self._on_closed is not None:
-                    try:
-                        self._on_closed(lifetime.close_event)
-                    except Exception as error:
-                        errors.append(error)
+            while True:
+                if self._disposal_pending:
+                    self._dispose_now()
+                ready = [tab_id for tab_id, lifetime in self._bindings.items() if self._ready_to_release(lifetime)]
+                if not ready:
+                    return
+                for tab_id in ready:
+                    self._deliver_retirement(self._bindings.pop(tab_id))
         finally:
-            self._busy = was_busy
+            self._busy = False
+
+    def _deliver_retirement(self, lifetime: _BindingLifetime) -> None:
+        errors: list[Exception] = []
+        if lifetime.binding.release is not None:
+            try:
+                lifetime.binding.release()
+            except Exception as error:
+                errors.append(error)
+        if lifetime.close_event is not None and self._on_closed is not None:
+            try:
+                self._on_closed(lifetime.close_event)
+            except Exception as error:
+                errors.append(error)
         if errors:
-            raise ExceptionGroup("Magic Tabs binding retirement failed", errors)
+            _LOGGER.error("Magic Tabs binding retirement failed",
+                          exc_info=ExceptionGroup("Binding retirement failed", errors))

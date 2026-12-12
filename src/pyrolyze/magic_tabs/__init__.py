@@ -1,6 +1,6 @@
 """Toolkit-independent tab state, lifetime, and authoring surface."""
 
-from ._view import WorkbenchView
+from ._view import FloatingOutlet, WorkbenchView
 from ._workbench import (
     Applied,
     Arrangement,
@@ -23,6 +23,7 @@ __all__ = [
     "Arrangement",
     "BindRequest",
     "Floating",
+    "FloatingOutlet",
     "Region",
     "Rejected",
     "Result",
