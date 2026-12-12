@@ -433,20 +433,26 @@ from pyrolyze.runtime import AppContextKey
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("row", [1, 3])
-@pytest.mark.parametrize(("adjacent_first", "wrapped"), [
-    (None, False), (False, False), (True, False), (False, True), (True, True),
+@pytest.mark.parametrize(("adjacent_first", "scope"), [
+    (None, None), (False, None), (True, None), (False, "override"), (True, "override"),
+    (False, "directive"), (True, "directive"),
 ])
 def test_retained_invocation_uses_proposed_grid_selector(
-    mode: str, reverse: bool, row: int, adjacent_first: bool | None, wrapped: bool,
+    mode: str, reverse: bool, row: int, adjacent_first: bool | None, scope: str | None,
 ) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
     adjacent = """    with mount(Qt.mounts.widget(row=move, column=0, rowSpan=1, columnSpan=1)):
         Qt.CQLabel("moving")
 """
-    if wrapped:
+    if scope:
         from textwrap import indent
-        adjacent = "    with app_context_override[KEY](1):\n" + indent(adjacent, "    ")
+
+        wrapper = (
+            "app_context_override[KEY](1)" if scope == "override"
+            else "mount(Qt.mounts.widget(row=4, column=0, rowSpan=1, columnSpan=1))"
+        )
+        adjacent = f"    with {wrapper}:\n" + indent(adjacent, "    ")
     source = f"""
 from pyrolyze.api import pyrolyze, mount, mount_key, use_state, use_effect
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -482,7 +488,7 @@ def app(control):
                 left(control)
                 right(control)
 """
-    if wrapped:
+    if scope == "override":
         source = """
 from pyrolyze.api import app_context_override
 from pyrolyze.runtime import AppContextKey
