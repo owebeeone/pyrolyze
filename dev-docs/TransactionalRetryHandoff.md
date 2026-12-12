@@ -91,3 +91,14 @@ exercise external input, a separate local rejection and a clean wrapper.
 Replacing an occupant triggered an unwanted retry in the first trial.
 After comparing counts, 32 focused cases passed including both ticker
 controls and the callable replacement tests.
+
+## Final local correction
+
+Both reviewers [reported](TransactionalRetryHandoff-RemPlan-3.md) that
+the reconsideration loop stopped too soon and could miss validation.
+The loop now repeats the existing occupancy comparison while each pass
+admits at least one new child. It removes admitted children from the
+local work list before running them. Each affected host registers for
+ordinary final validation before its child runs. Eight native cases
+failed before the correction. The chain, rotation, collision and partial
+release tests now pass, including rollback and later recovery.

@@ -1185,36 +1185,44 @@ class _RenderCompletion:
         # Resolve the proposed hosts after all siblings ran. Admit affected
         # children together before final validation, once each per attempt.
         engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
-        self._prepare_authored_projections()
-        freed: dict[ContainerSlotContextStateMgr, set[AttachmentKey]] = {}
-        affected: list[RenderContextStateMgr] = []
-        for child, roles in self._capacity_waiters.items():
-            if not child._has_unresolved_placement() or not child._invoke_dirty:
-                continue
-            host = enclosing_native_host(child)
-            if host is None or len(host.ui_state) != 1:
-                continue
-            if host not in freed:
-                before = host._accepted_native_root()
-                after = host.ui_state[0]
-                if before is None or before is after or not isinstance(after, UIElement):
+        # One admitted move may free the next destination. Removing each
+        # admitted child bounds the loop even for cyclic exchanges.
+        remaining = self._capacity_waiters.copy()
+        while remaining:
+            self._prepare_authored_projections()
+            freed: dict[ContainerSlotContextStateMgr, set[AttachmentKey]] = {}
+            affected: list[tuple[RenderContextStateMgr, ContainerSlotContextStateMgr]] = []
+            for child, roles in remaining.items():
+                if not child._has_unresolved_placement() or not child._invoke_dirty:
                     continue
-                # Replacing an occupant or editing its props leaves the
-                # same capacity. Compare counts per keyed destination.
-                try:
-                    old = _attachments_by_role(engine, before)
-                    new = _attachments_by_role(engine, after)
-                except (TypeError, ValueError, RuntimeError):
-                    # The normal validation pass owns routing diagnostics.
+                host = enclosing_native_host(child)
+                if host is None or len(host.ui_state) != 1:
                     continue
-                freed[host] = {
-                    key for key, items in old.items() if len(items) > len(new.get(key, ()))
-                }
-            if not roles.isdisjoint(freed[host]):
-                affected.append(child)
-        for child in affected:
-            if child._invoke_dirty and self._reachable(child, current=False):
-                child._run_boundary()
+                if host not in freed:
+                    before = host._accepted_native_root()
+                    after = host.ui_state[0]
+                    if before is None or before is after or not isinstance(after, UIElement):
+                        continue
+                    # Replacing an occupant or editing its props leaves the
+                    # same capacity. Compare counts per keyed destination.
+                    try:
+                        old = _attachments_by_role(engine, before)
+                        new = _attachments_by_role(engine, after)
+                    except (TypeError, ValueError, RuntimeError):
+                        # The normal validation pass owns routing diagnostics.
+                        continue
+                    freed[host] = {
+                        key for key, items in old.items() if len(items) > len(new.get(key, ()))
+                    }
+                if not roles.isdisjoint(freed[host]):
+                    affected.append((child, host))
+            if not affected:
+                break
+            for child, host in affected:
+                del remaining[child]
+                if child._invoke_dirty and self._reachable(child, current=False):
+                    self.note_authored_mount_plan("capacity retry", (), host)
+                    child._run_boundary()
 
     def _prepare_authored_projections(self) -> None:
         if not self._authored_projections:

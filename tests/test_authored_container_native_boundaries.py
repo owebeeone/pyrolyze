@@ -518,3 +518,120 @@ finally:
     if {source_kind == "grip"!r}:
         grok.close()
 """)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("case", ["chain", "rotation", "collision", "partial"])
+def test_transactional_rechecks_freed_native_slots_before_publication(case: str, reverse: bool) -> None:
+    """Individually rejected moves can become viable together after a later change."""
+    source = f"""
+from pyrolyze.api import pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel(phase):
+    if phase == 0:
+        Qt.CQLabel("initial", objectName="initial")
+    elif {case == "rotation"!r}:
+        Qt.CQMenuBar(objectName="rotated", nativeMenuBar=False)
+    else:
+        Qt.CQAction("done")
+    if {case == "rotation"!r}:
+        Qt.CQAction("fixed")
+
+@pyrolyze
+def first(control):
+    moved, update = use_state(False)
+    control["first"] = update
+    use_effect(lambda: control["a"].append(moved), deps=(moved,))
+    if moved:
+        Qt.CQLabel("first", objectName="first")
+        if {case == "partial"!r}:
+            Qt.CQMenuBar(objectName="first menu", nativeMenuBar=False)
+    else:
+        Qt.CQStatusBar(objectName="initial status")
+
+@pyrolyze
+def second(control):
+    moved, update = use_state(False)
+    control["second"] = update
+    use_effect(lambda: control["b"].append(moved), deps=(moved,))
+    if not moved:
+        Qt.CQMenuBar(objectName="initial menu", nativeMenuBar=False)
+    elif {case == "collision"!r}:
+        Qt.CQLabel("second")
+    else:
+        Qt.CQStatusBar(objectName="second")
+
+@pyrolyze
+def wrapper(control):
+    first(control)
+    if {case != "partial"!r}:
+        second(control)
+
+@pyrolyze
+def app(control):
+    phase, update = use_state(0)
+    control["gate"] = update
+    with Qt.CQMainWindow():
+        with panel(phase):
+            pass
+        if {case == "partial" and reverse!r} and phase < 2:
+            Qt.CQMenuBar(objectName="initial menu", nativeMenuBar=False)
+        wrapper(control)
+        if {case == "partial" and not reverse!r} and phase < 2:
+            Qt.CQMenuBar(objectName="initial menu", nativeMenuBar=False)
+"""
+    _run_qt("transactional", f"""
+from pyrolyze.compiler import load_transformed_namespace
+from pyrolyze_qt6.native_host import mount_root
+
+app = load_transformed_namespace({source!r}, module_name="capacity_recheck")["app"]
+control = {{"a": [], "b": []}}
+root = mount_root(app, control)
+try:
+    window = root.widget
+    original = window.centralWidget(), window.statusBar(), window.menuBar()
+
+    def rejected(role):
+        try:
+            root.context.run_pending_invalidations()
+        except ValueError as error:
+            assert role in str(error), str(error)
+        else:
+            raise AssertionError(("expected rejection", role, control))
+        root.reconcile()
+        root.context.run_pending_invalidations()
+        root.reconcile()
+        assert (window.centralWidget(), window.statusBar(), window.menuBar()) == original
+        assert control["a"] == [False] and True not in control["b"], control
+
+    requests = [("first", "central_widget")]
+    if {case != "partial"!r}:
+        requests.append(("second", {"central_widget" if case == "collision" else "status_bar"!r}))
+    for name, role in reversed(requests) if {reverse!r} else requests:
+        control[name](True)
+        rejected(role)
+    control["gate"](1)
+    if {case == "collision"!r}:
+        rejected("central_widget")
+    else:
+        if {case == "partial"!r}:
+            rejected("menu_bar")
+            control["gate"](2)
+        root.context.run_pending_invalidations()
+        root.reconcile()
+        root.context.run_pending_invalidations()
+        root.reconcile()
+        assert window.centralWidget().objectName() == "first"
+        assert control["a"] == [False, True], control
+        if {case == "partial"!r}:
+            assert window.menuBar().objectName() == "first menu"
+        else:
+            assert control["b"] == [False, True], control
+            assert window.statusBar().objectName() == "second"
+            if {case == "rotation"!r}:
+                assert window.menuBar().objectName() == "rotated"
+finally:
+    root.close()
+""")
