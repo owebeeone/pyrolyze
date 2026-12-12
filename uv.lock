@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.12"
 
 [options]
-exclude-newer = "2026-12-02T13:26:59.158571Z"
+exclude-newer = "2026-12-05T08:39:38.948671Z"
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
@@ -169,7 +169,7 @@ provides-extras = ["debug"]
 
 [[package]]
 name = "grip-pyrolyze"
-version = "0.1.0"
+version = "0.1.2"
 source = { editable = "../grip-pyrolyze" }
 dependencies = [
     { name = "grip-core-py" },
@@ -232,7 +232,7 @@ wheels = [
 
 [[package]]
 name = "pyrolyze"
-version = "0.1.1"
+version = "0.1.4"
 source = { editable = "." }
 dependencies = [
     { name = "compat-sentinel" },
@@ -293,7 +293,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-qt6"
-version = "0.1.1"
+version = "0.1.3"
 source = { editable = "../pyrolyze-qt6" }
 dependencies = [
     { name = "frozendict" },
@@ -304,7 +304,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.2,<0.2" },
     { name = "pyside6", specifier = ">=6.8,<7" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
@@ -312,7 +312,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "pyrolyze-tk"
-version = "0.1.0"
+version = "0.1.2"
 source = { editable = "../pyrolyze-tk" }
 dependencies = [
     { name = "frozendict" },
@@ -322,7 +322,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "frozendict", specifier = ">=2,<3" },
-    { name = "pyrolyze", specifier = ">=0.1.0,<0.2" },
+    { name = "pyrolyze", specifier = ">=0.1.2,<0.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
 ]
 provides-extras = ["test"]
