@@ -477,10 +477,23 @@ def test_transactional_wrapper_can_append_to_retained_actions() -> None:
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case", ["route-label", "both-label"])
+def test_transactional_capacity_with_owner_status(
+    reverse: bool, nested: bool, wrapper_index: int, case: str,
+) -> None:
+    """A bar retained by the releasing owner also occupies the slot during rollback."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, replace_status=True, owner_status=True,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
-    prior_action: bool = False,
+    prior_action: bool = False, owner_status: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -505,7 +518,7 @@ def plain(control):
     use_effect(lambda: control["left"].append(moved), deps=(moved,))
     if moved:
         Qt.CQLabel("plain")
-    elif {not independent or add_action!r}:
+    elif {not owner_status and (not independent or add_action)!r}:
         Qt.CQStatusBar(objectName="original")
         if {prior_action!r}:
             Qt.CQAction("prior")
@@ -559,6 +572,8 @@ def owner(control):
     visible, update = use_state(True)
     control["gate"] = update
     if visible:
+        if {owner_status!r}:
+            Qt.CQStatusBar(objectName="original")
         with panel():
             pass
     if {nested!r}:

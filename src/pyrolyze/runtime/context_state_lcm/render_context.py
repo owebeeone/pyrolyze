@@ -664,21 +664,23 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if discovery_owner is not None and discovery_owner is not writer:
                     claims[discovery_owner] = claims.get(discovery_owner, frozenset()) | roles
 
-        def retain_occupants(recovery: _PlacementRecovery) -> None:
+        def retain_occupants(
+            discovery_owner: RenderContextStateMgr, recovery: _PlacementRecovery,
+        ) -> None:
             nonlocal unknown_claim
             # Failed projection can precede the host diff. Include the full
-            # destinations that the waiting children still occupy in rollback.
+            # destinations restored by rolling back the owner and its waiters.
             if not recovery.waiters or recovery.rejection is None:
                 return
             occupants: dict[int, RenderContextStateMgr] = {}
-            for child in recovery.waiters:
-                pending = list(child.committed_ui())
+            for participant in (discovery_owner, *recovery.waiters):
+                pending = list(participant.committed_ui())
                 while pending:
                     node = pending.pop()
                     if isinstance(node, MountDirective):
                         pending.extend(node.children)
                     elif isinstance(node, UIElement):
-                        occupants[id(node)] = child
+                        occupants[id(node)] = participant
             if not occupants:
                 return
             engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
@@ -750,7 +752,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         failures.append(error)
                     else:
                         record(error, attempted[0])
-                        retain_occupants(recovery)
+                        retain_occupants(attempted[0], recovery)
                 else:
                     failures.append(error)
             else:

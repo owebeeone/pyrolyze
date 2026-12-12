@@ -84,3 +84,12 @@ The synchronous probe found Qt's hidden implicit bar pending deletion
 beside the new bar. The fixture now processes deferred deletion before
 counting bars for either type of addition. It still checks that exactly
 one bar remains and that the same widget survives menu repair.
+
+## Retained output of the releasing owner
+
+The [third review](TransactionalWrapperRecovery-RemPlan-3.md) identified
+the same capacity check when the releasing component itself supplies
+the original bar. Rollback restores both that component and the waiting
+children. Include both sets of committed roots in the occupancy lookup.
+All 16 owner variants reported an extra capacity conflict on `665c553`.
+All 16 passed after the correction.
