@@ -278,6 +278,7 @@ developer-tool work is not declared complete by this cleanup.
   [design acceptance](AuthoredContainerMountDesign-Ownership-ReviewCheckpoint.md))
   - [Recovery implementation review and open findings](AuthoredContainerMountRecoveryImplementation-ReviewCheckpoint.md)
   - [Ordered children at authored mount points](AuthoredContainerMountCollections.md) (design proposal)
+  - [Transactional recovery and priority experiment review](TransactionalMountRecovery-ReviewCheckpoint.md)
 - [Mount/style expansion](mount-style-expansion/ContainerStyleGeneratorDesign.md)
 - [Widget reconciliation](widget-reconcile/README.md)
 - [Developer-documentation tool](active/dev-docs-tool/README.md)
