@@ -72,7 +72,7 @@ such as a list. For a one-pass iterator, track whether the loop saw an item.
 
 Apply the same guidance to assignments and standalone calls. When both
 forms occur, identify both. For example, in
-`enabled and use_state(n := next(it))`, keep both `n = next(it)` and
+`result = enabled and use_state(n := next(it))`, keep both `n = next(it)` and
 `use_state(n)` inside `if enabled:` so disabled code consumes nothing.
 
 ## 7. Assigning the result of a reactive call · `PYR-E-PHASEC-SLOT-EXPR-TARGET`
