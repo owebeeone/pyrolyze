@@ -60,3 +60,27 @@ later probes participate in the same decision. Continue validating
 each surviving group against just the changes it actually proposed.
 Require the new status bar to be installed exactly once and to survive
 repair of the separate menu.
+
+## Independent additions while a child remains rejected
+
+The [second reviews](TransactionalWrapperRecovery-RemPlan-2.md) verified
+the replacement but found that a retry link could suppress a valid
+addition when the child had no newer input. All 24 independent bar and
+action cases failed on `8b72c49`. A further probe with a retained action
+showed why occupancy alone cannot determine capacity.
+
+Use actual proposed changes for current group selection and preserve
+all accumulated claims for later retries. If a projection fails before
+the host comparison, identify accepted roots of the waiting children,
+including roots inside mount directives. Use the existing engine's
+attachment keys to identify full destinations that remain occupied
+after rollback. Keep those destinations linked to their occupants.
+The normal validation pass still checks every surviving group. In the
+fixture an independent action can join an existing action, an empty
+slot accepts a bar, and an occupied slot waits for the original bar
+to move.
+
+The synchronous probe found Qt's hidden implicit bar pending deletion
+beside the new bar. The fixture now processes deferred deletion before
+counting bars for either type of addition. It still checks that exactly
+one bar remains and that the same widget survives menu repair.

@@ -6,10 +6,10 @@ from threading import get_ident
 from typing import Any, Callable
 
 from .lifecycle_adapter import TransactionManager
-from pyrolyze.api import UIElement
+from pyrolyze.api import MountDirective, UIElement
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE, AttachmentKey, AuthoredMountError, RejectedNativeRoles,
-    recovery_role_groups, seal_exposed_mounts,
+    _attachments_by_role, recovery_role_groups, seal_exposed_mounts,
 )
 from pyrolyze.runtime.render_state import hold_render_state
 from pyrolyze.runtime.slot_kinds import ContextKind
@@ -664,6 +664,39 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if discovery_owner is not None and discovery_owner is not writer:
                     claims[discovery_owner] = claims.get(discovery_owner, frozenset()) | roles
 
+        def retain_occupants(recovery: _PlacementRecovery) -> None:
+            nonlocal unknown_claim
+            # Failed projection can precede the host diff. Include the full
+            # destinations that the waiting children still occupy in rollback.
+            if not recovery.waiters or recovery.rejection is None:
+                return
+            occupants: dict[int, RenderContextStateMgr] = {}
+            for child in recovery.waiters:
+                pending = list(child.committed_ui())
+                while pending:
+                    node = pending.pop()
+                    if isinstance(node, MountDirective):
+                        pending.extend(node.children)
+                    elif isinstance(node, UIElement):
+                        occupants[id(node)] = child
+            if not occupants:
+                return
+            engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
+            try:
+                accepted = _attachments_by_role(engine, recovery.rejection.host)
+            except (TypeError, ValueError, RuntimeError):
+                unknown_claim = True
+                return
+            for key, attachments in accepted.items():
+                capacity = attachments[0].mount_point.max_children
+                if capacity is None or len(attachments) < capacity:
+                    continue
+                for attachment in attachments:
+                    occupant = occupants.get(id(attachment.element))
+                    if occupant is not None:
+                        blocked.add(key)
+                        claims[occupant] = claims.get(occupant, frozenset()) | {key}
+
         record(rejection)
 
         def attempt(
@@ -717,6 +750,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         failures.append(error)
                     else:
                         record(error, attempted[0])
+                        retain_occupants(recovery)
                 else:
                     failures.append(error)
             else:
@@ -730,10 +764,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 claims[boundary] = claims.get(boundary, frozenset()) | roles
         if unknown_claim:
             return published, {}
-        # A later probe can add dependencies to an earlier writer. Group
-        # after discovery, but only authorize the actual placement changes.
-        dependencies = {boundary: claims[boundary] for boundary in changes}
-        for group in recovery_role_groups(dependencies, frozenset(blocked)):
+        # Retry links include inherited claims. Only actual placement
+        # changes compete with blocked slots in the current attempt.
+        for group in recovery_role_groups(changes, frozenset(blocked)):
             roles = frozenset(role for boundary in group for role in changes[boundary])
             attempt(group, _PlacementRecovery(rejection.native_roles, roles))
         return published, claims

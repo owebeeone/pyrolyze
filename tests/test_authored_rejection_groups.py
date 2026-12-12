@@ -456,9 +456,31 @@ def test_transactional_capacity_with_queued_wrapper(
     _check_capacity_recovery(reverse, nested, case, wrapper_index, replace_status)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case, action", [
+    ("route-label", False), ("route-label", True), ("route-status", True),
+])
+def test_transactional_independent_wrapper_placement(
+    reverse: bool, nested: bool, wrapper_index: int, case: str, action: bool,
+) -> None:
+    """A blocked child without a successor must not strand a disjoint placement."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, independent=True, add_action=action,
+    )
+
+
+def test_transactional_wrapper_can_append_to_retained_actions() -> None:
+    _check_capacity_recovery(
+        False, False, "route-label", 1, independent=True, add_action=True, prior_action=True,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
-    replace_status: bool = False,
+    replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
+    prior_action: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -473,7 +495,8 @@ from pyrolyze_qt6 import PySide6UiLibrary as Qt
 @pyrolyze
 def panel():
     Qt.CQLabel("panel")
-    Qt.CQAction("panel action")
+    if {not add_action!r}:
+        Qt.CQAction("panel action")
 
 @pyrolyze
 def plain(control):
@@ -482,8 +505,10 @@ def plain(control):
     use_effect(lambda: control["left"].append(moved), deps=(moved,))
     if moved:
         Qt.CQLabel("plain")
-    else:
+    elif {not independent or add_action!r}:
         Qt.CQStatusBar(objectName="original")
+        if {prior_action!r}:
+            Qt.CQAction("prior")
 
 @pyrolyze
 def extra_panel():
@@ -498,8 +523,10 @@ def competitor(control):
     control["compete"] = update
     use_effect(lambda: control["right"].append(moved), deps=(moved,))
     if moved == 1:
-        if control.pop("withdraw", False):
-            update(2)
+        if control.get("withdraw", False):
+            if {not independent!r}:
+                control.pop("withdraw")
+                update(2)
             if {ticker!r}:
                 control["tick"](False)
             if {route_failure!r}:
@@ -520,8 +547,11 @@ def wrapper(control):
     value, update = use_state(False)
     control["wrap"] = update
     use_effect(lambda: control.setdefault("wrapper", []).append(value), deps=(value,))
-    if {replace_status!r} and value:
-        Qt.CQStatusBar(objectName="replacement")
+    if value:
+        if {add_action!r}:
+            Qt.CQAction("independent")
+        elif {replace_status or independent!r}:
+            Qt.CQStatusBar(objectName="replacement")
     competitor(control)
 
 @pyrolyze
@@ -565,7 +595,7 @@ def app(control):
 """
     _run_posted("transactional", reverse, source, f"""
     original = window.centralWidget()
-    status = window.statusBar()
+    status = window.statusBar() if {not independent or add_action!r} else None
     control["move"](True)
     drain()
     assert len(errors) == 1 and "central_widget" in errors[0], errors
@@ -590,15 +620,32 @@ def app(control):
         assert sum("central_widget" in e for e in errors) == {2 if route_failure else 3}, errors
         assert sum("other-slot" in e for e in errors) == {int(route_failure)}, errors
         assert sum("extra-slot" in e for e in errors) == {int(bool(extra))}, errors
-    if {competing and not withdraw!r}:
+    # Qt also defers disposal of an implicit empty status bar.
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    if {independent!r}:
+        def check_independent():
+            assert window.centralWidget() is original
+            assert control["wrapper"] == [False, True] and control["left"] == control["right"] == [False], control
+            if {add_action!r}:
+                assert window.statusBar() is status
+                *previous, action = window.actions()
+                assert [a.text() for a in previous] == {["prior"] if prior_action else []!r}
+                assert action.text() == "independent"
+                return action
+            bar, = window.findChildren(QStatusBar)
+            assert bar.objectName() == "replacement" and window.statusBar() is bar
+            return bar
+        added = check_independent()
+        control["invalidate"](False)
+        drain()
+        assert len(errors) == {expected_errors} and check_independent() is added, (errors, control)
+    elif {competing and not withdraw!r}:
         assert window.centralWidget() is original and window.statusBar() is status
         assert control["left"] == control["right"] == [False], control
     else:
         assert len(errors) == {expected_errors}, errors
         assert window.centralWidget() is not None and window.centralWidget().text() == "plain", control
-        # Qt disposes the old status bar after the posted render completes.
-        from PySide6.QtCore import QCoreApplication, QEvent
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert control["left"] == [False, True], control
         if {replace_status!r}:
             replacement, = window.findChildren(QStatusBar)
