@@ -142,6 +142,8 @@ Then use the guide when you need it:
   input widgets.
 - [Layout and mount points](guide/layout-and-mount-points.md): grids, tabs, menus
   and where children go.
+- [Build a composite panel](guide/composite-panels.md) with a movable counter,
+  named destinations and optional live GRIP theming.
 - [Lifecycle and native widgets](guide/lifecycle-and-native-widgets.md): run code
   when widgets appear or go away, and reach the real widget objects.
 - [Backends](guide/backends.md): Qt or Tk, and how to host your app.

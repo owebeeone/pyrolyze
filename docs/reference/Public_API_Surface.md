@@ -34,8 +34,11 @@ Decorators and intrinsics:
 - `call_native`
 - `keyed`, `KeyedIterable`
 - `mount`, `mount_key`, `default`, `no_emit`
-- `advertise_mount` (publish a stable public mount key mapped to internal
-  selectors)
+- [`advertise_mount(key, *selectors, target=None, default=False, expose=False)`](../user/Mount_And_Mount_Points.md#advertising-mount-points-advertise_mount)
+  names a destination on the current native container. Use positional
+  selectors or `target=`. Set `expose=True` to publish the key to callers
+  and add `default=True` to receive their ordinary children. See the
+  [Qt and Tk examples](../guide/composite-panels.md).
 - `app_context_override` (`with app_context_override[KEY](value):`)
 - `ui_interface` (binds a `UiInterface` onto a library class)
 - `validate_mount_selectors`

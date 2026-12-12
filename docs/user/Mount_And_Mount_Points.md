@@ -170,7 +170,23 @@ def shell() -> None:
 
 See [authored container mounts](../guide/layout-and-mount-points.md#authored-container-mounts)
 for a multi-root example with an exposed default and a forward to a
-specific nested invocation.
+specific nested invocation. For a runnable example on both backends, see
+[Build a panel with several mount points](../guide/composite-panels.md).
+
+### Choosing a destination
+
+| Caller | How PyRolyze chooses |
+| --- | --- |
+| Plain child of an authored container | Use the exposed default. Otherwise preserve native routing for a single root, or infer the only root with native default attachment rules. |
+| `with mount(mount_key("tools")):` | Request the advertised key on this invocation. A child component's exposed key needs an explicit forward to reach an outer caller. |
+| `with mount(default):` | Request the default explicitly. A native-local default only affects the surface where it is declared. |
+
+Each invocation can expose a key once and have at most one exposed
+default. Several caller children can target that key if its native
+destination accepts them. When a nested caller and an outer caller
+both contribute through a forward, the inner content comes first.
+A native limit still applies, such as one status bar per Qt main window.
+Use a layout to group several controls in a single destination.
 
 ## Relationship to generated UI libraries
 

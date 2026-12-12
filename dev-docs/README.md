@@ -276,7 +276,8 @@ developer-tool work is not declared complete by this cleanup.
   ([review checkpoint](AuthoredContainerMountRequirements-ReviewCheckpoint.md),
   [design](AuthoredContainerMountDesign.md),
   [design acceptance](AuthoredContainerMountDesign-Ownership-ReviewCheckpoint.md))
-  - [Recovery implementation review and open findings](AuthoredContainerMountRecoveryImplementation-ReviewCheckpoint.md)
+  - [Implementation summary and current evidence](AuthoredContainerMountImplementation.md)
+  - [Earlier recovery implementation review and findings](AuthoredContainerMountRecoveryImplementation-ReviewCheckpoint.md)
   - [Ordered children at authored mount points](AuthoredContainerMountCollections.md) (design proposal)
   - [Transactional recovery and priority experiment review](TransactionalMountRecovery-ReviewCheckpoint.md)
   - [Transactional event arguments and nested retries review](TransactionalRetryHandoff-ReviewCheckpoint.md)

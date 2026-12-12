@@ -369,7 +369,9 @@ if __name__ == "__main__":
 - Expose destinations to the caller with `advertise_mount(..., expose=True)`.
   Plain content uses the exposed default, or a unique root with ordinary native
   defaults. See [authored container mounts](layout-and-mount-points.md#authored-container-mounts)
-  for named destinations and nested forwarding.
+  for named destinations and nested forwarding. For a complete example,
+  [move a counter between two regions](composite-panels.md) while keeping
+  its value.
 - Use `with` when the caller writes the content inline. Use a `ComponentRef`
   argument, as above, when the caller wants to pass a ready-made component.
 

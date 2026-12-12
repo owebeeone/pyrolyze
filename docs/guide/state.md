@@ -1203,6 +1203,9 @@ closes.
 
 ## Learn more
 
+For an example of a GRIP value that changes a panel’s colors and text size
+while it is mounted, see [Live theming with GRIP](composite-panels.md#live-theming-with-grip).
+
 - [GRIP quickstart](../user/GRIP_Quickstart.md) and
   [Hooks and state](../user/Hooks_And_State.md) in the reference section.
 - The [grip-pyrolyze user guide](https://github.com/owebeeone/grip-pyrolyze/blob/main/docs/UserGuide.md)

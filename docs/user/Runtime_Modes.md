@@ -192,11 +192,28 @@ with a backend `MountableEngine`:
 | `unmount()` then `mount()` | The root becomes live again | `mount()` raises `RuntimeError`. Create a new `DirectRenderContext`. |
 | Tracing (`PYROLYZE_TRACE`) | `flush`, `reconcile` and other channels | No trace records yet |
 
-Hook identity, keyed loops, slotted helper caching, context overrides, mount
-points and controlled widgets behave the same in both modes.
+## When a panel cannot place a child
+
+Both modes check related changes to [authored container mounts](../guide/composite-panels.md)
+together. Two components can exchange destinations in one update if the
+result fits. If a requested key is missing or a native slot would be
+overfilled, the affected placement keeps its previous widgets. Effects
+for the rejected change do not run. An independent update to a different
+slot can still succeed.
+
+For example, a panel can move its counter while a menu changes. If the
+panel stops exposing the counter's key, the menu can still update. Fix
+the declaration or the request and trigger another render. See
+[panel placement errors](../guide/troubleshooting.md#panel-placement-errors).
+The native failure row above applies to errors while writing widgets,
+after placement checks have passed.
 
 ## Known issues in Direct Mode
 
+- With nested `app_context_override` blocks for the same key, an inner
+  `None` supplies the literal value in Direct Mode. Transactional Mode
+  falls back to the outer value. To inherit the outer value in both modes,
+  omit the inner override for that key.
 - `current_generation_id()` is not available on the slot runtime context in
   Direct Mode.
 - Keyed loops keep an entry for every key they have seen, so a loop whose keys

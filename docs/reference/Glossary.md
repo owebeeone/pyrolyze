@@ -7,7 +7,9 @@
 - component ref
   - a callable with `_pyrolyze_meta`, typed as `ComponentRef[...]`
 - container
-  - a structural context that can own a committed native root
+  - a component that accepts child content in a `with` block. An
+    [authored container](../guide/composite-panels.md) can emit several
+    sibling widgets and direct its caller's children to different regions.
 - keyed loop
   - a structural looping context that manages keyed item identity
 - mount point
@@ -15,11 +17,15 @@
 - mount selector
   - a runtime selector value consumed by `mount(...)` to choose a mount point
 - mount advertisement
-  - metadata published by `advertise_mount(...)` that maps a stable public key
-    to one or more internal mount selectors for a native container surface
+  - a key declared by `advertise_mount(...)` for a destination. It is local
+    to the native container unless the component sets `expose=True`.
+- forwarded mount
+  - a name an outer component explicitly publishes for a destination
+    exposed by one particular nested component call
 - default advert
   - a mount advertisement marked with `default=True`, used when resolving
-    `with mount(default):` for children on that surface
+    `with mount(default):` for children on that surface. An exposed default
+    also receives ordinary children from the caller.
 - loop item
   - a child context for one keyed loop item
 - render owner

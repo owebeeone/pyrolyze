@@ -11,6 +11,7 @@ Jump to the symptom you see:
 - [A text field won't accept typing](#a-text-field-wont-accept-typing)
 - [A button handler uses an old value](#a-button-handler-uses-an-old-value)
 - [Widgets don't appear, or you get "without an explicit mount"](#widgets-dont-appear)
+- [A panel cannot place a child](#panel-placement-errors)
 - [Updating the UI from a background thread](#updating-the-ui-from-a-background-thread)
 - ["unsupported prop" when you pass a handler](#unsupported-prop-when-you-pass-a-handler)
 - [Mixing Qt and Tk widgets](#mixing-qt-and-tk-widgets)
@@ -578,10 +579,33 @@ Wrap the layout in a `CQWidget`, which becomes the central widget:
 
 ### "requires exactly one root"
 
-A component you pass to `mount_root` must produce exactly one top-level widget.
-Two labels side by side at the top raise
-`ValueError: pyrolyze_qt6.native_host requires exactly one root UIElement; received 2`.
-Put them in a container.
+The first render of `mount_root` requires one top-level element. Put a
+multi-root panel inside a Qt widget with a layout or a Tk frame. The panel
+can then emit all its regions as siblings. To let a running app temporarily
+emit no top-level element, see [`allow_empty_root`](backends.md#allowing-a-running-app-to-render-no-window).
+
+### Panel placement errors
+
+In the reading list example, changing only the caller's key from
+`"tools"` to `"missing"` produces an error that starts with
+`panel [default, mount_key('missing')]: no exposed mount matched`.
+The labels use the default. Check the counter's key against the name
+the header or footer exposes in that render.
+
+| Message fragment | What to check |
+| --- | --- |
+| `no exposed mount matched` | Check spelling and `expose=True`. If you removed a conditional region, move or remove its caller content in the same update. |
+| `has no forwarded destination` | Check the [forward on the nested call](layout-and-mount-points.md#authored-container-mounts). Its target must exist on that invocation. |
+| `duplicate exposed mount` | Make sure two branches cannot expose the same key at the same time. |
+| `duplicate exposed default mount` | Keep `default=True` on only one exposed destination. |
+| `authored container default requires exactly one eligible root` | Choose one destination with `expose=True, default=True` or name a destination for every child. |
+| `exceeds max_children=1` | A native slot is full. Group the controls in one compatible container or use separate slots. |
+| `requires a host with authored mount planning` | Check that your backend supports the multi-root feature. With an older host, keep one native root and local mounts. |
+
+During an update the affected placement stays as it was. Fix the route,
+then trigger the update again. Other independent changes can still appear.
+At startup there is no previous layout to keep. Correct the declaration
+before mounting again. See the [working panel examples](composite-panels.md).
 
 ### Tk: "cannot use geometry manager grid inside ..."
 

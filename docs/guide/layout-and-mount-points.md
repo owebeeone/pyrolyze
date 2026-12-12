@@ -652,6 +652,9 @@ How it fits together:
 
 ## Authored container mounts
 
+Try [the complete Qt and Tk panel examples](composite-panels.md) to see a
+child move between regions. The example below adds another level of nesting.
+
 An authored container can emit a header and body as siblings. Each region can
 have an advertised destination for content from the caller. This Qt example
 uses a layout for the immediate parent of those two roots.
@@ -709,4 +712,4 @@ declaration, this includes reaching the advertised terminal target.
 | `mount point 'central_widget' exceeds max_children=1` (or `'widget'` for a grid cell) | A mount point that holds one widget got two. Wrap them in a container with a layout. |
 | `TypeError: mount selector terms must be SlotSelector values` | You passed something that is not a selector, such as a plain string, to `mount`. Use `Qt.mounts.*`, `Tk.mounts.*` or a `mount_key(...)`. |
 
-**Next:** [Lifecycle and native widgets](lifecycle-and-native-widgets.md)
+**Next:** [Build a panel with several mount points](composite-panels.md)

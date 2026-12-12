@@ -75,6 +75,7 @@ nav:
       - State with GRIP: guide/state.md
       - Events and input: guide/events-and-input.md
       - Layout and mount points: guide/layout-and-mount-points.md
+      - Build a composite panel: guide/composite-panels.md
       - Lifecycle and native widgets: guide/lifecycle-and-native-widgets.md
       - Qt and Tk backends: guide/backends.md
       - Testing your UI: guide/testing.md

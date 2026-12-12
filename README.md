@@ -202,6 +202,7 @@ The documentation site is <https://owebeeone.github.io/pyrolyze/>.
 - [Hooks and state](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Hooks_And_State.md)
 - [Runtime modes (Transactional and Direct)](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Runtime_Modes.md)
 - [Mount and mount points](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Mount_And_Mount_Points.md)
+- [Build a composite panel in Qt or Tk](docs/guide/composite-panels.md)
 - [Native widgets and lifecycle callbacks](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Native_UI_And_UIElement.md)
 - [Testing PyRolyze code](https://github.com/owebeeone/pyrolyze/blob/main/docs/user/Testing_Pyrolyze_Code.md)
 - [Architecture](https://github.com/owebeeone/pyrolyze/blob/main/docs/design/Architecture.md)

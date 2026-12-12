@@ -275,9 +275,9 @@ creates the window, renders your component once and returns a *root* object.
 
 ```python
 # Qt
-mount_root(component, *args, configure_store=None, host=None)
+mount_root(component, *args, configure_store=None, host=None, allow_empty_root=False)
 # Tk
-mount_root(component, *args, title="PyRolyze tkinter", configure_store=None)
+mount_root(component, *args, title="PyRolyze tkinter", configure_store=None, allow_empty_root=False)
 ```
 
 - Pass the component itself, not a call: `mount_root(counter, model)`, never
@@ -308,7 +308,12 @@ returns. For example, in the Tk `main()` above:
 ```
 
 The first render is finished when `mount_root` returns, so `root.widget` is
-ready to use straight away.
+ready to use straight away. The first render must produce one top-level
+element. A [composite panel](composite-panels.md) can emit several sibling
+widgets **inside** that element. On Qt and Tk, a
+[`WindowRoot`](../user/Mount_And_Mount_Points.md#application-and-owned-windows)
+can stay mounted while its child windows come and go. In that case the
+app still has a root even when no windows are visible.
 
 ### Allowing a running app to render no window
 
