@@ -672,15 +672,24 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             # destinations restored by rolling back the owner and its waiters.
             if not recovery.waiters or recovery.rejection is None:
                 return
-            occupants: dict[int, RenderContextStateMgr] = {}
-            for participant in (discovery_owner, *recovery.waiters):
+            # A parent's committed output includes its descendants' roots.
+            # Attribute each shared root to the deepest admitted boundary,
+            # independent of the order in which the updates were queued.
+            writers: dict[int, RenderContextStateMgr] = {}
+            for participant in owners.union(recovery.waiters):
                 pending = list(participant.committed_ui())
                 while pending:
                     node = pending.pop()
                     if isinstance(node, MountDirective):
                         pending.extend(node.children)
                     elif isinstance(node, UIElement):
-                        occupants[id(node)] = participant
+                        previous = writers.get(id(node))
+                        if previous is None or previous._is_ancestor_boundary_of(participant):
+                            writers[id(node)] = participant
+            occupants = {
+                key: writer for key, writer in writers.items()
+                if writer is discovery_owner or writer in recovery.waiters
+            }
             if not occupants:
                 return
             engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)

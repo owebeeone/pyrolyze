@@ -490,10 +490,27 @@ def test_transactional_capacity_with_owner_status(
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("separate_child, replace", [
+    (False, True), (False, False), (True, True),
+], ids=["replace", "remove", "handoff"])
+def test_transactional_capacity_with_independent_descendant(
+    reverse: bool, nested: bool, wrapper_index: int, separate_child: bool, replace: bool,
+) -> None:
+    """An independently scheduled descendant controls its own accepted bar."""
+    _check_capacity_recovery(
+        reverse, nested, "route-label", wrapper_index, replace_status=replace,
+        independent=True, nested_wrapper=not separate_child, withdraw_bar=separate_child,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
     prior_action: bool = False, owner_status: bool = False,
+    nested_wrapper: bool = False, withdraw_bar: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -563,9 +580,19 @@ def wrapper(control):
     if value:
         if {add_action!r}:
             Qt.CQAction("independent")
-        elif {replace_status or independent!r}:
+        elif {replace_status or (independent and not nested_wrapper)!r}:
             Qt.CQStatusBar(objectName="replacement")
+    elif {nested_wrapper!r}:
+        Qt.CQStatusBar(objectName="original")
     competitor(control)
+
+@pyrolyze
+def status_child(control):
+    visible, update = use_state(True)
+    control["hide"] = update
+    use_effect(lambda: control.setdefault("visibility", []).append(visible), deps=(visible,))
+    if visible:
+        Qt.CQStatusBar(objectName="original")
 
 @pyrolyze
 def owner(control):
@@ -578,6 +605,10 @@ def owner(control):
             pass
     if {nested!r}:
         plain(control)
+    if {nested_wrapper!r}:
+        wrapper(control)
+    if {withdraw_bar!r}:
+        status_child(control)
 
 @pyrolyze
 def menu():
@@ -602,15 +633,17 @@ def app(control):
         owner(control)
         if not {nested!r}:
             plain(control)
-        if {wrapper_index is not None!r}:
+        if {wrapper_index is not None and not nested_wrapper!r}:
             wrapper(control)
-        elif {competing!r}:
+        elif {competing and not nested_wrapper!r}:
             competitor(control)
         unrelated(control)
 """
     _run_posted("transactional", reverse, source, f"""
     original = window.centralWidget()
     status = window.statusBar() if {not independent or add_action!r} else None
+    if {nested_wrapper or withdraw_bar!r}:
+        assert window.statusBar().objectName() == "original"
     control["move"](True)
     drain()
     assert len(errors) == 1 and "central_widget" in errors[0], errors
@@ -623,6 +656,8 @@ def app(control):
     updates = [(control["gate"], False), (control["invalidate"], True)]
     if {wrapper_index is not None!r}:
         updates.insert({wrapper_index!r}, (control["wrap"], True))
+    if {withdraw_bar!r}:
+        updates.insert(1, (control["hide"], False))
     for update, value in reversed(updates) if {reverse!r} else updates:
         update(value)
     drain()
@@ -648,6 +683,11 @@ def app(control):
                 assert [a.text() for a in previous] == {["prior"] if prior_action else []!r}
                 assert action.text() == "independent"
                 return action
+            if {withdraw_bar!r}:
+                assert control["visibility"] == [True, False], control
+            if {nested_wrapper and not replace_status!r}:
+                assert not window.findChildren(QStatusBar)
+                return None
             bar, = window.findChildren(QStatusBar)
             assert bar.objectName() == "replacement" and window.statusBar() is bar
             return bar

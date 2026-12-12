@@ -1,0 +1,48 @@
+# Transactional recovery of independently queued descendants
+
+**Draft for dual review, 12 December 2026.** The operator requested the
+shared fix for [Code P2-29](TransactionalWrapperRecovery-ReviewCode-4.md)
+and [State P2-46](TransactionalWrapperRecovery-ReviewState-4.md), regression
+tests, a local commit and a fresh review cycle. The baseline is
+`a5eb97d057dcf0f7111bb09dae55ebee9cf59e7e`. Changes are confined to
+Pyrolyze's Transactional recovery, regression tests and developer records.
+Qt, Tk and Grip serve as unchanged integration references. Direct Mode,
+backend policy, public API changes and release approval are outside this
+correction. The [previous checkpoint](TransactionalWrapperRecovery-ReviewCheckpoint.md)
+records the separate release findings and deferral.
+
+## Problem and decision
+
+A component that fails to release a slot can also contain a child with
+its own pending update. The parent's committed output includes the
+child's bar. Attributing that bar to the parent during rollback blocks
+the child from independently replacing or removing it. An unrelated
+menu repair does not revive the lost update.
+
+Under [Decide what succeeds together](AuthoredContainerMountRecoveryDesign.md),
+the scheduler must preserve independent successes. Match each committed
+root to the deepest participating render that contains it, including
+waiting children admitted during discovery. Keep a full slot blocked
+by the failed attempt only if that render is the releasing component
+or one of its waiters. A child with a separate queued request remains
+eligible for ordinary group validation. Unscheduled helpers continue
+to belong to the nearest admitted owner.
+
+## Closure checks
+
+| Finding | Check in the [Qt fixture](../tests/test_authored_rejection_groups.py) |
+| --- | --- |
+| Code P2-29 | Nest the independently queued wrapper under the releasing component. Replace or remove its original status bar. |
+| State P2-46 | Let a separate child under the releasing component withdraw its bar while the wrapper supplies the replacement. |
+
+Check the original central widget, five expected diagnostics, one effect
+per successful change and stable results through menu repair. Repeat
+both setter orders, both wrapper positions and both arrangements of the
+central widget contender. Preserve the previous cases where the releasing
+owner or a waiter really does occupy the slot.
+
+All 24 new variants reproduced the lost update on the baseline and
+passed after the correction. All 169 focused recovery cases passed
+under both delivery methods. A separate probe repeated the 24 new
+cases with an intermediate component and passed. The full offscreen
+run passed 2,810 tests with eight skips and one expected failure.
