@@ -179,3 +179,94 @@ def app(control):
     drain()
     assert len(errors) == 2 and control["effects"] == [0] and control["right"] == [0, 2], (errors, control)
 """)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("case", ["shared", "corrected", "child-only", "independent"])
+def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
+    reverse: bool, case: str,
+) -> None:
+    """A failed menu route forces recovery of a parent and its queued child."""
+    source = f"""
+from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def menu():
+    Qt.CQMenuBar(nativeMenuBar=False)
+
+@pyrolyze
+def unrelated(control):
+    invalid, update = use_state(False)
+    control["invalidate"] = update
+    if invalid:
+        with menu():
+            with mount(mount_key("third-slot")):
+                Qt.CQLabel("bad")
+
+@pyrolyze
+def panel(active):
+    if active:
+        if {case == "child-only"!r}:
+            Qt.CQMenuBar(nativeMenuBar=False)
+        elif {case == "independent"!r}:
+            Qt.CQAction("extra")
+        else:
+            Qt.CQStatusBar(objectName="parent")
+    else:
+        Qt.CQLabel("original")
+    Qt.CQAction("action")
+
+@pyrolyze
+def child(control):
+    phase, update = use_state(0)
+    control["set_right"] = update
+    use_effect(lambda: control["right"].append(phase), deps=(phase,))
+    if phase == 1:
+        if {case == "corrected"!r} and control.pop("advance", False):
+            update(2)
+        Qt.CQStatusBar(objectName="child")
+    elif phase == 2:
+        Qt.CQLabel("latest")
+
+@pyrolyze
+def parent(control):
+    active, update = use_state(0)
+    control["set_left"] = update
+    use_effect(lambda: control["left"].append(active), deps=(active,))
+    with panel(active):
+        pass
+    child(control)
+
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        parent(control)
+        unrelated(control)
+"""
+    _run_posted("transactional", reverse, source, f"""
+    original = window.centralWidget()
+    control["invalidate"](True)
+    request(1)
+    drain()
+    assert sum("third-slot" in e for e in errors) == 1, errors
+    assert not window.findChildren(QMenuBar)
+    if {case in ("child-only", "independent")!r}:
+        assert len(errors) == 1, errors
+        assert window.statusBar().objectName() == "child"
+        assert control["right"] == [0, 1], control
+        if {case == "independent"!r}:
+            assert window.centralWidget() is None and control["left"] == [0, 1], control
+            assert [action.text() for action in window.actions()] == ["extra", "action"]
+        else:
+            assert window.centralWidget() is original and control["left"] == [0], control
+    else:
+        assert len(errors) == 2 and sum("status_bar" in e for e in errors) == 1, errors
+        if {case == "corrected"!r}:
+            assert window.centralWidget().text() == "latest"
+            assert window.statusBar().objectName() == "parent"
+            assert control["left"] == [0, 1] and control["right"] == [0, 2], control
+        else:
+            assert window.centralWidget() is original and not window.findChildren(QStatusBar)
+            assert control["left"] == control["right"] == [0], control
+""")

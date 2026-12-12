@@ -1,0 +1,54 @@
+# Transactional placement recovery and status priority experiment
+
+**Draft for independent review, 12 December 2026.** The operator requested
+a Transactional Mode correction and regression tests, then a commit and a
+fresh review of the fix, the [priority experiment](AuthoredContainerMountCollections.md)
+and remaining failures. The previous [implementation review](AuthoredContainerMountRecoveryImplementation-ReviewCheckpoint.md)
+is still NO-GO. This checkpoint cannot approve a release.
+
+## Scope and acceptance
+
+- In Pyrolyze core, recover a valid parent and child exchange when an
+  independent menu route fails. Retain shared placement ownership, separate
+  child-only changes, report errors once and deliver the corrected layout.
+  The production change targets State P2-26. Keep strict capacity checks.
+- Evaluate priority as an isolated feasibility experiment in developer
+  documentation. A higher priority wins. Choosing the first contribution in
+  resolved order on a tie and defaulting to zero are proposed defaults.
+  The user requires missing mounts to fail loudly.
+- Recheck the other [open cases](AuthoredContainerMountRecoveryImplementation-RemPlan-3.md)
+  on the ordinary runtime and distinguish experimental outcomes. These
+  remain release considerations. Changes to Direct, compiler, Qt, Tk,
+  Grip, infrastructure and production priority semantics are outside this
+  correction. State 5 P2-12 remains deferred by the operator.
+
+## Proposed correction
+
+When the menu route fails, compare the proposed host from the parent's
+recovery attempt with the child's standalone proposal before discarding
+overlapping placement keys. An identical contribution can be attributed to
+the child. A difference or inconclusive comparison keeps the writers
+linked. Recover separable deeper children first so a parent cannot consume
+a pending child and then fail its own placement check. Keep a shared group
+together through validation and subsequent correction.
+
+The [posted Qt tests](../tests/test_authored_rejection_groups.py) cover both
+setter orders. The original shared and corrected cases failed in both
+orders. The child-only cases passed before the fix. An additional valid
+parent action alongside an independent child failed until the recovery
+order changed. All eight now pass locally. The ordinary host rejects a
+duplicate status and the priority host selects one. Both must end with the
+latest central widget, the parent's status and one missing-route diagnostic
+when the child corrects its input. On the strict host the initial status
+conflict must also be reported exactly once.
+
+## Verification before review
+
+The final core run partitioned the test files into four disjoint sets
+with 144, 145, 153 and 1,544 passes, seven skips and a Tix deprecation
+warning. Qt passed 481, Tk passed 79 with one skip and one expected failure,
+and Grip integration passed 41. The [probe](probes/status_priority.py)
+passed with recovery in both modes and setter orders. These runs used the
+[previous reference pins](AuthoredContainerMountRecoveryImplementation-Verification.md).
+No new timing claim is made. The previous performance matrix predates
+this correction.
