@@ -404,11 +404,7 @@ class ContextBaseStateMgr(StateMgrBase):
         if slot is not None and slot._parent_state_mgr is not self:
             raise SlotOwnershipError(f"slot {resolved!r} belongs to another context")
         self.require_active_scope()
-        # Changed inputs bypass this predicate. During recovery, retaining
-        # an unchanged call leaves its queued revision for its own group.
-        if slot is None or not slot.invoke_dirty:
-            return slot is None
-        return owner is None or owner.retain_call is None or not owner.retain_call(id(slot))
+        return slot is None or slot.invoke_dirty
 
     def retain_slot(self, slot_id: Any) -> None:
         self.require_active_scope()

@@ -41,6 +41,26 @@ The ten new tests in the first correction reproduced all four findings
 on `4c99ee8`. After correction all 18 focused cases passed. Both modes
 passed the experimental recovery check in both setter orders.
 
+### Second correction
+
+The [second review](TransactionalMountRecovery-RemPlan-2.md) closed all
+four first-round cases. Its additional failures exposed two gaps. An
+expression can be dirty while its value stays equal. Also, a deferred
+parent can encounter an unchanged rejected child after recovery.
+
+Compare resolved call identity, schema and argument values at invocation
+before retaining an independently queued call. Keep the slot's handled
+revision unchanged when retaining it. Carry rejected calls through
+remaining attempts in the same drain. Actual input changes execute
+normally and fresh child requests remain eligible.
+
+The three equivalent-input cases and the deferred parent case failed in
+both orders before correction. A changed-input control passed. All 28
+focused cases and all four experimental priority checks passed after
+correction. On `f74fa2d`, the preceding full regression run passed 1,996
+core tests and 601 integration tests, with eight skips and one expected
+failure across the suites.
+
 ## Initial verification on `4c99ee8`
 
 The [posted Qt tests](../tests/test_authored_rejection_groups.py) cover both

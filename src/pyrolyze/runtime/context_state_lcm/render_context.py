@@ -339,6 +339,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         scheduler_root._flush_running = True
         failures: list[Exception] = []
         failed_revisions: dict[int, tuple[Any, int]] = {}
+        rejected_calls: set[int] = set()
         retries: dict[int, Any] = {}
         rejected_groups: list[list[tuple[RenderContextStateMgr, int]]] = []
         reusable = True
@@ -404,13 +405,21 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     # revision: it keeps its dirty marks and reruns on its next
                     # invalidation, so a component that keeps failing cannot
                     # turn the flush into a busy loop.
-                    if len(group) == 1 and not shared_host and not (covered and engine is not None):
+                    if (
+                        len(group) == 1 and not shared_host and not rejected_calls
+                        and not (covered and engine is not None)
+                    ):
                         boundary._run_boundary()
                     else:
                         inputs = completion.existing_render_inputs(participant for participant, _ in group)
                         with hold_render_state(scheduler_root, inputs):
                             try:
                                 with completion.attempt_scope():
+                                    if rejected_calls:
+                                        # A newer parent input cannot consume an
+                                        # unrelated rejected child during this drain.
+                                        assert completion.active is not None
+                                        completion.active.retain_call = rejected_calls.__contains__
                                     if shared_host:
                                         completion.note_authored_mount_plan("shared native host", (), host)
                                     for participant, _ in group:
@@ -456,6 +465,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                         candidates,
                                         rejection,
                                         failures,
+                                        rejected_calls,
                                     )
                                     if body_failure is not None and rejection.native_roles is not None:
                                         claims[body_failure] = rejection.native_roles.roles
@@ -504,6 +514,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         failed_revisions[id(participant)] = (participant, attempted_revision)
                         if separate_hosts is not None:
                             unresolved.append((participant, attempted_revision))
+                            if participant._owner_slot_state_mgr is not None:
+                                rejected_calls.add(id(participant._owner_slot_state_mgr))
                     if unresolved:
                         # A shared host admitted these proposals, but a newer
                         # input should revive only its placement dependencies.
@@ -570,6 +582,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         boundaries: list[RenderContextStateMgr],
         rejection: AuthoredMountError,
         failures: list[Exception],
+        rejected_calls: set[int],
     ) -> tuple[set[RenderContextStateMgr], dict[RenderContextStateMgr, frozenset[AttachmentKey]]]:
         """Recover independent work and retain placement claims for successor scheduling."""
         completion = _require_completion(self._scheduler_root_state_mgr)
@@ -583,7 +596,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         # queued calls on their accepted output unless the parent changes
         # their inputs. A group replays its own dirty children normally.
         owners = set(boundaries)
-        queued_slots = {
+        queued_slots = rejected_calls | {
             id(boundary._owner_slot_state_mgr) for boundary in boundaries
             if boundary._owner_slot_state_mgr is not None
         }

@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from .lifecycle_adapter import const, managed, managed_context
 from pyrolyze.runtime.slot_kinds import ContextKind
+from pyrolyze.runtime._equality import values_equal
 
 from ._base import _copy_parent_state_mgr, _copy_slot_id
 from ._support import (
@@ -145,6 +146,7 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             packed_kwargs = bool(getattr(metadata, "packed_kwargs", False))
             packed_kwarg_param_names = tuple(getattr(metadata, "packed_kwarg_param_names", ()))
 
+        invocation_owner = _require_completion(self).active
         schema = (len(args), tuple(sorted(kwargs)))
         if self._child_context_state_mgr is None or self._component_identity != identity_key or self._schema != schema:
             # Keep the accepted child alive until the outer decision. The
@@ -158,9 +160,23 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             self._set_selection(
                 _ComponentSelection(identity_key, schema, child_context)
             )
+        elif (
+            invocation_owner is not None
+            and invocation_owner.retain_call is not None
+            and invocation_owner.retain_call(id(self))
+        ):
+            # Dirty expressions may have evaluated to the same inputs. Compare
+            # the resolved call before acknowledging the queued child revision.
+            previous = self.current
+            if previous._call_uses_dirty_state_api:
+                old_args, old_kwargs = previous._call_author_args, previous._call_author_kwargs
+            else:
+                old_args, old_kwargs = previous._call_args, previous._call_kwargs
+            if values_equal(old_args, args) and values_equal(old_kwargs, kwargs):
+                self._pass_requested_revision = self._handled_revision
+                return None
 
         self._begin_owned_event_handler_pass()
-        invocation_owner = _require_completion(self).active
         try:
             effective_param_names = _pyr_param_names or param_names
             if dirty_state is None and effective_param_names:

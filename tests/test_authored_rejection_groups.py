@@ -185,11 +185,20 @@ def app(control):
 @pytest.mark.parametrize("case", [
     "shared", "corrected", "child-only", "independent",
     "actions", "swap-action", "correct-action", "blocked-child", "retry-child",
+    "equal-actions", "equal-child-only", "equal-retry-child", "parent-successor", "changed-input",
 ])
 def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     reverse: bool, case: str,
 ) -> None:
     """A failed menu route forces recovery of a parent and its queued child."""
+    computed = case.startswith("equal-")
+    parent_successor = case == "parent-successor"
+    changed_input = case == "changed-input"
+    case = case.removeprefix("equal-")
+    if parent_successor:
+        case = "blocked-child"
+    if changed_input:
+        case = "independent"
     source = f"""
 from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -221,7 +230,7 @@ def panel(active):
     Qt.CQAction("action")
 
 @pyrolyze
-def child(control):
+def child(control, urgent):
     phase, update = use_state(0)
     control["set_right"] = update
     use_effect(lambda: control["right"].append(phase), deps=(phase,))
@@ -231,9 +240,9 @@ def child(control):
         if {case == "blocked-child"!r}:
             Qt.CQMenuBar(nativeMenuBar=False)
         elif {case == "actions"!r}:
-            Qt.CQAction("child action")
+            Qt.CQAction("urgent" if urgent else "child action")
         else:
-            Qt.CQStatusBar(objectName="child")
+            Qt.CQStatusBar(objectName="selected" if urgent else "child")
     elif phase == 2 and {case != "retry-child"!r}:
         Qt.CQLabel("latest")
 
@@ -250,9 +259,11 @@ def parent(control):
     active, update = use_state(0)
     control["set_left"] = update
     use_effect(lambda: control["left"].append(active), deps=(active,))
+    if {parent_successor!r} and active == 1:
+        update(2)
     with panel(active):
         pass
-    child(control)
+    child(control, {"active == 2" if computed else "active == 1" if changed_input else "False"})
     if {case in ("actions", "swap-action", "correct-action")!r}:
         additional(control)
 
@@ -287,14 +298,18 @@ def app(control):
     elif {case == "blocked-child"!r}:
         assert len(errors) == 1 and actions == ["extra", "action"], (errors, actions)
         assert window.centralWidget() is None
-        assert control["left"] == [0, 1] and control["right"] == [0], control
+        assert control["left"][-1] == {2 if parent_successor else 1} and control["right"] == [0], control
+        control["set_right"](2)
+        drain()
+        assert window.centralWidget().text() == "latest"
+        assert control["right"] == [0, 2] and len(errors) == 1, (control, errors)
     elif {case == "retry-child"!r}:
         assert len(errors) == 2 and sum("status_bar" in e for e in errors) == 1, errors
         assert window.centralWidget() is original and window.statusBar() is incumbent
         assert control["left"] == [0] and control["right"] == [0, 2], control
     elif {case in ("child-only", "independent")!r}:
         assert len(errors) == 1, errors
-        assert window.statusBar().objectName() == "child"
+        assert window.statusBar().objectName() == {"selected" if changed_input else "child"!r}
         assert control["right"] == [0, 1], control
         if {case == "independent"!r}:
             assert window.centralWidget() is None and control["left"] == [0, 1], control
