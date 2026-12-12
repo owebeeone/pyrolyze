@@ -9,7 +9,7 @@ from .lifecycle_adapter import TransactionManager
 from pyrolyze.api import UIElement
 from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE, AttachmentKey, AuthoredMountError, RejectedNativeRoles,
-    native_role_changes, recovery_role_groups, seal_exposed_mounts,
+    recovery_role_groups, seal_exposed_mounts,
 )
 from pyrolyze.runtime.render_state import hold_render_state
 from pyrolyze.runtime.slot_kinds import ContextKind
@@ -35,12 +35,9 @@ class _ProjectionFailures(AuthoredMountError):
 class _DependentPlacement(Exception):
     """A recovery attempt changes attachments and must stay with its group."""
 
-    def __init__(
-        self, roles: frozenset[AttachmentKey] = frozenset(), *, host: UIElement | None = None,
-    ) -> None:
+    def __init__(self, roles: frozenset[AttachmentKey] = frozenset()) -> None:
         super().__init__("recovery changes native attachments")
         self.roles = roles
-        self.host = host
 
 
 @dataclass(frozen=True, slots=True)
@@ -578,24 +575,18 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         completion = _require_completion(self._scheduler_root_state_mgr)
         published = set()
         changes = {}
-        projections: dict[RenderContextStateMgr, UIElement] = {}
         claims = {}
         blocked: set[AttachmentKey] = set()
         reported = set()
         unknown_claim = False
-        # Index only actual ancestry. Replaying an ancestor can consume a
-        # queued child's change and include it in the ancestor's projection.
-        descendants: dict[RenderContextStateMgr, list[RenderContextStateMgr]] = {}
-        covered_depth: dict[RenderContextStateMgr, int] = {}
+        # Each recovery probe needs just its own writers. Leave independently
+        # queued calls on their accepted output unless the parent changes
+        # their inputs. A group replays its own dirty children normally.
         owners = set(boundaries)
-        for child in boundaries:
-            owner = child._owner_slot_state_mgr
-            while owner is not None:
-                ancestor = owner._render_context_state_mgr
-                if ancestor in owners:
-                    descendants.setdefault(ancestor, []).append(child)
-                    covered_depth[child] = covered_depth.get(child, 0) + 1
-                owner = ancestor._owner_slot_state_mgr
+        queued_slots = {
+            id(boundary._owner_slot_state_mgr) for boundary in boundaries
+            if boundary._owner_slot_state_mgr is not None
+        }
 
         def record(
             error: AuthoredMountError, fallback: RenderContextStateMgr | None = None,
@@ -633,18 +624,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             previous = completion.last
             try:
                 with completion.attempt_scope(recovery=recovery):
+                    assert completion.active is not None
+                    admitted = {id(boundary._owner_slot_state_mgr) for boundary in attempted}
+                    completion.active.retain_call = lambda key: key in queued_slots and key not in admitted
                     for boundary in attempted:
                         if boundary._is_installed_boundary() and boundary._invoke_dirty:
                             boundary._run_boundary()
-                            if boundary in descendants and not recovery.allowed_roles:
-                                # Capture actual visits while the candidate is
-                                # still available. A skipped child owns no part
-                                # of this projection.
-                                descendants[boundary] = [
-                                    child for child in descendants[boundary]
-                                    if child._handled_revision > child.current._handled_revision
-                                    and completion._reachable(child, current=False)
-                                ]
             except Exception as error:
                 finished = completion.last
                 if (
@@ -655,8 +640,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if finished.published:
                     published.update(attempted)
                 if isinstance(error, _DependentPlacement):
-                    if descendants and error.roles and error.host is not None and not recovery.allowed_roles:
-                        projections[attempted[0]] = error.host
                     return error.roles
                 if isinstance(error, AuthoredMountError):
                     if recovery.allowed_roles:
@@ -678,33 +661,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 claims[boundary] = roles
         if unknown_claim:
             return published, {}
-        # A covered child's standalone projection explains a role only
-        # when the ancestor proposed the same attachments there. A second
-        # writer on that role must stay linked through validation and retry.
-        separated = False
-        for ancestor, children in descendants.items():
-            if ancestor not in projections:
-                continue
-            engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
-            for child in children:
-                if child not in projections:
-                    continue
-                overlap = changes[ancestor] & claims[child]
-                if not overlap:
-                    continue
-                different = native_role_changes(engine, projections[child], projections[ancestor])
-                if different is None:
-                    continue
-                child_only = overlap - different
-                if child_only:
-                    changes[ancestor] -= child_only
-                    separated = True
-        groups = list(recovery_role_groups(changes, frozenset(blocked)))
-        if separated:
-            # Replay separable children first. Otherwise an ancestor can
-            # consume the still-dirty child and fail its own role check.
-            groups.sort(key=lambda group: max(covered_depth.get(member, 0) for member in group), reverse=True)
-        for group in groups:
+        for group in recovery_role_groups(changes, frozenset(blocked)):
             roles = frozenset(role for boundary in group for role in changes[boundary])
             attempt(group, _PlacementRecovery(rejection.native_roles, roles))
         return published, claims

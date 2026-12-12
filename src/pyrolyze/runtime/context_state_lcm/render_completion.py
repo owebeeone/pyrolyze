@@ -1237,7 +1237,7 @@ class _RenderCompletion:
             raise _DependentPlacement
         host, roles = candidate
         if not roles or not roles.issubset(recovery.allowed_roles):
-            raise _DependentPlacement(roles, host=host)
+            raise _DependentPlacement(roles)
         try:
             validate_attachments(engine, host)
         except NativeCapacityError as error:

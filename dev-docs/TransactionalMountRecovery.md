@@ -24,13 +24,24 @@ is still NO-GO. This checkpoint cannot approve a release.
 
 ## Proposed correction
 
-When the menu route fails, compare the proposed host from the parent's
-recovery attempt with the child's standalone proposal before discarding
-overlapping placement keys. An identical contribution can be attributed to
-the child. A difference or inconclusive comparison keeps the writers
-linked. Recover separable deeper children first so a parent cannot consume
-a pending child and then fail its own placement check. Keep a shared group
-together through validation and subsequent correction.
+The [first review](TransactionalMountRecovery-RemPlan.md) showed that
+comparing parent and child proposals pairwise could conflate several
+children's contributions with their parent's own changes. Replaying
+groups by depth could also consume pending work outside the group.
+
+During recovery, derive each writer's changes against accepted output.
+The current Transactional attempt retains an independently queued
+component call outside its group when the call's inputs are unchanged.
+Use the existing retain path to leave its revision unconsumed. Changed
+arguments still invoke the component. Group shared writers using the
+resulting attachment keys and carry those same claims into correction
+and retry. Ordinary renders have no retention predicate.
+
+The ten new tests in the first correction reproduced all four findings
+on `4c99ee8`. After correction all 18 focused cases passed. Both modes
+passed the experimental recovery check in both setter orders.
+
+## Initial verification on `4c99ee8`
 
 The [posted Qt tests](../tests/test_authored_rejection_groups.py) cover both
 setter orders. The original shared and corrected cases failed in both
@@ -42,7 +53,7 @@ latest central widget, the parent's status and one missing-route diagnostic
 when the child corrects its input. On the strict host the initial status
 conflict must also be reported exactly once.
 
-## Verification before review
+### Regression suites before the first review
 
 The final core run partitioned the test files into four disjoint sets
 with 144, 145, 153 and 1,544 passes, seven skips and a Tix deprecation

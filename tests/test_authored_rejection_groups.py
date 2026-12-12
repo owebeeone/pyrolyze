@@ -182,7 +182,10 @@ def app(control):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("case", ["shared", "corrected", "child-only", "independent"])
+@pytest.mark.parametrize("case", [
+    "shared", "corrected", "child-only", "independent",
+    "actions", "swap-action", "correct-action", "blocked-child", "retry-child",
+])
 def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     reverse: bool, case: str,
 ) -> None:
@@ -207,9 +210,9 @@ def unrelated(control):
 @pyrolyze
 def panel(active):
     if active:
-        if {case == "child-only"!r}:
+        if {case in ("child-only", "actions", "retry-child")!r}:
             Qt.CQMenuBar(nativeMenuBar=False)
-        elif {case == "independent"!r}:
+        elif {case in ("independent", "blocked-child")!r}:
             Qt.CQAction("extra")
         else:
             Qt.CQStatusBar(objectName="parent")
@@ -223,11 +226,24 @@ def child(control):
     control["set_right"] = update
     use_effect(lambda: control["right"].append(phase), deps=(phase,))
     if phase == 1:
-        if {case == "corrected"!r} and control.pop("advance", False):
+        if {case in ("corrected", "correct-action", "retry-child")!r} and control.pop("advance", False):
             update(2)
-        Qt.CQStatusBar(objectName="child")
-    elif phase == 2:
+        if {case == "blocked-child"!r}:
+            Qt.CQMenuBar(nativeMenuBar=False)
+        elif {case == "actions"!r}:
+            Qt.CQAction("child action")
+        else:
+            Qt.CQStatusBar(objectName="child")
+    elif phase == 2 and {case != "retry-child"!r}:
         Qt.CQLabel("latest")
+
+@pyrolyze
+def additional(control):
+    active, update = use_state(0)
+    control["extra"] = update
+    use_effect(lambda: control.setdefault("effects", []).append(active), deps=(active,))
+    if active:
+        Qt.CQAction("additional")
 
 @pyrolyze
 def parent(control):
@@ -237,32 +253,60 @@ def parent(control):
     with panel(active):
         pass
     child(control)
+    if {case in ("actions", "swap-action", "correct-action")!r}:
+        additional(control)
 
 @pyrolyze
 def app(control):
     with Qt.CQMainWindow():
+        if {case == "retry-child"!r}:
+            Qt.CQStatusBar(objectName="incumbent")
         parent(control)
         unrelated(control)
 """
     _run_posted("transactional", reverse, source, f"""
     original = window.centralWidget()
+    incumbent = window.findChild(QStatusBar, "incumbent")
     control["invalidate"](True)
-    request(1)
+    updates = [(control["set_left"], 1), (control["set_right"], {2 if case == "swap-action" else 1})]
+    if "extra" in control:
+        updates.append((control["extra"], 1))
+    for update, value in reversed(updates) if {reverse!r} else updates:
+        update(value)
+    drain()
     drain()
     assert sum("third-slot" in e for e in errors) == 1, errors
     assert not window.findChildren(QMenuBar)
-    if {case in ("child-only", "independent")!r}:
+    actions = [action.text() for action in window.actions()]
+    if "extra" in control:
+        assert control["effects"] == [0, 1], control
+    if {case == "actions"!r}:
+        assert actions == ["action", "child action", "additional"], actions
+        assert len(errors) == 1 and window.centralWidget() is original
+        assert control["left"] == [0] and control["right"] == [0, 1], control
+    elif {case == "blocked-child"!r}:
+        assert len(errors) == 1 and actions == ["extra", "action"], (errors, actions)
+        assert window.centralWidget() is None
+        assert control["left"] == [0, 1] and control["right"] == [0], control
+    elif {case == "retry-child"!r}:
+        assert len(errors) == 2 and sum("status_bar" in e for e in errors) == 1, errors
+        assert window.centralWidget() is original and window.statusBar() is incumbent
+        assert control["left"] == [0] and control["right"] == [0, 2], control
+    elif {case in ("child-only", "independent")!r}:
         assert len(errors) == 1, errors
         assert window.statusBar().objectName() == "child"
         assert control["right"] == [0, 1], control
         if {case == "independent"!r}:
             assert window.centralWidget() is None and control["left"] == [0, 1], control
-            assert [action.text() for action in window.actions()] == ["extra", "action"]
+            assert actions == ["extra", "action"]
         else:
             assert window.centralWidget() is original and control["left"] == [0], control
     else:
-        assert len(errors) == 2 and sum("status_bar" in e for e in errors) == 1, errors
-        if {case == "corrected"!r}:
+        conflicts = {int(case != "swap-action")}
+        assert len(errors) == 1 + conflicts and sum("status_bar" in e for e in errors) == conflicts, errors
+        if "extra" in control:
+            assert actions == ["action", "additional"]
+        if {case != "shared"!r}:
             assert window.centralWidget().text() == "latest"
             assert window.statusBar().objectName() == "parent"
             assert control["left"] == [0, 1] and control["right"] == [0, 2], control
