@@ -481,7 +481,9 @@ class _RenderCompletion:
             owner._require_open()
             owner._require_identity()
             yield
-            if outer and self._capacity_waiters and recovery is None and owner.first_failure is None:
+            # Recovery probes and surviving groups must see the same moves
+            # as ordinary attempts before comparing and validating placements.
+            if outer and self._capacity_waiters and owner.first_failure is None:
                 self._reconsider_capacity()
         except BaseException as caught:
             error = caught

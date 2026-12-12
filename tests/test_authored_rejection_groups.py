@@ -429,3 +429,104 @@ def app(control):
             assert window.centralWidget() is original and not window.findChildren(QStatusBar)
             assert control["left"] == control["right"] == [0], control
 """)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("competing", [False, True])
+def test_transactional_capacity_during_independent_recovery(
+    reverse: bool, nested: bool, competing: bool,
+) -> None:
+    """A missing menu route must not strand a newly eligible central widget."""
+    source = f"""
+from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel():
+    Qt.CQLabel("panel")
+    Qt.CQAction("panel action")
+
+@pyrolyze
+def plain(control):
+    moved, update = use_state(False)
+    control["move"] = update
+    use_effect(lambda: control["left"].append(moved), deps=(moved,))
+    if moved:
+        Qt.CQLabel("plain")
+    else:
+        Qt.CQStatusBar(objectName="original")
+
+@pyrolyze
+def competitor(control):
+    moved, update = use_state(False)
+    control["compete"] = update
+    use_effect(lambda: control["right"].append(moved), deps=(moved,))
+    if moved:
+        Qt.CQLabel("competitor")
+
+@pyrolyze
+def owner(control):
+    visible, update = use_state(True)
+    control["gate"] = update
+    if visible:
+        with panel():
+            pass
+    if {nested!r}:
+        plain(control)
+
+@pyrolyze
+def menu():
+    Qt.CQMenuBar(nativeMenuBar=False)
+
+@pyrolyze
+def unrelated(control):
+    invalid, update = use_state(False)
+    control["invalidate"] = update
+    if invalid:
+        with menu():
+            with mount(mount_key("third-slot")):
+                Qt.CQLabel("bad")
+
+@pyrolyze
+def app(control):
+    with Qt.CQMainWindow():
+        owner(control)
+        if not {nested!r}:
+            plain(control)
+        if {competing!r}:
+            competitor(control)
+        unrelated(control)
+"""
+    _run_posted("transactional", reverse, source, f"""
+    original = window.centralWidget()
+    status = window.statusBar()
+    control["move"](True)
+    drain()
+    assert len(errors) == 1 and "central_widget" in errors[0], errors
+    if {competing!r}:
+        control["compete"](True)
+        drain()
+        assert len(errors) == 2 and "central_widget" in errors[1], errors
+    assert window.centralWidget() is original and control["left"] == [False]
+    updates = [(control["gate"], False), (control["invalidate"], True)]
+    for update, value in reversed(updates) if {reverse!r} else updates:
+        update(value)
+    drain()
+    drain()
+    assert sum("third-slot" in error for error in errors) == 1, errors
+    if {competing!r}:
+        assert len(errors) == 4 and sum("central_widget" in e for e in errors) == 3, errors
+        assert window.centralWidget() is original and window.statusBar() is status
+        assert control["left"] == control["right"] == [False], control
+    else:
+        assert len(errors) == 2, errors
+        assert window.centralWidget() is not None and window.centralWidget().text() == "plain", control
+        # Qt disposes the old status bar after the posted render completes.
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not window.findChildren(QStatusBar) and control["left"] == [False, True], control
+        control["invalidate"](False)
+        drain()
+        assert len(errors) == 2 and control["left"] == [False, True], (errors, control)
+""")
