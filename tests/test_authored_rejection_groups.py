@@ -448,15 +448,17 @@ def test_transactional_capacity_during_independent_recovery(
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("case", ["route-status", "both-status", "route-label", "both-label"])
 @pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("replace_status", [False, True], ids=["effect", "replacement"])
 def test_transactional_capacity_with_queued_wrapper(
-    reverse: bool, nested: bool, case: str, wrapper_index: int,
+    reverse: bool, nested: bool, case: str, wrapper_index: int, replace_status: bool,
 ) -> None:
     """An independent wrapper update must not cause a second menu error."""
-    _check_capacity_recovery(reverse, nested, case, wrapper_index)
+    _check_capacity_recovery(reverse, nested, case, wrapper_index, replace_status)
 
 
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
+    replace_status: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -518,6 +520,8 @@ def wrapper(control):
     value, update = use_state(False)
     control["wrap"] = update
     use_effect(lambda: control.setdefault("wrapper", []).append(value), deps=(value,))
+    if {replace_status!r} and value:
+        Qt.CQStatusBar(objectName="replacement")
     competitor(control)
 
 @pyrolyze
@@ -595,10 +599,17 @@ def app(control):
         # Qt disposes the old status bar after the posted render completes.
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert not window.findChildren(QStatusBar) and control["left"] == [False, True], control
+        assert control["left"] == [False, True], control
+        if {replace_status!r}:
+            replacement, = window.findChildren(QStatusBar)
+            assert replacement.objectName() == "replacement" and window.statusBar() is replacement
+        else:
+            assert not window.findChildren(QStatusBar)
         control["invalidate"](False)
         drain()
         assert len(errors) == {expected_errors} and control["left"] == [False, True], (errors, control)
+        if {replace_status!r}:
+            assert window.statusBar() is replacement
         if {withdraw!r}:
             assert control["right"] == [False, 2], control
         if {wrapper_index is not None!r}:

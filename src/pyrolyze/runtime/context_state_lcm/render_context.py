@@ -727,10 +727,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             roles = attempt((boundary,), _PlacementRecovery(rejection.native_roles))
             if roles:
                 changes[boundary] = roles
-                claims[boundary] = roles
+                claims[boundary] = claims.get(boundary, frozenset()) | roles
         if unknown_claim:
             return published, {}
-        for group in recovery_role_groups(changes, frozenset(blocked)):
+        # A later probe can add dependencies to an earlier writer. Group
+        # after discovery, but only authorize the actual placement changes.
+        dependencies = {boundary: claims[boundary] for boundary in changes}
+        for group in recovery_role_groups(dependencies, frozenset(blocked)):
             roles = frozenset(role for boundary in group for role in changes[boundary])
             attempt(group, _PlacementRecovery(rejection.native_roles, roles))
         return published, claims

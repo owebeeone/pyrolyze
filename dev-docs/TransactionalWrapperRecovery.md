@@ -45,3 +45,18 @@ and synchronous drains.
 All 72 cases passed after the change under both delivery methods.
 A separate probe with the wrapper changing from true to false also
 passed all 16 appended-setter variants under each method.
+
+## Placement updates on the wrapper
+
+Both [first reviews](TransactionalWrapperRecovery-RemPlan.md) closed the
+original duplicate menu case on `fb3697a`. They also found that a wrapper
+supplying a replacement status bar could lose its update. In the new
+fixture, eight cases lost the wrapper update and eight reported a
+premature status bar capacity error. The other 16 passed.
+
+Keep the union of each participant's discovered roles and projection
+claims. Group the writers after all probes, so dependencies added by
+later probes participate in the same decision. Continue validating
+each surviving group against just the changes it actually proposed.
+Require the new status bar to be installed exactly once and to survive
+repair of the separate menu.
