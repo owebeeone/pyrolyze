@@ -216,7 +216,15 @@ def _invocation_path(state: Any) -> tuple[Any, ...]:
 
 
 def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> PlacementSite:
+    from .app_context_override_slot_context import AppContextOverrideSlotContextStateMgr
     from .directive_slot_context import DirectiveSlotContextStateMgr
+
+    def roots(nodes: tuple[Any, ...]) -> Iterator[UIElement]:
+        for node in nodes:
+            if isinstance(node, UIElement):
+                yield node
+            elif isinstance(node, MountDirective):
+                yield from roots(node.children)
 
     displaced = []
     adjacent = []
@@ -232,7 +240,7 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
         current = parent.current
         for slot, child in current.children_state.items():
             if slot not in parent.children_state and isinstance(child, ContextBaseStateMgr):
-                displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
+                displaced.extend(roots(child.current.ui_state))
         for slot, child in parent.children_state.items():
             if child is state or not isinstance(child, ContextBaseStateMgr):
                 continue
@@ -240,14 +248,22 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
             if previous is child:
                 # Retained calls with unchanged inputs own their own dirty
                 # revisions. Only attribute owner-driven changes to this site.
-                if not isinstance(child, ComponentCallSlotContextStateMgr) or all(
-                    values_equal(getattr(child.current, name), getattr(child, name))
-                    for name in ("_call_args", "_call_kwargs", "_call_author_args", "_call_author_kwargs")
-                ):
-                    continue
                 if child.current.ui_state is child.ui_state:
                     continue
-                displaced.extend(node for node in child.current.ui_state if isinstance(node, UIElement))
+                if isinstance(child, DirectiveSlotContextStateMgr):
+                    changed = child.pending_selectors() != child._committed_selectors
+                elif isinstance(child, AppContextOverrideSlotContextStateMgr):
+                    changed = not values_equal(child._committed_values, child._override.values)
+                elif isinstance(child, ComponentCallSlotContextStateMgr):
+                    changed = any(
+                        not values_equal(getattr(child.current, name), getattr(child, name))
+                        for name in ("_call_args", "_call_kwargs", "_call_author_args", "_call_author_kwargs")
+                    )
+                else:
+                    changed = False
+                if not changed:
+                    continue
+                displaced.extend(roots(child.current.ui_state))
             adjacent.extend(node for node in child.ui_state if isinstance(node, (UIElement, MountDirective)))
         old_slots = {
             entry.element.slot_id for entry in current.own_ui_entries_state if isinstance(entry.element, UIElement)

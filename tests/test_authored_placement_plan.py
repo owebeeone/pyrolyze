@@ -294,9 +294,17 @@ def test_adjacent_component_shares_owner_placement(
     _check_adjacent(mode, False, True, False, compete, after=after, retained=retained)
 
 
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("compete", [False, True])
+def test_provider_driven_adjacent_output(mode: str, reverse: bool, after: bool, compete: bool) -> None:
+    _check_adjacent(mode, reverse, True, False, compete, after=after, retained=True, provider=True)
+
+
 def _check_adjacent(
     mode: str, reverse: bool, app_owned: bool, central: bool, compete: bool, *, after: bool | None = None,
-    retained: bool = False,
+    retained: bool = False, provider: bool = False,
 ) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
@@ -371,21 +379,49 @@ def app(control):
         Qt.CQStatusBar()""")
         anchor = "        sibling(control)" if after else "        if show:"
         source = source.replace(anchor, "        adjacent(show)\n" + anchor)
+    if provider:
+        source = """
+from pyrolyze.api import app_context_override, use_app_context
+from pyrolyze.runtime import AppContextKey
+""" + source.replace("@pyrolyze", 'FLAG = AppContextKey(debug_name="flag", factory=lambda _host: 0)\n\n@pyrolyze', 1)
+        source = source.replace("adjacent(active):\n    if active:", "adjacent():\n    active = use_app_context(FLAG)\n    if active:").replace(
+            "        adjacent(show)", "        with app_context_override[FLAG](show):\n            adjacent()"
+        )
+        source = source.replace("        if show:\n            with panel():", "        if show == 1:\n            with panel():")
+        source = source.replace("adjacent()", "adjacent(control)").replace(
+            "    active = use_app_context(FLAG)",
+            "    active = use_app_context(FLAG)\n    use_effect(lambda: control['left'].append(active), deps=(active,))",
+        )
+    recovery = """
+    assert control["left"] == [0], control
+    control["set_right"](0)
+    control["set_left"](2)
+    drain()
+    assert len(errors) == 1, errors
+    assert len(window.findChildren(QStatusBar)) == 1 and not window.findChildren(QMenuBar)
+    assert control["left"] == [0, 2], control
+""" if provider else ""
     _run_posted(mode, reverse, source, f"""
     request(1)
     assert len(errors) == 1 and "missing" in errors[0], errors
     assert window.centralWidget() is None and not window.findChildren(QStatusBar), control
     assert bool(window.findChildren(QMenuBar)) == {not compete!r}
     assert control["right"] == {[0] if compete else [0, 1]!r}, control
-""")
+""" + recovery)
 
 
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("row", [1, 3])
-def test_retained_invocation_uses_proposed_grid_selector(mode: str, reverse: bool, row: int) -> None:
+@pytest.mark.parametrize("adjacent_first", [None, False, True])
+def test_retained_invocation_uses_proposed_grid_selector(
+    mode: str, reverse: bool, row: int, adjacent_first: bool | None,
+) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
+    adjacent = """    with mount(Qt.mounts.widget(row=move, column=0, rowSpan=1, columnSpan=1)):
+        Qt.CQLabel("moving")
+"""
     source = f"""
 from pyrolyze.api import pyrolyze, mount, mount_key, use_state, use_effect
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -398,12 +434,12 @@ def panel():
 def left(control):
     move, update = use_state(0)
     control["set_left"] = update
-    with mount(Qt.mounts.widget(row=move, column=0, rowSpan=1, columnSpan=1)):
+{adjacent if adjacent_first else ""}    with mount(Qt.mounts.widget(row={"move" if adjacent_first is None else 2}, column=0, rowSpan=1, columnSpan=1)):
         with panel():
             if move:
                 with mount(mount_key("missing")):
                     Qt.CQVBoxLayout()
-
+{adjacent if adjacent_first is False else ""}
 @pyrolyze
 def right(control):
     show, update = use_state(0)

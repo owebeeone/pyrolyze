@@ -82,7 +82,7 @@ class StateMgrBase:
     # Notifications survive rollback; only their successful consumption and
     # local visitation participate in the shared render transaction.
     _requested_revision: int = field(init=False, default_factory=_initial_revision)
-    _handled_revision: int = managed(init=False, default=0, tx_key=PASS_TX_KEY)
+    _handled_revision: int | None = managed(init=False, default=0, tx_key=PASS_TX_KEY)
     _pass_requested_revision: int = local_store(default_factory=_initial_revision)
     _pass_seen_in_pass: bool = managed(
         init=False, default_factory=_copy_seen_in_pass, tx_key=PASS_TX_KEY
@@ -94,6 +94,11 @@ class StateMgrBase:
         if completion is not None:
             completion.require_resource_owner()
             self._pass_requested_revision = self._requested_revision
+
+    def _require_candidate_read(self) -> None:
+        # A transaction-local invalidation rolls back with the proposed value.
+        # A normal pass records its captured revision on successful consumption.
+        self._handled_revision = None
 
     @property
     def _invoke_dirty(self) -> bool:

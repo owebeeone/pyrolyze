@@ -130,8 +130,28 @@ def app(control):
 def test_superseding_placement_reconsiders_its_rejected_group(
     mode: str, reverse: bool, valid: bool, owner: str,
 ) -> None:
+    _check_exchange(mode, reverse, valid, owner)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("advance,valid", [(True, True), (True, False), (False, False)])
+def test_exchange_through_unchanged_helper(mode: str, reverse: bool, advance: bool, valid: bool) -> None:
+    _check_exchange(mode, reverse, valid, "intermediate", advance=advance)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("advance", [False, True])
+def test_exchange_alongside_invalid_menu(mode: str, reverse: bool, advance: bool) -> None:
+    _check_exchange(mode, reverse, advance, "wrapper", third=True, advance=advance)
+
+
+def _check_exchange(
+    mode: str, reverse: bool, valid: bool, owner: str, *, third: bool = False, advance: bool = True,
+) -> None:
     source = f"""
-from pyrolyze.api import pyrolyze, use_state, use_effect
+from pyrolyze.api import pyrolyze, use_state, use_effect, mount, mount_key
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
 
 @pyrolyze
@@ -156,7 +176,8 @@ def right(control):
     control["set_right"] = update
     use_effect(lambda: control["right"].append(phase), deps=(phase,))
     if phase == 0:
-        Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
+        if not {third!r}:
+            Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
     elif phase == 1:
         if control.pop("advance", False):
             update(2)
@@ -167,14 +188,33 @@ def right(control):
         Qt.CQStatusBar(objectName="still rejected")
 
 @pyrolyze
+def intermediate(control):
+    right(control)
+
+@pyrolyze
+def menu():
+    Qt.CQMenuBar(nativeMenuBar=False)
+
+@pyrolyze
+def unrelated(control):
+    bad, update = use_state(False)
+    control["invalidate"] = update
+    if bad:
+        with menu():
+            with mount(mount_key("third-slot")):
+                Qt.CQLabel("missing")
+
+@pyrolyze
 def app(control):
     with Qt.CQMainWindow():
         left(control)
         right(control)
+        if {third!r}:
+            unrelated(control)
 """
-    if owner == "wrapper":
+    if owner in ("wrapper", "intermediate"):
         source = source.replace("        left(control)\n        right(control)", "        left(control)")
-        source = source.replace("        pass\n", "        pass\n    right(control)\n", 1)
+        source = source.replace("        pass\n", f"        pass\n    {'intermediate' if owner == 'intermediate' else 'right'}(control)\n", 1)
     if owner == "app":
         source = source.split("@pyrolyze\ndef app", 1)[0] + """
 @pyrolyze
@@ -190,8 +230,12 @@ def app(control):
     _run_posted(mode, reverse, source, f"""
     original = window.centralWidget()
     menu = window.findChild(QMenuBar, "menu")
+    control["advance"] = {advance!r}
+    if {third!r}:
+        control["invalidate"](True)
     request(1)
-    assert len(errors) == {1 if valid else 2} and all("status_bar" in error for error in errors), (errors, control)
+    assert sum("status_bar" in e for e in errors) == {1 if valid or not advance else 2}, (errors, control)
+    assert sum("third-slot" in e for e in errors) == {int(third)}, (errors, control)
     if {valid!r}:
         assert window.centralWidget().text() == "latest", control
         assert window.statusBar().objectName() == "accepted status"
@@ -201,7 +245,7 @@ def app(control):
         assert window.findChild(QMenuBar, "menu") is menu
         assert not window.findChildren(QStatusBar)
     drain()
-    assert len(errors) == {1 if valid else 2}, errors
+    assert len(errors) == {(1 if valid or not advance else 2) + int(third)}, errors
     assert control["left"] == {[0, 1] if valid else [0]}, control
     assert control["right"] == {[0, 2] if valid else [0]}, control
 """)

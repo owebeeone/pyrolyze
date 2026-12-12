@@ -111,13 +111,13 @@ def _graph_states(
 
 
 def _graph_states_many(
-    roots: Iterable[RenderContextStateMgr], *, current: bool, render_local: bool = False
+    roots: Iterable[ContextBaseStateMgr], *, current: bool, render_local: bool = False
 ) -> tuple[StateMgrBase, ...]:
     return _graph_states_counted(roots, current=current, render_local=render_local)[0]
 
 
 def _graph_states_counted(
-    roots: Iterable[RenderContextStateMgr], *, current: bool, render_local: bool = False
+    roots: Iterable[ContextBaseStateMgr], *, current: bool, render_local: bool = False
 ) -> tuple[tuple[StateMgrBase, ...], int]:
     """Walk ``roots`` in order; also return how many states the first root reached."""
     states: list[StateMgrBase] = []
@@ -319,6 +319,7 @@ class _RenderCompletion:
     _capacity_waiters: dict[RenderContextStateMgr, frozenset[AttachmentKey]] = field(
         default_factory=dict, init=False
     )
+    _override_reads: set[int] = field(default_factory=set, init=False)
     _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
     authored_hosts: dict[int, ContextBaseStateMgr | None] = field(default_factory=dict, init=False)
     authored_invocations_seen: bool = field(default=False, init=False)
@@ -1133,9 +1134,8 @@ class _RenderCompletion:
             snapshots.published = _graph_states(self.root, current=True)
         return snapshots.published
 
-    def existing_render_inputs(
-        self, roots: Iterable[RenderContextStateMgr],
-    ) -> Iterator[tuple[object, Callable[[], object]]]:
+    @staticmethod
+    def _subscriptions(roots: Iterable[ContextBaseStateMgr]) -> Iterator[tuple[StateMgrBase, _SubscriptionBinding]]:
         for state in _graph_states_many(roots, current=True):
             if isinstance(state, SlotCallSlotContextStateMgr):
                 bindings = (state._binding,)
@@ -1148,12 +1148,33 @@ class _RenderCompletion:
             else:
                 continue
             for binding in bindings:
-                if type(binding) is _SubscriptionBinding and not isinstance(binding.ref.get, _OverrideRead):
-                    read = (
-                        binding.ref.get if binding.resource.revision != binding.revision
-                        else lambda binding=binding: binding.value
-                    )
-                    yield binding.resource, read
+                if type(binding) is _SubscriptionBinding:
+                    yield state, binding
+
+    def prepare_override_readers(self, scope: ContextBaseStateMgr, changed: set[object]) -> None:
+        """Read changed overrides before validating the proposed native layout."""
+        if not self.root.has_app_context(AUTHORED_MOUNT_ENGINE):
+            return
+        for state, binding in self._subscriptions((scope,)):
+            if not isinstance(binding.ref.get, _OverrideRead) or binding.ref.get.source not in changed:
+                continue
+            self._override_reads.add(id(binding))
+            # Revisit the path through otherwise skippable calls. This is
+            # candidate work, never a published notification or retry request.
+            while state is not None and state is not scope:
+                state._require_candidate_read()
+                state = state._parent_state_mgr or getattr(state, "_owner_slot_state_mgr", None)
+
+    def existing_render_inputs(
+        self, roots: Iterable[RenderContextStateMgr],
+    ) -> Iterator[tuple[object, Callable[[], object]]]:
+        for _, binding in self._subscriptions(roots):
+            if not isinstance(binding.ref.get, _OverrideRead):
+                read = (
+                    binding.ref.get if binding.resource.revision != binding.revision
+                    else lambda binding=binding: binding.value
+                )
+                yield binding.resource, read
 
     # --------------------------------------------------------------- completion
 
@@ -1290,6 +1311,7 @@ class _RenderCompletion:
             if preparation_error is not None:
                 raise preparation_error
         finally:
+            self._override_reads.clear()
             self._authored_projections.clear()
             if self._capacity_waiters and owner.published:
                 for child in tuple(self._capacity_waiters):

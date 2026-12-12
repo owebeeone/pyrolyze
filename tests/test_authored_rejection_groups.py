@@ -838,3 +838,47 @@ def app(control):
         if {ticker!r}:
             assert control["ticks"] == [True, False], control
 """)
+
+
+@pytest.mark.parametrize("mode", ["direct", "transactional"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_changed_caller_bodies_under_retained_calls(mode: str, reverse: bool) -> None:
+    status = """
+        with status():
+            if value in (1, 2):
+                with mount(mount_key("status-slot")):
+                    Qt.CQLabel("bad")"""
+    box = """
+        with box():
+            if value in (1, 3):
+                with mount(mount_key("box-slot")):
+                    Qt.CQVBoxLayout()"""
+    source = """
+from pyrolyze.api import mount, mount_key, pyrolyze, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def status():
+    Qt.CQStatusBar()
+
+@pyrolyze
+def box():
+    Qt.CQGroupBox()
+
+@pyrolyze
+def app(control):
+    value, update = use_state(0)
+    control["change"] = update
+    with Qt.CQMainWindow(windowTitle=str(value)):
+""" + (box + status if reverse else status + box)
+    _run_posted(mode, reverse, source, """
+    center, bar = window.centralWidget(), window.statusBar()
+    for value, expected in [(1, ["status-slot", "box-slot"]), (2, ["status-slot"]), (3, ["box-slot"]), (4, [])]:
+        errors.clear()
+        control["change"](value)
+        drain()
+        assert len(errors) == len(expected), errors
+        assert all(sum(name in error for error in errors) == 1 for name in expected), errors
+        assert window.windowTitle() == ("4" if value == 4 else "0")
+        assert window.centralWidget() is center and window.statusBar() is bar
+""")

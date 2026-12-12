@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 import weakref
 
+from pyrolyze.runtime._equality import values_changed
 from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, AppContextKey, AppContextLookup
 from pyrolyze.runtime.drip import Drip
 
@@ -167,6 +168,13 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
             completion.require_resource_owner()
             assert owner is not None
             self._override = _OverrideSelection(keys, values, owner.read_token)
+            changed = {
+                self._committed_key_states[key].drip
+                for key, old, new in zip(keys, self._committed_values, values)
+                if values_changed(old, new)
+            }
+            if changed:
+                completion.prepare_override_readers(self, changed)
         except BaseException as error:
             if owner is not None:
                 owner.fail(error)

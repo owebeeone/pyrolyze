@@ -162,7 +162,9 @@ class _SubscriptionBinding(SlotCallBinding):
         self,
         completion: _RenderCompletion,
     ) -> tuple[_SubscriptionBinding, bool] | None:
-        if self.resource.revision == self.revision:
+        if self.resource.revision == self.revision and (
+            not completion._override_reads or id(self) not in completion._override_reads
+        ):
             return None
         completion.require_resource_owner()
         revision = self.resource.revision
