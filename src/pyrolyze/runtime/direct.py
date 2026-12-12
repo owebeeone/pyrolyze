@@ -2302,9 +2302,10 @@ class DirectRenderContext:
                 # This is a final disjoint proposal, independent of the
                 # original failure. Preserve its own capacity diagnostic.
                 error.bind_host(accepted)
+                writers = error.reported_writers(group, disjoint) or group
                 problem = route_error(
-                    ", ".join(dict.fromkeys(fiber.meta.name for fiber in group)),
-                    [fiber.mount_selectors for fiber in group], error,
+                    ", ".join(dict.fromkeys(fiber.meta.name for fiber in writers)),
+                    [fiber.mount_selectors for fiber in writers], error,
                 )
                 problem.__cause__ = error
                 attempt.body_errors.append(problem)

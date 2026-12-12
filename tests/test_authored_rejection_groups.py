@@ -560,6 +560,21 @@ def test_transactional_capacity_with_persistent_conflict(
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case", ["route-label", "both-label"])
+@pytest.mark.parametrize("nested,central_first", [(False, True), (False, False), (True, False)])
+def test_transactional_status_conflict_survives_unrelated_retry(
+    reverse: bool, wrapper_index: int, case: str, nested: bool, central_first: bool,
+) -> None:
+    """Neither a central diagnostic nor a successful parent settles the two bar writers."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, replace_status=True, owner_status=True,
+        helper_effect=True, pass_visible=True, helper_replaces=True, persistent=True,
+        blocked_retry=True, central_first=central_first, recover_parent=not central_first,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
@@ -567,6 +582,7 @@ def _check_capacity_recovery(
     nested_wrapper: bool = False, withdraw_bar: bool = False,
     helper_effect: bool = False, pass_visible: bool = False, helper_replaces: bool = False,
     persistent: bool = False, blocked_retry: bool = False,
+    central_first: bool = False, recover_parent: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -642,8 +658,10 @@ def competitor(control):
                 Qt.CQLabel("competitor")
         else:
             Qt.CQLabel("competitor")
+    elif moved == 2 and {central_first!r}:
+        Qt.CQLabel("still competing")
     elif moved == 2 and {blocked_retry!r}:
-        with panel():
+        with {"menu" if recover_parent else "panel"}():
             with mount(mount_key("new-slot")):
                 Qt.CQLabel("blocked retry")
 
@@ -674,7 +692,7 @@ def owner(control):
     visible, update = use_state(True)
     control["gate"] = update
     if {pass_visible!r}:
-        helper(control, visible)
+        helper(control, {"True" if recover_parent else "visible"})
     if visible:
         if {owner_status and not pass_visible!r}:
             if {helper_effect!r}:
@@ -710,8 +728,10 @@ def app(control):
         control["tick"] = tick
         use_effect(lambda: control.setdefault("ticks", []).append(value), deps=(value,))
     with Qt.CQMainWindow():
+        if {central_first!r}:
+            plain(control)
         owner(control)
-        if not {nested!r}:
+        if not {nested or central_first!r}:
             plain(control)
         if {wrapper_index is not None and not nested_wrapper!r}:
             wrapper(control)
@@ -749,7 +769,7 @@ def app(control):
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
         assert len(errors) == {expected_errors}, errors
-        assert sum("central_widget" in e for e in errors) == {2 if route_failure else 3}, errors
+        assert sum("central_widget" in e for e in errors) == {2 if route_failure and not central_first else 3}, errors
         assert sum("other-slot" in e for e in errors) == {int(route_failure)}, errors
         assert sum("extra-slot" in e for e in errors) == {int(bool(extra))}, errors
     # Qt also defers disposal of an implicit empty status bar.
@@ -760,12 +780,16 @@ def app(control):
             if repair:
                 control["invalidate"](False)
                 drain()
-            assert window.centralWidget() is original and window.statusBar().objectName() == "original"
+            if {recover_parent!r}:
+                assert window.centralWidget().text() == "plain"
+            else:
+                assert window.centralWidget() is original
+            assert window.statusBar().objectName() == "original"
             assert control["wrapper"] == control["helper_ticks"] == [False], control
-            assert control["left"] == [False], control
+            assert control["left"] == {[False, True] if recover_parent else [False]!r}, control
             assert control["right"] == {[False, 2] if persistent and not blocked_retry else [False]!r}, control
             assert len(errors) == {expected_errors} and sum("status_bar" in e for e in errors) == 1, errors
-            assert sum("new-slot" in e for e in errors) == {int(blocked_retry)}, errors
+            assert sum("new-slot" in e for e in errors) == {int(blocked_retry and not central_first)}, errors
     elif {independent!r}:
         def check_independent():
             assert window.centralWidget() is original

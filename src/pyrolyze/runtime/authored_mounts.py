@@ -60,11 +60,21 @@ class RejectedNativeRoles:
 class NativeCapacityError(ValueError):
     """Retain all conflicting roles on the projected host until its owner is known."""
 
-    def __init__(self, error: ValueError, host: UIElement, roles: frozenset[AttachmentKey]) -> None:
-        super().__init__(str(error))
+    def __init__(
+        self, conflicts: dict[AttachmentKey, ValueError], host: UIElement, elements: tuple[UIElement, ...],
+    ) -> None:
+        self.reported_key = next(iter(conflicts))
+        super().__init__(str(conflicts[self.reported_key]))
         self.host = host
-        self.roles = roles
+        self.roles = frozenset(conflicts)
+        self.reported_elements = elements
         self.native_roles: RejectedNativeRoles | None = None
+
+    def reported_writers(
+        self, group: Iterable[_Participant], changes: dict[_Participant, frozenset[AttachmentKey]],
+    ) -> tuple[_Participant, ...]:
+        """Narrow diagnostic ownership without splitting the atomic placement group."""
+        return tuple(member for member in group if self.reported_key in changes[member])
 
     def bind_host(
         self, accepted: UIElement | None, *, read_host: Callable[[], UIElement | None] | None = None,
@@ -562,8 +572,9 @@ def validate_attachments(
                 conflicts = {}
             conflicts.setdefault(state.instance_key, error)
     if conflicts:
-        first = next(iter(conflicts.values()))
-        raise NativeCapacityError(first, element, frozenset(conflicts)) from first
+        key = next(iter(conflicts))
+        elements = tuple(item.value for item in states[key].objects)
+        raise NativeCapacityError(conflicts, element, elements) from conflicts[key]
     engine._validate_planned_host(spec, states)
     if nested:
         for attachment in attachments:

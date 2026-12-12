@@ -1319,6 +1319,8 @@ class _RenderCompletion:
         try:
             validate_attachments(engine, host)
         except NativeCapacityError as error:
+            if recovery.waiters:
+                recovery.capture_writers(error)
             raise route_error(", ".join(self._authored_mount_plans) or host.kind, (), error) from error
         except (TypeError, ValueError, RuntimeError) as error:
             raise _DependentPlacement from error

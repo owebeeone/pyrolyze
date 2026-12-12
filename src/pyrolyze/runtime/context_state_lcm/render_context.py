@@ -45,25 +45,83 @@ class _DependentPlacement(Exception):
 class _PlacementRecovery:
     rejection: RejectedNativeRoles | None
     allowed_roles: frozenset[AttachmentKey] = frozenset()
+    group: tuple[RenderContextStateMgr, ...] = ()
     waiters: dict[RenderContextStateMgr, int] = field(default_factory=dict, compare=False)
+    writers: set[RenderContextStateMgr] = field(default_factory=set, compare=False)
+
+    def capture_writers(self, error: NativeCapacityError) -> None:
+        """Disambiguate a probe that also ran waiters, before staged roots roll back."""
+        contested = {id(node) for node in error.reported_elements}
+        owners: dict[int, RenderContextStateMgr] = {}
+        for member in (*self.group, *self.waiters):
+            roots = list(member.ui_state)
+            while roots:
+                node = roots.pop()
+                if isinstance(node, MountDirective):
+                    roots.extend(node.children)
+                elif id(node) in contested:
+                    previous = owners.get(id(node))
+                    if previous is None or previous._is_ancestor_boundary_of(member):
+                        owners[id(node)] = member
+        if contested == owners.keys():
+            self.writers.update(owners.values())
 
 
 @dataclass(frozen=True, slots=True)
 class _PendingCapacityConflict:
-    """Diagnostic carried to a joint retry without retaining its staged UI."""
+    """One reported placement and its writers, independent of retry dependencies."""
 
-    participants: tuple[ref[RenderContextStateMgr], ...]
+    writers: frozenset[tuple[ref[RenderContextStateMgr], int]]
     host_slot: object
-    roles: frozenset[AttachmentKey]
-    message: str
+    key: AttachmentKey
+    message: str = field(compare=False)
 
-    def matches(self, error: Exception) -> bool:
-        cause = error.__cause__
-        return (
-            isinstance(cause, NativeCapacityError)
+    def reported_in(
+        self, admitted: dict[RenderContextStateMgr, int], errors: list[Exception],
+    ) -> bool:
+        return all(
+            (writer := weak()) is not None and admitted.get(writer) == revision
+            for weak, revision in self.writers
+        ) and any(
+            isinstance(cause := error.__cause__, NativeCapacityError)
             and cause.host.slot_id == self.host_slot
-            and self.roles.issubset(cause.roles)
+            and cause.reported_key == self.key
+            for error in errors
         )
+
+
+def _settle_capacity(
+    pending: list[_PendingCapacityConflict],
+    provisional: list[tuple[set[RenderContextStateMgr], AuthoredMountError]],
+    failed: dict[int, tuple[RenderContextStateMgr, int]],
+    retries: dict[int, RenderContextStateMgr],
+    failures: list[Exception],
+) -> list[_PendingCapacityConflict]:
+    """Resolve each dispute once using the admitted revisions, even if newer inputs arrived."""
+    outstanding: dict[_PendingCapacityConflict, AuthoredMountError | None] = {}
+    for issue in pending:
+        if all(
+            (writer := weak()) is not None and failed.get(id(writer)) == (writer, revision)
+            for weak, revision in issue.writers
+        ):
+            outstanding[issue] = None
+    for writers, error in provisional:
+        cause = error.__cause__
+        assert isinstance(cause, NativeCapacityError)
+        if not writers or any(id(writer) not in failed for writer in writers):
+            failures.append(error)
+            continue
+        revisions = frozenset((ref(writer), failed[id(writer)][1]) for writer in writers)
+        issue = _PendingCapacityConflict(revisions, cause.host.slot_id, cause.reported_key, str(error))
+        outstanding[issue] = error
+
+    deferred = []
+    for issue, original in outstanding.items():
+        if all(id(weak()) in retries for weak, _ in issue.writers):
+            deferred.append(issue)
+        else:
+            failures.append(original or AuthoredMountError(issue.message))
+    return deferred
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -439,6 +497,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                 scheduler.remove(pending)
                                 shared_host = shared_host or shares_host
                 admitted_children = [(child, child._requested_revision) for child in covered] if covered else ()
+                failure_start = len(failures)
                 previous = completion.last
                 body_failure = None
                 recovered: set[RenderContextStateMgr] = set()
@@ -539,7 +598,16 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
                     unresolved = []
                     independent = set(separate_hosts or ())
-                    for participant, attempted_revision in (*group, *admitted_children, *reconsidered.items()):
+                    admitted = (*group, *admitted_children, *reconsidered.items())
+                    if scheduler_root._pending_capacity:
+                        # Only this joint retry can discharge its outstanding errors.
+                        revisions = dict(admitted)
+                        reports = failures[failure_start:]
+                        scheduler_root._pending_capacity[:] = [
+                            issue for issue in scheduler_root._pending_capacity
+                            if not issue.reported_in(revisions, reports)
+                        ]
+                    for participant, attempted_revision in admitted:
                         if (
                             participant in recovered
                             or not participant._is_installed_boundary()
@@ -606,36 +674,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 ]
                 if any(member._requested_revision > attempted for member, attempted in outstanding):
                     retries.update((id(member), member) for member, _ in outstanding)
-            # A replacement tested against the retained parent's inputs
-            # may conflict only until the linked withdrawal is retried.
-            pending_conflicts = tuple(scheduler_root._pending_capacity)
-            scheduler_root._pending_capacity.clear()
-            for participants, conflict in provisional:
-                cause = conflict.__cause__
-                if isinstance(cause, NativeCapacityError) and all(
-                    id(member) in retries for member in participants
-                ):
-                    scheduler_root._pending_capacity.append(_PendingCapacityConflict(
-                        tuple(ref(member) for member in participants),
-                        cause.host.slot_id, cause.roles, str(conflict),
-                    ))
-                else:
-                    failures.append(conflict)
-            for diagnostic in pending_conflicts:
-                # Publication or retirement ends the original dispute. If all
-                # writers failed again, another route may have prevented the
-                # host from reaching capacity validation on this retry.
-                members = [weak() for weak in diagnostic.participants]
-                if not all(member is not None and id(member) in failed_revisions for member in members):
-                    continue
-                if any(diagnostic.matches(error) for error in failures) or any(
-                    diagnostic.matches(error) for _, error in provisional
-                ):
-                    continue
-                if all(id(member) in retries for member in members):
-                    scheduler_root._pending_capacity.append(diagnostic)
-                else:
-                    failures.append(AuthoredMountError(diagnostic.message))
+            if provisional or scheduler_root._pending_capacity:
+                scheduler_root._pending_capacity = _settle_capacity(
+                    scheduler_root._pending_capacity, provisional, failed_revisions, retries, failures,
+                )
             if failures:
                 def report_failures() -> None:
                     if len(failures) == 1:
@@ -822,12 +864,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         ):
                             # The child changed the slot, but only its parent
                             # can withdraw it. Restore that link for a joint retry.
-                            participants = set(attempted)
                             for key in cause.roles:
                                 for parent in shared_slots[key]:
                                     claims[parent] = claims.get(parent, frozenset()) | {key}
-                                    participants.add(parent)
-                            provisional.append((participants, error))
+                            writers = recovery.writers if recovery.waiters else set(
+                                cause.reported_writers(attempted, changes)
+                            )
+                            provisional.append((writers, error))
                         else:
                             failures.append(error)
                     else:
@@ -861,7 +904,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         # changes compete with blocked slots in the current attempt.
         for group in recovery_role_groups(changes, frozenset(blocked)):
             roles = frozenset(role for boundary in group for role in changes[boundary])
-            attempt(group, _PlacementRecovery(rejection.native_roles, roles))
+            attempt(group, _PlacementRecovery(rejection.native_roles, roles, group))
         return published, claims
 
     @staticmethod

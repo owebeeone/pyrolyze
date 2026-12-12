@@ -21,6 +21,18 @@ def test_rejected_authored_route_recovers_disjoint_native_role(
     mode: str, app_owned: bool, reverse: bool, competing: bool, competing_recovery: bool,
     central_conflict: bool,
 ) -> None:
+    _check_recovery(mode, app_owned, reverse, competing, competing_recovery, central_conflict)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_direct_capacity_diagnostic_names_only_writers_of_the_reported_slot(reverse: bool) -> None:
+    _check_recovery("direct", False, reverse, False, True, False, linked_action=True)
+
+
+def _check_recovery(
+    mode: str, app_owned: bool, reverse: bool, competing: bool, competing_recovery: bool,
+    central_conflict: bool, *, linked_action: bool = False,
+) -> None:
     panel_kind = "CQStatusBar" if central_conflict else "CQGroupBox"
     requested_kind = "CQLabel" if central_conflict else "CQStatusBar"
     child_kind = "CQLabel" if central_conflict else "CQVBoxLayout"
@@ -67,6 +79,8 @@ def conflicting_menu(control):
     control["conflict"] = show
     if visible:
         Qt.CQMenuBar(objectName="conflict", nativeMenuBar=False)
+        if {linked_action!r}:
+            Qt.CQAction("linked")
 
 @pyrolyze
 def added_action(control):
@@ -121,6 +135,10 @@ try:
         messages = [str(problem) for problem in error.exceptions]
         assert sum("no exposed mount matched" in message for message in messages) == 1, messages
         assert sum("'menu_bar' exceeds max_children=1" in message for message in messages) == 1, messages
+        if {linked_action!r}:
+            message, = (m for m in messages if "menu_bar" in m)
+            assert "conflicting_menu" in message and "sibling" in message, message
+            assert "added_action" not in message, message
     except ValueError as error:
         assert not {competing_recovery!r} and "no exposed mount matched" in str(error), error
     else:
@@ -143,7 +161,7 @@ try:
     elif {competing_recovery!r}:
         assert window.findChild(QMenuBar, "sibling") is None
         assert window.findChild(QMenuBar, "conflict") is None
-        assert "extra" in actions
+        assert ("extra" in actions) == {not linked_action!r}
         assert control["effects"] == [False], control["effects"]
     else:
         assert window.findChild(QMenuBar, "sibling") is not None
