@@ -639,10 +639,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         }
 
         def record(
-            error: AuthoredMountError, fallback: RenderContextStateMgr | None = None,
+            error: AuthoredMountError, discovery_owner: RenderContextStateMgr | None = None,
         ) -> None:
             nonlocal unknown_claim
-            problems = error.problems if isinstance(error, _ProjectionFailures) else [(fallback, error)]
+            problems = error.problems if isinstance(error, _ProjectionFailures) else [(discovery_owner, error)]
             for writer, problem in problems:
                 if problem.invocation not in reported and error is not rejection:
                     failures.append(problem)
@@ -657,12 +657,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 while writer is not None and writer not in owners:
                     slot = writer._owner_slot_state_mgr
                     writer = slot._render_context_state_mgr if slot is not None else None
-                if writer is None:
-                    # A waiter may have no queued ancestor. Its projections
-                    # still depend on the owner that released the slot.
-                    writer = fallback
                 if writer is not None:
                     claims[writer] = claims.get(writer, frozenset()) | roles
+                # An independently queued ancestor can own the projection,
+                # while the boundary that freed capacity owns the retry.
+                if discovery_owner is not None and discovery_owner is not writer:
+                    claims[discovery_owner] = claims.get(discovery_owner, frozenset()) | roles
 
         record(rejection)
 

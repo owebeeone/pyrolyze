@@ -441,6 +441,23 @@ def test_transactional_capacity_during_independent_recovery(
     reverse: bool, nested: bool, case: str,
 ) -> None:
     """A missing menu route must not strand a newly eligible central widget."""
+    _check_capacity_recovery(reverse, nested, case)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("case", ["route-status", "both-status", "route-label", "both-label"])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+def test_transactional_capacity_with_queued_wrapper(
+    reverse: bool, nested: bool, case: str, wrapper_index: int,
+) -> None:
+    """An independent wrapper update must not cause a second menu error."""
+    _check_capacity_recovery(reverse, nested, case, wrapper_index)
+
+
+def _check_capacity_recovery(
+    reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
+) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
     expected_errors = 5 if extra else 4 if competing else 2
@@ -497,6 +514,13 @@ def competitor(control):
             Qt.CQLabel("competitor")
 
 @pyrolyze
+def wrapper(control):
+    value, update = use_state(False)
+    control["wrap"] = update
+    use_effect(lambda: control.setdefault("wrapper", []).append(value), deps=(value,))
+    competitor(control)
+
+@pyrolyze
 def owner(control):
     visible, update = use_state(True)
     control["gate"] = update
@@ -529,7 +553,9 @@ def app(control):
         owner(control)
         if not {nested!r}:
             plain(control)
-        if {competing!r}:
+        if {wrapper_index is not None!r}:
+            wrapper(control)
+        elif {competing!r}:
             competitor(control)
         unrelated(control)
 """
@@ -546,10 +572,14 @@ def app(control):
     assert window.centralWidget() is original and control["left"] == [False]
     control["withdraw"] = {withdraw!r}
     updates = [(control["gate"], False), (control["invalidate"], True)]
+    if {wrapper_index is not None!r}:
+        updates.insert({wrapper_index!r}, (control["wrap"], True))
     for update, value in reversed(updates) if {reverse!r} else updates:
         update(value)
     drain()
     drain()
+    if {wrapper_index is not None!r}:
+        assert control["wrapper"] == [False, True], control
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
         assert len(errors) == {expected_errors}, errors
@@ -571,6 +601,8 @@ def app(control):
         assert len(errors) == {expected_errors} and control["left"] == [False, True], (errors, control)
         if {withdraw!r}:
             assert control["right"] == [False, 2], control
+        if {wrapper_index is not None!r}:
+            assert control["wrapper"] == [False, True], control
         if {ticker!r}:
             assert control["ticks"] == [True, False], control
 """)

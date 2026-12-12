@@ -1,0 +1,47 @@
+# Transactional recovery when a wrapper also updates
+
+**Draft for independent Code and State review, 12 December 2026.**
+The operator requested the shared fix from [Code P2-25](TransactionalCapacityRecovery-ReviewCode-4.md)
+and [State P2-43](TransactionalCapacityRecovery-ReviewState-4.md), regression
+tests, a local commit and another review cycle. The baseline is
+`a8cd26271dbe6defa6ac4d4382919390bb24f941`. Only Transactional recovery,
+its tests and developer records in Pyrolyze are in scope. Qt, Tk and Grip
+are integration references. The [previous checkpoint](TransactionalCapacityRecovery-ReviewCheckpoint.md)
+records the separate release findings and deferral. Direct Mode, the
+compiler, native policy, performance measurements and release approval
+remain outside this change.
+
+## Reproduction and correction
+
+A panel frees the central slot. Two children waiting for that slot become
+eligible, one withdraws, and several routes fail. The withdrawing child's
+wrapper also has a pending update. When the scheduler attributed all
+known roles to that wrapper alone, it lost the link to the panel. This
+made the retry include a separate invalid menu a second time.
+
+During placement discovery, retain each failing projection's known roles
+for both its nearest admitted writer and the owner whose attempt exposed
+the failure. Either may be absent, or both can be the same component.
+The scheduler can then use its existing groups to retry the withdrawal
+without repeating the unrelated error. Unknown constraints keep their
+existing conservative handling. The [recovery design](AuthoredContainerMountRecoveryDesign.md)
+requires distinct failures to remain visible and each failure to be
+reported once.
+
+## Closure checks
+
+| Finding | Check in the [Qt recovery fixture](../tests/test_authored_rejection_groups.py) |
+| --- | --- |
+| Code P2-25 | Queue the wrapper update between the panel and menu setters. Check one wrapper effect and one diagnostic per route. |
+| State P2-43 | Queue the wrapper after both setters and reverse the sequence too. Check both child effects and the surviving widget through menu repair. |
+
+The fixture covers nested and sibling ownership, both setter orders,
+two kinds of failing projection and an optional parent refresh. All 32
+new variants reported a sixth diagnostic on the baseline. Expect two
+initial capacity conflicts and one diagnostic for each of the three
+missing routes. Recheck the 40 existing controls with posted events
+and synchronous drains.
+
+All 72 cases passed after the change under both delivery methods.
+A separate probe with the wrapper changing from true to false also
+passed all 16 appended-setter variants under each method.
