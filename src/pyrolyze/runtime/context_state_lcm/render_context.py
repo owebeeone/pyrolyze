@@ -8,7 +8,7 @@ from typing import Any, Callable
 from .lifecycle_adapter import TransactionManager
 from pyrolyze.api import MountDirective, UIElement
 from pyrolyze.runtime.authored_mounts import (
-    AUTHORED_MOUNT_ENGINE, AttachmentKey, AuthoredMountError, RejectedNativeRoles,
+    AUTHORED_MOUNT_ENGINE, AttachmentKey, AuthoredMountError, NativeCapacityError, RejectedNativeRoles,
     _attachments_by_role, recovery_role_groups, seal_exposed_mounts,
 )
 from pyrolyze.runtime.render_state import hold_render_state
@@ -346,6 +346,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         rejected_calls: set[int] = set()
         retries: dict[int, Any] = {}
         rejected_groups: list[list[tuple[RenderContextStateMgr, int]]] = []
+        provisional: list[tuple[set[RenderContextStateMgr], AuthoredMountError]] = []
         reusable = True
         published = False
 
@@ -490,6 +491,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                         failures,
                                         rejected_calls,
                                         reconsidered,
+                                        provisional,
                                     )
                                     if body_failure is not None and rejection.native_roles is not None:
                                         claims[body_failure] = rejection.native_roles.roles
@@ -583,6 +585,11 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 ]
                 if any(member._requested_revision > attempted for member, attempted in outstanding):
                     retries.update((id(member), member) for member, _ in outstanding)
+            # A replacement tested against the retained parent's inputs
+            # may conflict only until the linked withdrawal is retried.
+            for participants, conflict in provisional:
+                if not all(id(member) in retries for member in participants):
+                    failures.append(conflict)
             if failures:
                 def report_failures() -> None:
                     if len(failures) == 1:
@@ -620,6 +627,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         failures: list[Exception],
         rejected_calls: set[int],
         reconsidered: dict[RenderContextStateMgr, int],
+        provisional: list[tuple[set[RenderContextStateMgr], AuthoredMountError]],
     ) -> tuple[set[RenderContextStateMgr], dict[RenderContextStateMgr, frozenset[AttachmentKey]]]:
         """Recover independent work and retain placement claims for successor scheduling."""
         completion = _require_completion(self._scheduler_root_state_mgr)
@@ -711,6 +719,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         retained.append((key, occupant, candidates.get(id(attachment.element), [])))
 
         record(rejection)
+        shared_slots: dict[AttachmentKey, set[RenderContextStateMgr]] = {}
 
         def attempt(
             group: tuple[RenderContextStateMgr, ...], recovery: _PlacementRecovery,
@@ -758,9 +767,23 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     return error.roles
                 if isinstance(error, AuthoredMountError):
                     if recovery.allowed_roles:
-                        # This is the final disjoint group, beyond the
-                        # provisional probes used to discover its writers.
-                        failures.append(error)
+                        cause = error.__cause__
+                        if (
+                            isinstance(cause, NativeCapacityError)
+                            and recovery.rejection is not None
+                            and cause.host.slot_id == recovery.rejection.host.slot_id
+                            and cause.roles and cause.roles.issubset(shared_slots)
+                        ):
+                            # The child changed the slot, but only its parent
+                            # can withdraw it. Restore that link for a joint retry.
+                            participants = set(attempted)
+                            for key in cause.roles:
+                                for parent in shared_slots[key]:
+                                    claims[parent] = claims.get(parent, frozenset()) | {key}
+                                    participants.add(parent)
+                            provisional.append((participants, error))
+                        else:
+                            failures.append(error)
                     else:
                         record(error, attempted[0])
                         retain_occupants(attempted[0], recovery)
@@ -784,6 +807,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 key in changes.get(child, ()) and occupant._is_ancestor_boundary_of(child)
                 for child in candidates
             ):
+                shared_slots.setdefault(key, set()).add(occupant)
                 continue
             blocked.add(key)
             claims[occupant] = claims.get(occupant, frozenset()) | {key}

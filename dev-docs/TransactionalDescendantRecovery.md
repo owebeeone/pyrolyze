@@ -61,3 +61,22 @@ The conditional helper, visibility argument and waiting-child variants
 all reported a sixth capacity error on `5d5aa98`. All 48 now pass along
 with the 24 original descendant cases. Each new case checks the child's
 effect once and the replacement bar through menu repair.
+
+## Competing replacements during a pending withdrawal
+
+The [second review](TransactionalDescendantRecovery-RemPlan-2.md) found a
+child that independently replaces its bar while a parent controls its
+visibility. Testing two replacements with the old visibility can report a
+capacity conflict which disappears when the parent withdraws its bar.
+
+Remember the retained parents for slots that a descendant also changes.
+When validation on that host fails for those slots, reconnect the
+parents to the competing writers for retry. Defer the provisional
+diagnostic until the scheduler knows which participants will retry.
+If the entire group retries, joint validation owns the diagnostic.
+Otherwise report the conflict. Other errors retain normal reporting.
+
+On `ee8cf88` all 16 visibility variants reported a sixth error. After
+correction all 16 report five errors and retain the intended replacement.
+A control without a successor still reports the real capacity error once
+and keeps the previously accepted bar and effects.

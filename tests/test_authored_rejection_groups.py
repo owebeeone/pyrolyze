@@ -523,16 +523,38 @@ def test_transactional_capacity_with_effect_only_descendant(
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case", ["route-label", "both-label"])
+def test_transactional_capacity_with_competing_descendant(
+    reverse: bool, nested: bool, wrapper_index: int, case: str,
+) -> None:
+    """Visibility from the parent resolves two otherwise competing replacements."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, replace_status=True, owner_status=True,
+        helper_effect=True, pass_visible=True, helper_replaces=True,
+    )
+
+
+def test_transactional_capacity_without_parent_retry() -> None:
+    _check_capacity_recovery(
+        False, False, "route-label", 1, replace_status=True, owner_status=True,
+        helper_effect=True, pass_visible=True, helper_replaces=True, independent=True,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
     prior_action: bool = False, owner_status: bool = False,
     nested_wrapper: bool = False, withdraw_bar: bool = False,
-    helper_effect: bool = False, pass_visible: bool = False,
+    helper_effect: bool = False, pass_visible: bool = False, helper_replaces: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
-    expected_errors = 5 if extra else 4 if competing else 2
+    unresolved = helper_replaces and independent
+    expected_errors = (5 if extra else 4 if competing else 2) + int(unresolved)
     withdraw = case not in ("plain", "collision")
     ticker = case in ("ticker", "both")
     route_failure = case in ("route", "both")
@@ -552,7 +574,10 @@ def helper(control, visible):
     control["helper"] = update
     use_effect(lambda: control.setdefault("helper_ticks", []).append(ticked), deps=(ticked,))
     if visible:
-        Qt.CQStatusBar(objectName="original")
+        if {helper_replaces!r} and ticked:
+            Qt.CQStatusBar(objectName="ticked")
+        else:
+            Qt.CQStatusBar(objectName="original")
 
 @pyrolyze
 def plain(control):
@@ -698,7 +723,7 @@ def app(control):
         update(value)
     drain()
     drain()
-    if {wrapper_index is not None!r}:
+    if {wrapper_index is not None and not unresolved!r}:
         assert control["wrapper"] == [False, True], control
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
@@ -709,7 +734,16 @@ def app(control):
     # Qt also defers disposal of an implicit empty status bar.
     from PySide6.QtCore import QCoreApplication, QEvent
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    if {independent!r}:
+    if {unresolved!r}:
+        for repair in (False, True):
+            if repair:
+                control["invalidate"](False)
+                drain()
+            assert window.centralWidget() is original and window.statusBar().objectName() == "original"
+            assert control["wrapper"] == control["helper_ticks"] == [False], control
+            assert control["left"] == control["right"] == [False], control
+            assert len(errors) == 6 and sum("status_bar" in e for e in errors) == 1, errors
+    elif {independent!r}:
         def check_independent():
             assert window.centralWidget() is original
             assert control["wrapper"] == [False, True] and control["left"] == control["right"] == [False], control
