@@ -26,11 +26,11 @@ with existing capacity checks and missing mount errors, in both setter orders.
   errors and the successor effect in the retry variant.
 * [State P2-33](TransactionalMountRecovery-ReviewState-3.md) concerns a
   parent retry traversing a child that already failed independently.
-  Transfer only outstanding failed descendant revisions outside the retry
-  group to the next drain. Recheck installation, dirt and revision there.
-  The ordinary argument comparison still admits a changed call. Release
-  the record on consumption or root retirement. A subsequent handoff
-  rechecks eligibility. Check the latest central widget, parent status,
+  Keep the rejected revision on the installed child while it remains
+  outstanding. Leave children explicitly scheduled for joint retry eligible.
+  The ordinary argument comparison still admits a changed call. Fresh
+  revisions and successful handling invalidate the marker. Retirement
+  detaches the old instance and its marker. Check the latest central widget, parent status,
   effects and one diagnostic for each failure after extra event drains.
   A blocked menu must stay absent until it receives fresh input.
 
@@ -42,6 +42,19 @@ the next drain. Both orders delivered the new action and its effect. Further pro
 changed the parent during reporting. A changed argument admitted the
 child with its new action. Retiring the call kept its effect at the
 initial value even after invoking the old setter. Both orders passed.
+
+## First review correction
+
+The [merged findings](TransactionalRetryHandoff-RemPlan.md) extend the
+original examples. A built-in method like `events.clear` can have a fresh
+identity on lookup. Compare the native method and receiver under the same
+handler slot. Test both action recovery and retry, including a rejected
+and a successful receiver change. The first patch transferred failed
+revisions only through the next drain. An independent later parent update
+must also leave the failed revision alone. The child now holds one revision
+number instead of a root keeping a collection of children. Both setter
+orders exercise the extra parent update after nested rejection and after
+the blocked menu. All eight new failures passed after correction.
 
 ## Separate observation
 

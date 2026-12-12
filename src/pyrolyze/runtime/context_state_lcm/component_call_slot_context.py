@@ -170,8 +170,10 @@ class ComponentCallSlotContextStateMgr(RerunnableSlotContextStateMgr):
             )
         elif (
             invocation_owner is not None
-            and invocation_owner.retain_call is not None
-            and invocation_owner.retain_call(id(self))
+            and (
+                self._child_context_state_mgr._has_unresolved_placement()
+                or (invocation_owner.retain_call is not None and invocation_owner.retain_call(id(self)))
+            )
         ):
             # Dirty expressions may have evaluated to the same inputs. Compare
             # the resolved call before acknowledging the queued child revision.

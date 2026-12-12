@@ -186,6 +186,7 @@ def app(control):
     "shared", "corrected", "child-only", "independent",
     "actions", "swap-action", "correct-action", "blocked-child", "retry-child",
     "equal-actions", "equal-child-only", "equal-retry-child", "parent-successor", "changed-input",
+    "builtin-actions", "builtin-retry-child",
     "event-actions", "event-retry-child", "bound-actions", "nested-corrected", "blocked-menu",
 ])
 def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
@@ -196,7 +197,8 @@ def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     parent_successor = case == "parent-successor"
     changed_input = case == "changed-input"
     bound = case == "bound-actions"
-    event = bound or case.startswith("event-")
+    builtin = case.startswith("builtin-")
+    event = builtin or bound or case.startswith("event-")
     nested = case == "nested-corrected"
     blocked_menu = case == "blocked-menu"
     if computed or event or nested:
@@ -211,6 +213,8 @@ def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     handler = ", on_click=click" if event else ""
     if bound:
         handler = ", on_click=(second if active >= 2 else first).click"
+    if builtin:
+        handler = ", on_click=(second if active >= 2 else first).clear"
     source = f"""
 from pyrolyze.api import PyrolyzeHandler, mount, mount_key, pyrolyze, use_effect, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -222,7 +226,7 @@ class Receiver:
     def click(self):
         self.calls += 1
 
-first, second = Receiver(), Receiver()
+first, second = { "([1], [1])" if builtin else "(Receiver(), Receiver())" }
 
 def click():
     pass
@@ -286,6 +290,10 @@ def parent(control):
     active, update = use_state(0)
     control["set_left"] = update
     use_effect(lambda: control["left"].append(active), deps=(active,))
+    if {nested or blocked_menu!r}:
+        ticker, tick = use_state(0)
+        control["tick"] = tick
+        use_effect(lambda: control.setdefault("ticks", []).append(ticker), deps=(ticker,))
     if {parent_successor!r} and active == 1:
         update(2)
     with panel(active):
@@ -324,24 +332,30 @@ def app(control):
         assert actions == ["action", "child action", "additional"], actions
         assert len(errors) == 1 and window.centralWidget() is original
         assert control["left"] == [0] and control["right"] == [0, 1], control
-        if {bound!r}:
+        if {bound or builtin!r}:
             first, second = control["receivers"]
-            window.actions()[1].trigger()
-            assert (first.calls, second.calls) == (1, 0)
+            def dispatch():
+                window.actions()[1].trigger()
+                if {builtin!r}:
+                    cleared = not first, not second
+                    first[:] = second[:] = [1]
+                    return cleared
+                delivered = bool(first.calls), bool(second.calls)
+                first.calls = second.calls = 0
+                return delivered
+            assert dispatch() == (True, False)
             # A rejected handler replacement cannot change the live action.
             control["invalidate"](False)
             drain()
             control["invalidate"](True)
             control["set_left"](2)
             drain()
-            window.actions()[1].trigger()
-            assert (first.calls, second.calls) == (2, 0)
+            assert dispatch() == (True, False)
             assert len(errors) == 2, errors
             control["invalidate"](False)
             control["set_left"](3)
             drain()
-            window.actions()[1].trigger()
-            assert (first.calls, second.calls) == (2, 1)
+            assert dispatch() == (False, True)
             assert len(errors) == 2, errors
     elif {case == "blocked-child"!r}:
         assert len(errors) == 1 and actions == ["extra", "action"], (errors, actions)
@@ -373,7 +387,14 @@ def app(control):
             assert window.centralWidget().text() == "latest"
             assert window.statusBar().objectName() == "parent"
             assert control["left"] == [0, 1] and control["right"] == [0, 2], control
+            if {blocked_menu or nested!r}:
+                control["tick"](1)
+                drain()
+                drain()
+                assert control["ticks"] == [0, 1] and len(errors) == 2, (control, errors)
+                assert not window.findChildren(QMenuBar)
             if {blocked_menu!r}:
+                assert control["effects"] == [0]
                 control["extra"](2)
                 drain()
                 assert control["effects"] == [0, 2] and len(window.findChildren(QMenuBar)) == 1

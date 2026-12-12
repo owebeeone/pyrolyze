@@ -97,6 +97,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._field_only_completion = None
         self._has_mount_advertisements = False
         self._owner_slot_state_mgr = owner_slot_state_mgr
+        # Scheduler metadata belongs to this installed call. It survives a
+        # failed attempt without retaining any other boundary or staged UI.
+        self._rejected_placement_revision: int | None = None
         self._mounted_callback: Callable[[], None] | None = None
         # Set by unmount() on a root; cleared by the next mount().
         self._unmounted = False
@@ -108,7 +111,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._render_thread_id: int | None = None
         if scheduler_root_state_mgr is None:
             self._scheduler_root_state_mgr = self
-            self._retry_rejections: dict[RenderContextStateMgr, int] = {}
             self._scheduler = scheduler if scheduler is not None else _InvalidationScheduler()
             self._app_context_store = app_context_store
             self._authored_app_context_lookup = authored_app_context_lookup
@@ -229,7 +231,6 @@ class RenderContextStateMgr(ContextBaseStateMgr):
     def _retire_unmounted(self) -> None:
         self._mounted_callback = None
         self._unmounted = True
-        self._retry_rejections.clear()
         scheduler = self._scheduler
         for boundary in (*scheduler.queue, *scheduler.deferred):
             scheduler.remove(boundary)
@@ -341,16 +342,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         scheduler_root._flush_running = True
         failures: list[Exception] = []
         failed_revisions: dict[int, tuple[Any, int]] = {}
-        # A posted retry may revisit a rejected sibling through the parent.
-        # Only carry the untouched revision through this handoff. A new
-        # request, replacement or successful render releases the old claim.
-        blocked = scheduler_root._retry_rejections
-        scheduler_root._retry_rejections = {}
-        rejected_calls = {
-            id(child._owner_slot_state_mgr) for child, revision in blocked.items()
-            if child._is_installed_boundary() and child._invoke_dirty
-            and child._requested_revision == revision
-        }
+        rejected_calls: set[int] = set()
         retries: dict[int, Any] = {}
         rejected_groups: list[list[tuple[RenderContextStateMgr, int]]] = []
         reusable = True
@@ -527,7 +519,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             unresolved.append((participant, attempted_revision))
                             if participant._owner_slot_state_mgr is not None:
                                 rejected_calls.add(id(participant._owner_slot_state_mgr))
-                                blocked[participant] = attempted_revision
+                                participant._rejected_placement_revision = attempted_revision
                     if unresolved:
                         # A shared host admitted these proposals, but a newer
                         # input should revive only its placement dependencies.
@@ -577,14 +569,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         finally:
             for boundary in retries.values():
                 if boundary._is_installed_boundary() and boundary._invoke_dirty:
+                    # All participants in a jointly retried exchange must
+                    # rerun, even those whose own revision did not change.
+                    boundary._rejected_placement_revision = None
                     scheduler.request(boundary)
-                    for child, revision in blocked.items():
-                        if (
-                            id(child) not in retries and child._is_installed_boundary()
-                            and child._invoke_dirty and child._requested_revision == revision
-                            and boundary._is_ancestor_boundary_of(child)
-                        ):
-                            scheduler_root._retry_rejections[child] = revision
             scheduler_root._flush_running = False
             if reusable and completion._quarantine_cause is None:
                 scheduler_root._post_flush_if_needed(was_pending=False)
@@ -821,6 +809,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         self._flush_posted = False
         self._drain_pending_invalidations(posted=True)
 
+
+    def _has_unresolved_placement(self) -> bool:
+        rejected = self._rejected_placement_revision
+        return (
+            rejected is not None and rejected == self._requested_revision
+            and self.current._handled_revision < rejected
+        )
 
     def _is_installed_boundary(self) -> bool:
         """Whether this render is still mounted where its owner slot installed it.

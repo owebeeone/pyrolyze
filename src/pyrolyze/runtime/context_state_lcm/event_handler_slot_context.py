@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import BuiltinMethodType, MethodWrapperType
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
@@ -120,6 +121,14 @@ class EventHandlerDispatch:
         if accepted is binding.callback:
             return True
         # Attribute lookup can produce a fresh bound method on every call.
+        if isinstance(accepted, (BuiltinMethodType, MethodWrapperType)):
+            # These have no __func__. Restrict equality to native method
+            # objects so user-defined callable equality cannot alias handlers.
+            return (
+                type(accepted) is type(binding.callback)
+                and accepted.__self__ is binding.callback.__self__
+                and accepted == binding.callback
+            )
         key = handler.current._callback_key
         return key is not accepted and key == _callback_key(binding.callback)
 
