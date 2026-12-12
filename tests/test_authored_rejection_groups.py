@@ -506,11 +506,29 @@ def test_transactional_capacity_with_independent_descendant(
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapper_index", [1, 2])
+@pytest.mark.parametrize("case", ["route-label", "both-label"])
+@pytest.mark.parametrize("owner, pass_visible", [
+    (True, False), (True, True), (False, False),
+], ids=["conditional", "argument", "waiter"])
+def test_transactional_capacity_with_effect_only_descendant(
+    reverse: bool, nested: bool, wrapper_index: int, case: str, owner: bool, pass_visible: bool,
+) -> None:
+    """The parent still controls the slot when the child only updates an effect."""
+    _check_capacity_recovery(
+        reverse, nested, case, wrapper_index, replace_status=True,
+        owner_status=owner, helper_effect=True, pass_visible=pass_visible,
+    )
+
+
 def _check_capacity_recovery(
     reverse: bool, nested: bool, case: str, wrapper_index: int | None = None,
     replace_status: bool = False, *, independent: bool = False, add_action: bool = False,
     prior_action: bool = False, owner_status: bool = False,
     nested_wrapper: bool = False, withdraw_bar: bool = False,
+    helper_effect: bool = False, pass_visible: bool = False,
 ) -> None:
     case, _, extra = case.partition("-")
     competing = case != "plain"
@@ -529,6 +547,14 @@ def panel():
         Qt.CQAction("panel action")
 
 @pyrolyze
+def helper(control, visible):
+    ticked, update = use_state(False)
+    control["helper"] = update
+    use_effect(lambda: control.setdefault("helper_ticks", []).append(ticked), deps=(ticked,))
+    if visible:
+        Qt.CQStatusBar(objectName="original")
+
+@pyrolyze
 def plain(control):
     moved, update = use_state(False)
     control["move"] = update
@@ -536,7 +562,10 @@ def plain(control):
     if moved:
         Qt.CQLabel("plain")
     elif {not owner_status and (not independent or add_action)!r}:
-        Qt.CQStatusBar(objectName="original")
+        if {helper_effect!r}:
+            helper(control, True)
+        else:
+            Qt.CQStatusBar(objectName="original")
         if {prior_action!r}:
             Qt.CQAction("prior")
 
@@ -598,9 +627,14 @@ def status_child(control):
 def owner(control):
     visible, update = use_state(True)
     control["gate"] = update
+    if {pass_visible!r}:
+        helper(control, visible)
     if visible:
-        if {owner_status!r}:
-            Qt.CQStatusBar(objectName="original")
+        if {owner_status and not pass_visible!r}:
+            if {helper_effect!r}:
+                helper(control, True)
+            else:
+                Qt.CQStatusBar(objectName="original")
         with panel():
             pass
     if {nested!r}:
@@ -658,6 +692,8 @@ def app(control):
         updates.insert({wrapper_index!r}, (control["wrap"], True))
     if {withdraw_bar!r}:
         updates.insert(1, (control["hide"], False))
+    if {helper_effect!r}:
+        updates.insert(1, (control["helper"], True))
     for update, value in reversed(updates) if {reverse!r} else updates:
         update(value)
     drain()
@@ -716,6 +752,8 @@ def app(control):
             assert control["right"] == [False, 2], control
         if {wrapper_index is not None!r}:
             assert control["wrapper"] == [False, True], control
+        if {helper_effect!r}:
+            assert control["helper_ticks"] == [False, True], control
         if {ticker!r}:
             assert control["ticks"] == [True, False], control
 """)

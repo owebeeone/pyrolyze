@@ -46,3 +46,18 @@ passed after the correction. All 169 focused recovery cases passed
 under both delivery methods. A separate probe repeated the 24 new
 cases with an intermediate component and passed. The full offscreen
 run passed 2,810 tests with eight skips and one expected failure.
+
+## Correction after independent review
+
+The [first review](TransactionalDescendantRecovery-RemPlan.md) showed
+that the deepest queued component may update an effect while only the
+parent can remove the bar. Record the committed roots of the component
+that failed and its waiters, together with other queued components
+containing the same roots. After every discovery probe, a descendant
+takes control only if its own proposal actually changes that slot.
+An effect update alone leaves rollback occupancy with the parent.
+
+The conditional helper, visibility argument and waiting-child variants
+all reported a sixth capacity error on `5d5aa98`. All 48 now pass along
+with the 24 original descendant cases. Each new case checks the child's
+effect once and the replacement bar through menu repair.

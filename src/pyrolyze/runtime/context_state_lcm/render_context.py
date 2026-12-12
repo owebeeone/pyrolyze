@@ -664,6 +664,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 if discovery_owner is not None and discovery_owner is not writer:
                     claims[discovery_owner] = claims.get(discovery_owner, frozenset()) | roles
 
+        retained: list[tuple[AttachmentKey, RenderContextStateMgr, list[RenderContextStateMgr]]] = []
+
         def retain_occupants(
             discovery_owner: RenderContextStateMgr, recovery: _PlacementRecovery,
         ) -> None:
@@ -673,23 +675,24 @@ class RenderContextStateMgr(ContextBaseStateMgr):
             if not recovery.waiters or recovery.rejection is None:
                 return
             # A parent's committed output includes its descendants' roots.
-            # Attribute each shared root to the deepest admitted boundary,
-            # independent of the order in which the updates were queued.
-            writers: dict[int, RenderContextStateMgr] = {}
-            for participant in owners.union(recovery.waiters):
+            # Keep the rollback owner and the other candidates separately
+            # until every probe has identified its actual placement changes.
+            occupants: dict[int, RenderContextStateMgr] = {}
+            candidates: dict[int, list[RenderContextStateMgr]] = {}
+            failed = {discovery_owner, *recovery.waiters}
+            for participant in owners | failed:
                 pending = list(participant.committed_ui())
                 while pending:
                     node = pending.pop()
                     if isinstance(node, MountDirective):
                         pending.extend(node.children)
                     elif isinstance(node, UIElement):
-                        previous = writers.get(id(node))
+                        if participant not in failed:
+                            candidates.setdefault(id(node), []).append(participant)
+                            continue
+                        previous = occupants.get(id(node))
                         if previous is None or previous._is_ancestor_boundary_of(participant):
-                            writers[id(node)] = participant
-            occupants = {
-                key: writer for key, writer in writers.items()
-                if writer is discovery_owner or writer in recovery.waiters
-            }
+                            occupants[id(node)] = participant
             if not occupants:
                 return
             engine = self.get_app_context(AUTHORED_MOUNT_ENGINE)
@@ -705,8 +708,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 for attachment in attachments:
                     occupant = occupants.get(id(attachment.element))
                     if occupant is not None:
-                        blocked.add(key)
-                        claims[occupant] = claims.get(occupant, frozenset()) | {key}
+                        retained.append((key, occupant, candidates.get(id(attachment.element), [])))
 
         record(rejection)
 
@@ -775,6 +777,16 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 claims[boundary] = claims.get(boundary, frozenset()) | roles
         if unknown_claim:
             return published, {}
+        for key, occupant, candidates in retained:
+            # An effect or a move in another slot leaves this slot under
+            # the failed parent's control.
+            if any(
+                key in changes.get(child, ()) and occupant._is_ancestor_boundary_of(child)
+                for child in candidates
+            ):
+                continue
+            blocked.add(key)
+            claims[occupant] = claims.get(occupant, frozenset()) | {key}
         # Retry links include inherited claims. Only actual placement
         # changes compete with blocked slots in the current attempt.
         for group in recovery_role_groups(changes, frozenset(blocked)):
