@@ -302,9 +302,22 @@ def test_provider_driven_adjacent_output(mode: str, reverse: bool, after: bool, 
     _check_adjacent(mode, reverse, True, False, compete, after=after, retained=True, provider=True)
 
 
+@pytest.mark.parametrize(("mode", "fallback"), [("direct", False), ("transactional", False), ("transactional", True)])
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("compete", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_retained_wrapper_forwards_provider_placement(
+    mode: str, fallback: bool, after: bool, compete: bool, reverse: bool,
+) -> None:
+    _check_adjacent(
+        mode, reverse, True, False, compete, after=after, retained=True, provider=True,
+        wrapped=True, fallback=fallback,
+    )
+
+
 def _check_adjacent(
     mode: str, reverse: bool, app_owned: bool, central: bool, compete: bool, *, after: bool | None = None,
-    retained: bool = False, provider: bool = False,
+    retained: bool = False, provider: bool = False, wrapped: bool = False, fallback: bool = False,
 ) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
@@ -392,6 +405,13 @@ from pyrolyze.runtime import AppContextKey
             "    active = use_app_context(FLAG)",
             "    active = use_app_context(FLAG)\n    use_effect(lambda: control['left'].append(active), deps=(active,))",
         )
+        if wrapped:
+            call = "    adjacent(control)"
+            if fallback:
+                call = "    with app_context_override[FLAG](None):\n        adjacent(control)"
+            source = source.replace("            adjacent(control)", "            intermediate(control)").replace(
+                "@pyrolyze\ndef app", f"@pyrolyze\ndef intermediate(control):\n{call}\n\n@pyrolyze\ndef app",
+            )
     recovery = """
     assert control["left"] == [0], control
     control["set_right"](0)
@@ -413,15 +433,20 @@ from pyrolyze.runtime import AppContextKey
 @pytest.mark.parametrize("mode", ["direct", "transactional"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("row", [1, 3])
-@pytest.mark.parametrize("adjacent_first", [None, False, True])
+@pytest.mark.parametrize(("adjacent_first", "wrapped"), [
+    (None, False), (False, False), (True, False), (False, True), (True, True),
+])
 def test_retained_invocation_uses_proposed_grid_selector(
-    mode: str, reverse: bool, row: int, adjacent_first: bool | None,
+    mode: str, reverse: bool, row: int, adjacent_first: bool | None, wrapped: bool,
 ) -> None:
     from tests.test_authored_mount_revisions import _run_posted
 
     adjacent = """    with mount(Qt.mounts.widget(row=move, column=0, rowSpan=1, columnSpan=1)):
         Qt.CQLabel("moving")
 """
+    if wrapped:
+        from textwrap import indent
+        adjacent = "    with app_context_override[KEY](1):\n" + indent(adjacent, "    ")
     source = f"""
 from pyrolyze.api import pyrolyze, mount, mount_key, use_state, use_effect
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -457,6 +482,11 @@ def app(control):
                 left(control)
                 right(control)
 """
+    if wrapped:
+        source = """
+from pyrolyze.api import app_context_override
+from pyrolyze.runtime import AppContextKey
+""" + source.replace("@pyrolyze", 'KEY = AppContextKey(debug_name="constant", factory=lambda _host: 0)\n\n@pyrolyze', 1)
     _run_posted(mode, reverse, source, f"""
     grid = window.centralWidget().layout()
     box = grid.itemAtPosition(0, 0).widget()
@@ -465,4 +495,43 @@ def app(control):
     assert grid.itemAtPosition(0, 0).widget() is box
     assert (grid.itemAtPosition({row}, 0) is None) == {row == 1!r}, control
     assert control["right"] == {[0] if row == 1 else [0, 1]!r}, control
+""")
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_transactional_retire_queued_reader_with_override_change(reverse: bool) -> None:
+    from tests.test_authored_mount_revisions import _run_posted
+
+    source = """
+from pyrolyze.api import app_context_override, pyrolyze, use_app_context, use_state, use_effect
+from pyrolyze.runtime import AppContextKey
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+KEY = AppContextKey(debug_name="flag", factory=lambda _host: 0)
+
+@pyrolyze
+def reader(control):
+    value, refresh = use_state(0)
+    control["set_right"] = refresh
+    active = use_app_context(KEY)
+    use_effect(lambda: control["right"].append(value), deps=(value,))
+    Qt.CQLabel("reader")
+
+@pyrolyze
+def app(control):
+    show, update = use_state(0)
+    control["set_left"] = update
+    with Qt.CQMainWindow():
+        with app_context_override[KEY](show):
+            if show != 2:
+                reader(control)
+"""
+    _run_posted("transactional", reverse, source, """
+    assert window.centralWidget().text() == "reader"
+    request(2)
+    drain()
+    assert errors == [], errors
+    assert window.centralWidget() is None and control["right"] == [0], control
+    control["set_left"](3)
+    drain()
+    assert not errors and window.centralWidget().text() == "reader"
+    assert control["right"] == [0, 0], control
 """)

@@ -3001,12 +3001,21 @@ class DirectRenderContext:
             raise route_error(names or fiber.meta.name, requests, error) from error
 
     @staticmethod
+    def _reads_changed_provider(old: _ChildFiber, providers: set[_ContextProvider]) -> bool:
+        if isinstance(old, _ComponentFiber) and old.subscribed_providers & providers:
+            return True
+        return isinstance(old, (_ComponentFiber, _GroupFiber)) and any(
+            DirectRenderContext._reads_changed_provider(child, providers) for child in old.child_fibers
+        )
+
+    @staticmethod
     def _owner_changed_call(
         old: _ChildFiber | None, item: _EmitItem, providers: set[_ContextProvider],
     ) -> bool:
         """Separate new owner inputs from an independently scheduled child."""
-        if isinstance(item, _RetainEmit) and isinstance(old, _ComponentFiber):
-            return bool(old.subscribed_providers & providers)
+        if providers and old is not None and isinstance(item, (_RetainEmit, _ComponentEmit)):
+            if DirectRenderContext._reads_changed_provider(old, providers):
+                return True
         if isinstance(item, _GroupEmit) and isinstance(old, _GroupFiber):
             return old.mount_selectors != item.mount_selectors or any(
                 DirectRenderContext._owner_changed_call(
@@ -3019,7 +3028,6 @@ class DirectRenderContext:
             not isinstance(old, _ComponentFiber) or not _compatible_fiber(old, item)
             or not values_equal(old.args, item.args) or not values_equal(old.kwargs, item.kwargs)
             or old.mount_selectors != item.mount_selectors
-            or bool(old.subscribed_providers & providers)
             or (item.slot_children is not None and not values_equal(old.body_children, item.slot_children))
         )
 

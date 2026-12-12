@@ -82,7 +82,10 @@ class StateMgrBase:
     # Notifications survive rollback; only their successful consumption and
     # local visitation participate in the shared render transaction.
     _requested_revision: int = field(init=False, default_factory=_initial_revision)
-    _handled_revision: int | None = managed(init=False, default=0, tx_key=PASS_TX_KEY)
+    # A provider read belongs only to the enclosing attempt. It must not
+    # advance or erase a queued revision, even if this slot retires.
+    _candidate_read: bool = field(init=False, default=False)
+    _handled_revision: int = managed(init=False, default=0, tx_key=PASS_TX_KEY)
     _pass_requested_revision: int = local_store(default_factory=_initial_revision)
     _pass_seen_in_pass: bool = managed(
         init=False, default_factory=_copy_seen_in_pass, tx_key=PASS_TX_KEY
@@ -95,14 +98,9 @@ class StateMgrBase:
             completion.require_resource_owner()
             self._pass_requested_revision = self._requested_revision
 
-    def _require_candidate_read(self) -> None:
-        # A transaction-local invalidation rolls back with the proposed value.
-        # A normal pass records its captured revision on successful consumption.
-        self._handled_revision = None
-
     @property
     def _invoke_dirty(self) -> bool:
-        return self._requested_revision != self._handled_revision
+        return self._requested_revision != self._handled_revision or self._candidate_read
 
     @_invoke_dirty.setter
     def _invoke_dirty(self, value: bool) -> None:
@@ -116,6 +114,8 @@ class StateMgrBase:
         else:
             completion.require_resource_owner()
             self._handled_revision = self._pass_requested_revision
+            if self._candidate_read:
+                self._candidate_read = False
 
     @property
     def _seen_in_pass(self) -> bool:

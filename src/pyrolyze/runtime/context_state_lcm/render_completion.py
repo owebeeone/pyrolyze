@@ -319,6 +319,7 @@ class _RenderCompletion:
     _capacity_waiters: dict[RenderContextStateMgr, frozenset[AttachmentKey]] = field(
         default_factory=dict, init=False
     )
+    _override_paths: list[StateMgrBase] = field(default_factory=list, init=False)
     _override_reads: set[int] = field(default_factory=set, init=False)
     _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
     authored_hosts: dict[int, ContextBaseStateMgr | None] = field(default_factory=dict, init=False)
@@ -1156,13 +1157,16 @@ class _RenderCompletion:
         if not self.root.has_app_context(AUTHORED_MOUNT_ENGINE):
             return
         for state, binding in self._subscriptions((scope,)):
-            if not isinstance(binding.ref.get, _OverrideRead) or binding.ref.get.source not in changed:
+            if not isinstance(binding.ref.get, _OverrideRead) or not binding.ref.get.source.depends_on(changed):
                 continue
             self._override_reads.add(id(binding))
             # Revisit the path through otherwise skippable calls. This is
             # candidate work, never a published notification or retry request.
             while state is not None and state is not scope:
-                state._require_candidate_read()
+                if state._candidate_read:
+                    break
+                self._override_paths.append(state)
+                state._candidate_read = True
                 state = state._parent_state_mgr or getattr(state, "_owner_slot_state_mgr", None)
 
     def existing_render_inputs(
@@ -1311,6 +1315,9 @@ class _RenderCompletion:
             if preparation_error is not None:
                 raise preparation_error
         finally:
+            for state in self._override_paths:
+                state._candidate_read = False
+            self._override_paths.clear()
             self._override_reads.clear()
             self._authored_projections.clear()
             if self._capacity_waiters and owner.published:

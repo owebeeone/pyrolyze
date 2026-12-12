@@ -230,19 +230,14 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
     adjacent = []
     before = None
     selectors = None
-    while state is not None and state is not host:
-        if selectors is None and isinstance(state, DirectiveSlotContextStateMgr):
-            selectors = state.pending_selectors()
-        parent = getattr(state, "_parent_state_mgr", None)
-        if parent is None:
-            state = getattr(state, "_owner_slot_state_mgr", None)
-            continue
+
+    def collect_adjacent(parent: ContextBaseStateMgr, excluded: Any) -> None:
         current = parent.current
         for slot, child in current.children_state.items():
             if slot not in parent.children_state and isinstance(child, ContextBaseStateMgr):
                 displaced.extend(roots(child.current.ui_state))
         for slot, child in parent.children_state.items():
-            if child is state or not isinstance(child, ContextBaseStateMgr):
+            if child is excluded or not isinstance(child, ContextBaseStateMgr):
                 continue
             previous = current.children_state.get(slot)
             if previous is child:
@@ -253,7 +248,12 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
                 if isinstance(child, DirectiveSlotContextStateMgr):
                     changed = child.pending_selectors() != child._committed_selectors
                 elif isinstance(child, AppContextOverrideSlotContextStateMgr):
-                    changed = not values_equal(child._committed_values, child._override.values)
+                    if values_equal(child._committed_values, child._override.values):
+                        # A stable lexical scope can still contain a moved
+                        # directive. Keep independently scheduled calls separate.
+                        collect_adjacent(child, None)
+                        continue
+                    changed = True
                 elif isinstance(child, ComponentCallSlotContextStateMgr):
                     changed = any(
                         not values_equal(getattr(child.current, name), getattr(child, name))
@@ -265,6 +265,16 @@ def _placement_site(state: Any, host: ContainerSlotContextStateMgr) -> Placement
                     continue
                 displaced.extend(roots(child.current.ui_state))
             adjacent.extend(node for node in child.ui_state if isinstance(node, (UIElement, MountDirective)))
+
+    while state is not None and state is not host:
+        if selectors is None and isinstance(state, DirectiveSlotContextStateMgr):
+            selectors = state.pending_selectors()
+        parent = getattr(state, "_parent_state_mgr", None)
+        if parent is None:
+            state = getattr(state, "_owner_slot_state_mgr", None)
+            continue
+        current = parent.current
+        collect_adjacent(parent, state)
         old_slots = {
             entry.element.slot_id for entry in current.own_ui_entries_state if isinstance(entry.element, UIElement)
         }

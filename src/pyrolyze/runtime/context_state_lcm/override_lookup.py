@@ -77,6 +77,17 @@ class _OverrideDrip(Drip[object]):
         self._publication: tuple[object, ...] | None = None
         self._published_provenance: tuple[object, ...] | None = None
 
+    def depends_on(self, changed: set[object]) -> bool:
+        source = self
+        while isinstance(source, _OverrideDrip):
+            if source in changed:
+                return True
+            state = source._state_ref()
+            if state is None:
+                break
+            source = state._committed_key_states[source._key].parent_drip
+        return False
+
     def get(self) -> Any:
         return self.read()[0]
 
