@@ -59,3 +59,17 @@ pass with posted events and in the synchronous probe. In the new cases
 the remaining child moves to central, the competitor skips the failed
 phase and all four diagnostics are distinct by attempt. Menu repair and
 extra drains produce no repeated effects.
+
+## Second correction
+
+The [second review](TransactionalCapacityRecovery-RemPlan-2.md) found
+two ways to lose the grouping. During discovery a failing route can
+provide attachment roles before the ordinary comparison does. Preserve
+those known roles for the waiting children. When a pending ancestor
+covers a newer revision belonging to a rejected group, defer that
+ancestor and its covered work until the scheduler transfers the group's
+dependencies. Check both the next boundary and pending peers.
+
+The two new cases and their combination failed in all twelve variants
+on `cee2034`. All 24 recovery cases passed with posted and synchronous
+updates after correction.

@@ -433,11 +433,15 @@ def app(control):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("competing, withdraw", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("case", ["plain", "collision", "withdraw", "ticker", "route", "both"])
 def test_transactional_capacity_during_independent_recovery(
-    reverse: bool, nested: bool, competing: bool, withdraw: bool,
+    reverse: bool, nested: bool, case: str,
 ) -> None:
     """A missing menu route must not strand a newly eligible central widget."""
+    competing = case != "plain"
+    withdraw = case not in ("plain", "collision")
+    ticker = case in ("ticker", "both")
+    route_failure = case in ("route", "both")
     source = f"""
 from pyrolyze.api import mount, mount_key, pyrolyze, use_effect, use_state
 from pyrolyze_qt6 import PySide6UiLibrary as Qt
@@ -465,7 +469,16 @@ def competitor(control):
     if moved == 1:
         if control.pop("withdraw", False):
             update(2)
-        Qt.CQLabel("competitor")
+            if {ticker!r}:
+                control["tick"](False)
+            if {route_failure!r}:
+                with panel():
+                    with mount(mount_key("other-slot")):
+                        Qt.CQLabel("nested")
+            else:
+                Qt.CQLabel("competitor")
+        else:
+            Qt.CQLabel("competitor")
 
 @pyrolyze
 def owner(control):
@@ -492,6 +505,10 @@ def unrelated(control):
 
 @pyrolyze
 def app(control):
+    if {ticker!r}:
+        value, tick = use_state(True)
+        control["tick"] = tick
+        use_effect(lambda: control.setdefault("ticks", []).append(value), deps=(value,))
     with Qt.CQMainWindow():
         owner(control)
         if not {nested!r}:
@@ -519,7 +536,9 @@ def app(control):
     drain()
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
-        assert len(errors) == 4 and sum("central_widget" in e for e in errors) == 3, errors
+        assert len(errors) == 4, errors
+        assert sum("central_widget" in e for e in errors) == {2 if route_failure else 3}, errors
+        assert sum("other-slot" in e for e in errors) == {int(route_failure)}, errors
     if {competing and not withdraw!r}:
         assert window.centralWidget() is original and window.statusBar() is status
         assert control["left"] == control["right"] == [False], control
@@ -535,4 +554,6 @@ def app(control):
         assert len(errors) == {4 if withdraw else 2} and control["left"] == [False, True], (errors, control)
         if {withdraw!r}:
             assert control["right"] == [False, 2], control
+        if {ticker!r}:
+            assert control["ticks"] == [True, False], control
 """)

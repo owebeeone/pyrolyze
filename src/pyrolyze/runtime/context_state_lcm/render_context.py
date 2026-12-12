@@ -348,6 +348,16 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         rejected_groups: list[list[tuple[RenderContextStateMgr, int]]] = []
         reusable = True
         published = False
+
+        def covers_successor(ancestor: RenderContextStateMgr) -> bool:
+            return any(
+                member._requested_revision > attempted
+                and member.current._handled_revision < attempted
+                and member._is_installed_boundary()
+                and ancestor._is_ancestor_boundary_of(member)
+                for rejected in rejected_groups for member, attempted in rejected
+            )
+
         try:
             while True:
                 boundary = scheduler.pop_next()
@@ -357,6 +367,12 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 revision = boundary._requested_revision
                 identity = id(boundary)
                 failed = failed_revisions.get(identity)
+                if rejected_groups and covers_successor(boundary):
+                    # The ancestor and all its covered requests belong in
+                    # the next flush, after the failed moves are linked.
+                    retries[identity] = boundary
+                    retries.update((id(child), child) for child in covered)
+                    continue
                 if failed is not None or not boundary._is_installed_boundary():
                     if failed is not None and revision != failed[1]:
                         retries[identity] = boundary
@@ -390,6 +406,8 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     if scopes or can_share_host:
                         for pending in scheduler.queue:
                             if id(pending) in failed_revisions or not pending._is_installed_boundary():
+                                continue
+                            if rejected_groups and covers_successor(pending):
                                 continue
                             pending_scopes, pending_host = pending._authored_mount_scopes()
                             shares_host = can_share_host and host is pending_host
@@ -675,7 +693,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     # Discovery can admit a waiter absent from the queue.
                     # Keep its original revision and the group's roles through
                     # rollback, until the input hold has released successors.
-                    roles = error.roles if isinstance(error, _DependentPlacement) else recovery.allowed_roles
+                    roles = recovery.allowed_roles
+                    if isinstance(error, _DependentPlacement):
+                        roles = error.roles
+                    elif not roles and isinstance(error, AuthoredMountError) and error.native_roles:
+                        # Discovery can fail inside the waiter before the
+                        # host diff yields a group. Keep the known route.
+                        roles = error.native_roles.roles
                     for child, revision in recovery.waiters.items():
                         if child not in owners:
                             reconsidered.setdefault(child, revision)
