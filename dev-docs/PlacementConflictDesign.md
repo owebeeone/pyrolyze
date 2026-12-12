@@ -34,6 +34,26 @@ diagnostic counts. This does not freeze mid-render state or reorder events.
    a pending conflict in that joint retry. A concurrent center failure
    containing status in its protected set cannot do so.
 
+### When discovery wakes another component
+
+A single probe can include several writers. Use its aggregate diff for
+grouping. For diagnostic ownership, identify the contributions to the
+reported key on the projected host before rollback. When a waiter ran,
+associate each contested attachment with the boundary that emitted it,
+using the staged output roots and the existing admitted waiter records.
+Prefer the innermost independently admitted contributor when roots overlap.
+Exclude a releaser that contributed only to a different key. Preserve
+the waiter’s own admitted revision. If projection obscures that mapping,
+report the confirmed error immediately rather than giving a guessed owner
+the power to clear it. Limit this inspection to disputed groups with
+waiters. Do not evaluate any component again to attribute a failure.
+
+If A frees menu, B wakes and adds menu and status, and C replaces status,
+the status writers are B and C. A still participates in the retry. With
+a missing route blocking validation, superseding A leaves one outstanding
+status error. Superseding B clears the old dispute. Test both outcomes
+under posted and synchronous delivery.
+
 ## One decision at the end of a drain
 
 Use one rule for fresh provisional disputes and previously deferred ones.
@@ -62,7 +82,7 @@ while rendering leaves the admitted revision in force for that drain.
 Keep scheduling, publication, validation order and independent recovery
 unchanged. Replace the role-subset match and parallel settlement paths.
 Use a small testable decision on existing facts. Avoid an event log,
-another traversal, or a second source of scheduling truth.
+a full-tree traversal, or a second source of scheduling truth.
 
 ## Proof and limits
 
