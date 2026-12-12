@@ -284,7 +284,7 @@ developer-tool work is not declared complete by this cleanup.
   - [Transactional recovery with a queued wrapper](TransactionalWrapperRecovery-ReviewCheckpoint.md)
   - [Transactional recovery of queued descendants](TransactionalDescendantRecovery-ReviewCheckpoint.md)
   - [Simpler placement recovery](PlacementRecoveryAlternatives.md) (alternatives and recommendation)
-  - [Deterministic placement conflict reporting](PlacementConflictDesign.md) (design amendment)
+  - [Deterministic placement conflict reporting](PlacementConflictDesign.md) ([design review](PlacementConflictDesign-ReviewCheckpoint.md))
 - [Mount/style expansion](mount-style-expansion/ContainerStyleGeneratorDesign.md)
 - [Widget reconciliation](widget-reconcile/README.md)
 - [Developer-documentation tool](active/dev-docs-tool/README.md)
