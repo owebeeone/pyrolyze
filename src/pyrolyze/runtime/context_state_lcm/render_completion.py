@@ -484,7 +484,7 @@ class _RenderCompletion:
             # Recovery probes and surviving groups must see the same moves
             # as ordinary attempts before comparing and validating placements.
             if outer and self._capacity_waiters and owner.first_failure is None:
-                self._reconsider_capacity()
+                self._reconsider_capacity(recovery)
         except BaseException as caught:
             error = caught
             owner.fail(caught)
@@ -1183,7 +1183,7 @@ class _RenderCompletion:
     def release_capacity_waiter(self, child: RenderContextStateMgr) -> None:
         self._capacity_waiters.pop(child, None)
 
-    def _reconsider_capacity(self) -> None:
+    def _reconsider_capacity(self, recovery: _PlacementRecovery | None) -> None:
         # Resolve the proposed hosts after all siblings ran. Admit affected
         # children together before final validation, once each per attempt.
         engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
@@ -1224,6 +1224,8 @@ class _RenderCompletion:
                 del remaining[child]
                 if child._invoke_dirty and self._reachable(child, current=False):
                     self.note_authored_mount_plan("capacity retry", (), host)
+                    if recovery is not None:
+                        recovery.waiters[child] = child._requested_revision
                     child._run_boundary()
 
     def _prepare_authored_projections(self) -> None:

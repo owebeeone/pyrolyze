@@ -38,3 +38,24 @@ All eight scenarios failed on the base. All eight passed after the change
 with posted events and in a separate synchronous drain probe. The posted
 test processes deferred Qt deletions before checking that the old status
 bar has been disposed.
+
+## Successor correction
+
+Both [first reviews](TransactionalCapacityRecovery-RemPlan.md) confirmed
+the original examples fixed and found a second case. A previously blocked
+child can withdraw its competing request during recovery. Its newer input
+must carry the surviving release and the other waiting child into the
+retry, even if the current proposal fails validation.
+
+During each independent attempt record the revision of each child
+admitted by the capacity check. Preserve those revisions and placement
+roles through rollback and deferred input delivery. Consider installed
+children with unhandled revisions alongside the original participants in
+the scheduler's existing grouping and retry decision. Preserve original
+capacity records when the enclosing failure is a separate route error.
+
+The four withdrawal variants failed on `1fbc871`. All twelve cases now
+pass with posted events and in the synchronous probe. In the new cases
+the remaining child moves to central, the competitor skips the failed
+phase and all four diagnostics are distinct by attempt. Menu repair and
+extra drains produce no repeated effects.

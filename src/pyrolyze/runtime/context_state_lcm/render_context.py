@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import get_ident
 from typing import Any, Callable
 
@@ -44,6 +44,7 @@ class _DependentPlacement(Exception):
 class _PlacementRecovery:
     rejection: RejectedNativeRoles | None
     allowed_roles: frozenset[AttachmentKey] = frozenset()
+    waiters: dict[RenderContextStateMgr, int] = field(default_factory=dict, compare=False)
 
 
 class RenderContextStateMgr(ContextBaseStateMgr):
@@ -401,6 +402,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                 previous = completion.last
                 body_failure = None
                 recovered: set[RenderContextStateMgr] = set()
+                reconsidered: dict[RenderContextStateMgr, int] = {}
                 claims = None
                 separate_hosts: tuple[RenderContextStateMgr, ...] | None = None
                 try:
@@ -469,6 +471,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                                         rejection,
                                         failures,
                                         rejected_calls,
+                                        reconsidered,
                                     )
                                     if body_failure is not None and rejection.native_roles is not None:
                                         claims[body_failure] = rejection.native_roles.roles
@@ -495,7 +498,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                         separate_hosts = self._independent_hosts(covered, completion.authored_hosts)
                     unresolved = []
                     independent = set(separate_hosts or ())
-                    for participant, attempted_revision in (*group, *admitted_children):
+                    for participant, attempted_revision in (*group, *admitted_children, *reconsidered.items()):
                         if (
                             participant in recovered
                             or not participant._is_installed_boundary()
@@ -520,9 +523,13 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             if participant._owner_slot_state_mgr is not None:
                                 rejected_calls.add(id(participant._owner_slot_state_mgr))
                                 participant._rejected_placement_revision = attempted_revision
-                                completion.record_capacity_rejection(
-                                    participant, error, claims.get(participant) if claims else None,
-                                )
+                                # A reconsidered child already owns a capacity
+                                # rejection. The unrelated route error that
+                                # initiated recovery must not replace it.
+                                if participant not in reconsidered:
+                                    completion.record_capacity_rejection(
+                                        participant, error, claims.get(participant) if claims else None,
+                                    )
                     if unresolved:
                         # A shared host admitted these proposals, but a newer
                         # input should revive only its placement dependencies.
@@ -594,6 +601,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
         rejection: AuthoredMountError,
         failures: list[Exception],
         rejected_calls: set[int],
+        reconsidered: dict[RenderContextStateMgr, int],
     ) -> tuple[set[RenderContextStateMgr], dict[RenderContextStateMgr, frozenset[AttachmentKey]]]:
         """Recover independent work and retain placement claims for successor scheduling."""
         completion = _require_completion(self._scheduler_root_state_mgr)
@@ -663,6 +671,15 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     raise ExceptionGroup("placement and recovery failed", [rejection, error]) from None
                 if finished.published:
                     published.update(attempted)
+                else:
+                    # Discovery can admit a waiter absent from the queue.
+                    # Keep its original revision and the group's roles through
+                    # rollback, until the input hold has released successors.
+                    roles = error.roles if isinstance(error, _DependentPlacement) else recovery.allowed_roles
+                    for child, revision in recovery.waiters.items():
+                        if child not in owners:
+                            reconsidered.setdefault(child, revision)
+                            claims[child] = claims.get(child, frozenset()) | roles
                 if isinstance(error, _DependentPlacement):
                     return error.roles
                 if isinstance(error, AuthoredMountError):

@@ -433,9 +433,9 @@ def app(control):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("competing", [False, True])
+@pytest.mark.parametrize("competing, withdraw", [(False, False), (True, False), (True, True)])
 def test_transactional_capacity_during_independent_recovery(
-    reverse: bool, nested: bool, competing: bool,
+    reverse: bool, nested: bool, competing: bool, withdraw: bool,
 ) -> None:
     """A missing menu route must not strand a newly eligible central widget."""
     source = f"""
@@ -462,7 +462,9 @@ def competitor(control):
     moved, update = use_state(False)
     control["compete"] = update
     use_effect(lambda: control["right"].append(moved), deps=(moved,))
-    if moved:
+    if moved == 1:
+        if control.pop("withdraw", False):
+            update(2)
         Qt.CQLabel("competitor")
 
 @pyrolyze
@@ -509,6 +511,7 @@ def app(control):
         drain()
         assert len(errors) == 2 and "central_widget" in errors[1], errors
     assert window.centralWidget() is original and control["left"] == [False]
+    control["withdraw"] = {withdraw!r}
     updates = [(control["gate"], False), (control["invalidate"], True)]
     for update, value in reversed(updates) if {reverse!r} else updates:
         update(value)
@@ -517,10 +520,11 @@ def app(control):
     assert sum("third-slot" in error for error in errors) == 1, errors
     if {competing!r}:
         assert len(errors) == 4 and sum("central_widget" in e for e in errors) == 3, errors
+    if {competing and not withdraw!r}:
         assert window.centralWidget() is original and window.statusBar() is status
         assert control["left"] == control["right"] == [False], control
     else:
-        assert len(errors) == 2, errors
+        assert len(errors) == {4 if withdraw else 2}, errors
         assert window.centralWidget() is not None and window.centralWidget().text() == "plain", control
         # Qt disposes the old status bar after the posted render completes.
         from PySide6.QtCore import QCoreApplication, QEvent
@@ -528,5 +532,7 @@ def app(control):
         assert not window.findChildren(QStatusBar) and control["left"] == [False, True], control
         control["invalidate"](False)
         drain()
-        assert len(errors) == 2 and control["left"] == [False, True], (errors, control)
+        assert len(errors) == {4 if withdraw else 2} and control["left"] == [False, True], (errors, control)
+        if {withdraw!r}:
+            assert control["right"] == [False, 2], control
 """)
