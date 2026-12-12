@@ -18,6 +18,7 @@ from pyrolyze.runtime.trace import TraceChannel, emit_trace, trace_enabled
 
 from .context_base import ContextBaseStateMgr
 from .context_base import PASS_TX_KEY
+from .slot_context import SlotContextStateMgr
 from .container_slot_context import ContainerSlotContextStateMgr, enclosing_native_host
 from .component_call_slot_context import ComponentCallSlotContextStateMgr
 from .completion_lookup import _completion_of, _require_completion
@@ -392,7 +393,10 @@ class RenderContextStateMgr(ContextBaseStateMgr):
 
     @staticmethod
     def _host_has_authored_roots(host: ContainerSlotContextStateMgr) -> bool:
-        def authored(state: ContextBaseStateMgr) -> bool:
+        def authored(state: ContextBaseStateMgr | SlotContextStateMgr) -> bool:
+            # Event bindings share the host's slot table but own no UI children.
+            if not isinstance(state, ContextBaseStateMgr):
+                return False
             if isinstance(state, ContainerSlotContextStateMgr) and state.current._committed_native_root:
                 return state.current._authored_invocation
             if isinstance(state, ComponentCallSlotContextStateMgr):

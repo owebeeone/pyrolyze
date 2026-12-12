@@ -322,3 +322,38 @@ def app(control):
     assert window.centralWidget() is label and window.findChild(QMenuBar, "2")
     assert control["right"] in ([0, 2], [0, 1, 2])
 """)
+
+
+def test_transactional_host_scan_skips_handler_before_authored_siblings() -> None:
+    source = """
+from pyrolyze.api import advertise_mount, default, pyrolyze, use_state
+from pyrolyze_qt6 import PySide6UiLibrary as Qt
+
+@pyrolyze
+def panel():
+    Qt.CQLabel("Header")
+    with Qt.CQVBoxLayout():
+        advertise_mount("body", target=default, default=True, expose=True)
+
+@pyrolyze
+def title(control):
+    text, set_text = use_state("first")
+    control["rename"] = set_text
+    Qt.CQLabel(text, objectName="title")
+
+@pyrolyze
+def app(control):
+    with Qt.CQWidget():
+        with Qt.CQVBoxLayout(on_mount=lambda layout: control.update(layout=layout)):
+            title(control)
+            with panel():
+                Qt.CQLabel("Body")
+"""
+    _run_posted("transactional", False, source, """
+    from PySide6.QtWidgets import QLabel
+    control["rename"]("second")
+    drain()
+    assert not errors, errors
+    assert window.layout() is control["layout"]
+    assert window.findChild(QLabel, "title").text() == "second"
+""")
