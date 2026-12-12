@@ -16,17 +16,15 @@ checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
 github_notes = """
-PyRolyze {tag}: the reactive UI compiler and runtime core. Install a backend
-package such as pyrolyze-qt6 or pyrolyze-tk to render native widgets.
+PyRolyze {tag} adds reactive windows and composite containers in Direct
+and Transactional Mode.
 
-Documentation: https://owebeeone.github.io/pyrolyze/
+- A component used with `with` can emit several roots, choose a default
+  destination and forward named mounts from nested components.
+- Stateful content can move between hosts while retaining its component state.
+  Invalid routes report placement errors before changing the affected layout.
+- Declare independent and owned windows with `WindowRoot`, `Window` and
+  `child_windows`, including close requests and minimum sizes.
 
-What's new in 0.1.3:
-- Backend descriptors can carry author documentation. UiPropSpec and
-  MountParamSpec gain an optional last field, doc (default None), for a
-  backend generator to turn into docstrings. It has no runtime effect, and
-  existing descriptors and generated libraries are unchanged.
-
-The GitHub Release starts .github/workflows/publish.yml, which reruns the
-release checks and uploads through PyPI trusted publishing.
+[Build a composite panel](https://owebeeone.github.io/pyrolyze/guide/composite-panels/)
 """
