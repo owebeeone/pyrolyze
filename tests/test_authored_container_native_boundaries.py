@@ -104,12 +104,15 @@ finally:
 """)
 
 
-@pytest.mark.parametrize("mode", ["direct", "transactional"])
-@pytest.mark.parametrize("external", [False, True])
+@pytest.mark.parametrize("mode, external, separate, wrapped", [
+    ("direct", False, False, False), ("direct", True, False, False),
+    ("transactional", False, False, False), ("transactional", True, False, False),
+    ("transactional", False, True, False), ("transactional", False, True, True),
+])
 @pytest.mark.parametrize("retained_owner", [False, True])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_authored_exchange_applies_complete_native_roles(
-    mode: str, external: bool, retained_owner: bool, reverse: bool,
+    mode: str, external: bool, separate: bool, wrapped: bool, retained_owner: bool, reverse: bool,
 ) -> None:
     source = f"""
 from pyrolyze.api import pyrolyze, use_effect, use_grip, use_state
@@ -124,7 +127,12 @@ def panel(control):
     use_effect(lambda: observe(control), deps=())
     if {external!r} and control.pop("late", False):
         control["store"].publish({"latest" if retained_owner else False!r})
-    Qt.CQLabel("panel", objectName="panel")
+    changed, replace = use_state(False)
+    control["replace"] = replace
+    if changed:
+        Qt.CQGroupBox(objectName="replacement")
+    else:
+        Qt.CQLabel("panel", objectName="panel")
     Qt.CQMenuBar(objectName="menu", nativeMenuBar=False)
 
 @pyrolyze
@@ -140,6 +148,10 @@ def plain(control):
         Qt.CQLabel("plain", objectName="plain")
 
 @pyrolyze
+def wrapper(control):
+    plain(control)
+
+@pyrolyze
 def {"window" if retained_owner else "app"}(control):
     opened, set_opened = use_state(False)
     control["gate"] = set_opened
@@ -150,7 +162,7 @@ def {"window" if retained_owner else "app"}(control):
         else:
             Qt.CQStatusBar(objectName="old")
             Qt.CQMenuBar(objectName="old menu", nativeMenuBar=False)
-        plain(control)
+        {"wrapper" if wrapped else "plain"}(control)
 """
     if retained_owner:
         source += "\n@pyrolyze\ndef app(control):\n    window(control)\n"
@@ -218,6 +230,21 @@ try:
         root.context.run_pending_invalidations()
         root.reconcile()
         update_plain(False)
+        if {separate!r}:
+            try:
+                root.context.run_pending_invalidations()
+            except ValueError as error:
+                assert "central_widget" in str(error), str(error)
+            else:
+                raise AssertionError("occupied central placement was accepted")
+            root.reconcile()
+            assert window.centralWidget().objectName() == "panel"
+            assert control["panel_lifetime"] == ["mount"]
+            # Changing the occupant does not free the destination.
+            control["replace"](True)
+            root.context.run_pending_invalidations()
+            root.reconcile()
+            assert window.centralWidget().objectName() == "replacement"
     if {external and retained_owner!r}:
         update_plain(False)
     control["gate"](False)

@@ -67,3 +67,27 @@ to the same action collection. The recovery design groups competing writers.
 A follow-up can check whether narrower attribution within that collection
 would be useful. This observation does not demonstrate a regression or a
 failure of the unchanged-handler fix.
+
+## Second review correction
+
+The [second plan](TransactionalRetryHandoff-RemPlan-2.md) covers two
+root causes. Python bound method matching now compares the receiver and
+function by identity. A new callable's custom equality cannot compare
+itself to a method key during retention. Both reflected equality probes
+failed before correction and passed afterward in both setter orders.
+
+A rejected child can also acquire a valid destination when another
+component releases a native slot. For a native capacity failure, keep
+the relevant keyed roles with the waiting child in Transactional
+completion. Check the proposed host after sibling preparation, including
+when an unchanged wrapper skips the child. A fall in occupancy makes the
+waiting child eligible in that transaction. Replacing a full slot's
+occupant leaves its count unchanged. Ordinary validation still decides
+the outcome before publication. Remove waiting entries after handling,
+supersession or retirement and release them for a joint retry.
+
+The [exchange tests](../tests/test_authored_container_native_boundaries.py)
+exercise external input, a separate local rejection and a clean wrapper.
+Replacing an occupant triggered an unwanted retry in the first trial.
+After comparing counts, 32 focused cases passed including both ticker
+controls and the callable replacement tests.

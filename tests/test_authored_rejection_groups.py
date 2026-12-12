@@ -186,7 +186,7 @@ def app(control):
     "shared", "corrected", "child-only", "independent",
     "actions", "swap-action", "correct-action", "blocked-child", "retry-child",
     "equal-actions", "equal-child-only", "equal-retry-child", "parent-successor", "changed-input",
-    "builtin-actions", "builtin-retry-child",
+    "tuple-equal", "raising-equality", "builtin-actions", "builtin-retry-child",
     "event-actions", "event-retry-child", "bound-actions", "nested-corrected", "blocked-menu",
 ])
 def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
@@ -200,7 +200,9 @@ def test_transactional_recovery_distinguishes_shared_and_child_only_placements(
     builtin = case.startswith("builtin-")
     event = builtin or bound or case.startswith("event-")
     nested = case == "nested-corrected"
-    blocked_menu = case == "blocked-menu"
+    replacement = case in ("tuple-equal", "raising-equality")
+    raises = case == "raising-equality"
+    blocked_menu = case == "blocked-menu" or replacement
     if computed or event or nested:
         case = case.split("-", 1)[1]
     if blocked_menu:
@@ -226,7 +228,17 @@ class Receiver:
     def click(self):
         self.calls += 1
 
-first, second = { "([1], [1])" if builtin else "(Receiver(), Receiver())" }
+class Replacement(Receiver):
+    def __call__(self):
+        self.click()
+
+    def __eq__(self, other):
+        if {raises!r}:
+            return other.active
+        return isinstance(other, tuple)
+
+first, second = {"([1], [1])" if builtin else "(Receiver(), Receiver())"}
+changed = Replacement()
 
 def click():
     pass
@@ -275,12 +287,13 @@ def child(control, urgent{", *, on_click: PyrolyzeHandler[[], None]" if event el
         Qt.CQLabel("latest")
 
 @pyrolyze
-def additional(control):
+def additional(control{", *, on_click: PyrolyzeHandler[[], None]" if replacement else ""}):
     active, update = use_state(0)
     control["extra"] = update
     use_effect(lambda: control.setdefault("effects", []).append(active), deps=(active,))
     if active:
         if {blocked_menu!r}:
+            {"Qt.CQAction('replacement', on_triggered=on_click)" if replacement else ""}
             Qt.CQMenuBar(nativeMenuBar=False)
         else:
             Qt.CQAction("additional")
@@ -301,11 +314,12 @@ def parent(control):
     child(control, {urgent}{handler})
     {"unrelated(control)" if nested else ""}
     if {case in ("actions", "swap-action", "correct-action")!r}:
-        additional(control)
+        additional(control{", on_click=changed if ticker else first.click" if replacement else ""})
 
 @pyrolyze
 def app(control):
     control["receivers"] = (first, second)
+    control["replacement"] = changed
     with Qt.CQMainWindow():
         if {case == "retry-child"!r}:
             Qt.CQStatusBar(objectName="incumbent")
@@ -392,8 +406,14 @@ def app(control):
                 drain()
                 drain()
                 assert control["ticks"] == [0, 1] and len(errors) == 2, (control, errors)
-                assert not window.findChildren(QMenuBar)
-            if {blocked_menu!r}:
+                if {replacement!r}:
+                    assert len(window.findChildren(QMenuBar)) == 1
+                    assert control["effects"] == [0, 1]
+                    window.actions()[-1].trigger()
+                    assert control["replacement"].calls == 1
+                else:
+                    assert not window.findChildren(QMenuBar)
+            if {blocked_menu and not replacement!r}:
                 assert control["effects"] == [0]
                 control["extra"](2)
                 drain()

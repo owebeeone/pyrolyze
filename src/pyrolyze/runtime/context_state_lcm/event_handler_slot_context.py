@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from types import BuiltinMethodType, MethodWrapperType
+from types import BuiltinMethodType, MethodType, MethodWrapperType
 from typing import Any, Callable
 
 from .context_base import PASS_TX_KEY
@@ -129,8 +129,11 @@ class EventHandlerDispatch:
                 and accepted.__self__ is binding.callback.__self__
                 and accepted == binding.callback
             )
-        key = handler.current._callback_key
-        return key is not accepted and key == _callback_key(binding.callback)
+        return (
+            isinstance(accepted, MethodType) and isinstance(binding.callback, MethodType)
+            and accepted.__self__ is binding.callback.__self__
+            and accepted.__func__ is binding.callback.__func__
+        )
 
     def final_callback(self) -> Callable[..., Any] | None:
         """The committed callback, or the last one selected before retirement.

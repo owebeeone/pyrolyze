@@ -520,6 +520,9 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                             if participant._owner_slot_state_mgr is not None:
                                 rejected_calls.add(id(participant._owner_slot_state_mgr))
                                 participant._rejected_placement_revision = attempted_revision
+                                completion.record_capacity_rejection(
+                                    participant, error, claims.get(participant) if claims else None,
+                                )
                     if unresolved:
                         # A shared host admitted these proposals, but a newer
                         # input should revive only its placement dependencies.
@@ -572,6 +575,7 @@ class RenderContextStateMgr(ContextBaseStateMgr):
                     # All participants in a jointly retried exchange must
                     # rerun, even those whose own revision did not change.
                     boundary._rejected_placement_revision = None
+                    completion.release_capacity_waiter(boundary)
                     scheduler.request(boundary)
             scheduler_root._flush_running = False
             if reusable and completion._quarantine_cause is None:

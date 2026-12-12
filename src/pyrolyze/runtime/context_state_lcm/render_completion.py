@@ -27,9 +27,11 @@ from pyrolyze.runtime.authored_mounts import (
     AUTHORED_MOUNT_ENGINE,
     AUTHORED_MOUNT_ROOT_LIMIT,
     ON_APPLICATION_ROOT_EMPTIED,
+    AttachmentKey,
     AuthoredMountError,
     NativeCapacityError,
     disjoint_recovery_roles,
+    _attachments_by_role,
     route_error,
     same_attachment_tree,
     validate_attachments,
@@ -312,6 +314,11 @@ class _RenderCompletion:
     _authored_mount_plans: dict[str, tuple[tuple[SlotSelector, ...] | None, ...]] = field(
         default_factory=dict, init=False
     )
+    # Rejected capacity belongs to the host, even when a clean intermediate
+    # call keeps the blocked child out of the next parent traversal.
+    _capacity_waiters: dict[RenderContextStateMgr, frozenset[AttachmentKey]] = field(
+        default_factory=dict, init=False
+    )
     _authored_projections: dict[int, ContextBaseStateMgr] = field(default_factory=dict, init=False)
     authored_hosts: dict[int, ContextBaseStateMgr | None] = field(default_factory=dict, init=False)
     authored_invocations_seen: bool = field(default=False, init=False)
@@ -474,6 +481,8 @@ class _RenderCompletion:
             owner._require_open()
             owner._require_identity()
             yield
+            if outer and self._capacity_waiters and recovery is None and owner.first_failure is None:
+                self._reconsider_capacity()
         except BaseException as caught:
             error = caught
             owner.fail(caught)
@@ -1154,6 +1163,59 @@ class _RenderCompletion:
         self._authored_projections[id(context)] = context
         return True
 
+    def record_capacity_rejection(
+        self, child: RenderContextStateMgr, error: AuthoredMountError,
+        claims: frozenset[AttachmentKey] | None,
+    ) -> None:
+        self._capacity_waiters.pop(child, None)
+        failed = error.native_roles
+        if failed is None or not isinstance(error.__cause__, NativeCapacityError):
+            return
+        host = enclosing_native_host(child)
+        if host is None or host._accepted_native_root() is not failed.host:
+            return
+        roles = failed.roles if claims is None else failed.roles & claims
+        if roles:
+            self._capacity_waiters[child] = roles
+
+    def release_capacity_waiter(self, child: RenderContextStateMgr) -> None:
+        self._capacity_waiters.pop(child, None)
+
+    def _reconsider_capacity(self) -> None:
+        # Resolve the proposed hosts after all siblings ran. Admit affected
+        # children together before final validation, once each per attempt.
+        engine = self.root.get_app_context(AUTHORED_MOUNT_ENGINE)
+        self._prepare_authored_projections()
+        freed: dict[ContainerSlotContextStateMgr, set[AttachmentKey]] = {}
+        affected: list[RenderContextStateMgr] = []
+        for child, roles in self._capacity_waiters.items():
+            if not child._has_unresolved_placement() or not child._invoke_dirty:
+                continue
+            host = enclosing_native_host(child)
+            if host is None or len(host.ui_state) != 1:
+                continue
+            if host not in freed:
+                before = host._accepted_native_root()
+                after = host.ui_state[0]
+                if before is None or before is after or not isinstance(after, UIElement):
+                    continue
+                # Replacing an occupant or editing its props leaves the
+                # same capacity. Compare counts per keyed destination.
+                try:
+                    old = _attachments_by_role(engine, before)
+                    new = _attachments_by_role(engine, after)
+                except (TypeError, ValueError, RuntimeError):
+                    # The normal validation pass owns routing diagnostics.
+                    continue
+                freed[host] = {
+                    key for key, items in old.items() if len(items) > len(new.get(key, ()))
+                }
+            if not roles.isdisjoint(freed[host]):
+                affected.append(child)
+        for child in affected:
+            if child._invoke_dirty and self._reachable(child, current=False):
+                child._run_boundary()
+
     def _prepare_authored_projections(self) -> None:
         if not self._authored_projections:
             return
@@ -1217,6 +1279,10 @@ class _RenderCompletion:
                 raise preparation_error
         finally:
             self._authored_projections.clear()
+            if self._capacity_waiters and owner.published:
+                for child in tuple(self._capacity_waiters):
+                    if not child._is_installed_boundary() or not child._has_unresolved_placement():
+                        del self._capacity_waiters[child]
             self._in_completion = False
             self._snapshots = _CompletionSnapshots()
             self._membership_changed = {}
