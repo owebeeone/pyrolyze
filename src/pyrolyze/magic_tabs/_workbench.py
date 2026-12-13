@@ -10,6 +10,9 @@ from typing import NewType
 from pyrolyze.api import ComponentRef
 from pyrolyze.runtime import ExternalStoreRef
 
+from ._layout import PaneGroup, PaneLayout, SplitEdge, layout_regions, replace_pane, split_group
+from ._responsive import LayoutVariant, ResponsiveLayouts
+
 TabId = NewType("TabId", int)
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +33,7 @@ class TabBinding:
     context: object = None
     context_label: str | None = None
     release: Callable[[], None] | None = None
+    detachable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +69,14 @@ class Arrangement:
     floating: tuple[Floating, ...] = ()
     active: TabId | None = None
     revision: int = 0
+    layout: PaneLayout | None = None
+
+    @property
+    def docking_layout(self) -> PaneLayout:
+        if self.layout is not None:
+            return self.layout
+        regions = tuple(region.id for region in self.regions)
+        return regions[0] if len(regions) == 1 else PaneGroup(regions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,33 +140,60 @@ class Workbench:
         *,
         allow_detach: bool = False,
         on_closed: Callable[[TabClosed], None] | None = None,
+        layout: PaneLayout | None = None,
+        responsive: tuple[LayoutVariant, ...] = (),
     ) -> None:
         if not region_ids or any(not region for region in region_ids) or len(set(region_ids)) != len(region_ids):
             raise ValueError("a workbench needs distinct, nonempty region IDs")
-        self._snapshot = Arrangement(tuple(Region(region) for region in region_ids))
+        if layout is None and responsive:
+            layout = max(responsive, key=lambda item: (item.min_width, item.min_height)).layout
+        if layout is not None and sorted(layout_regions(layout)) != sorted(region_ids):
+            raise ValueError("the layout must contain each region exactly once")
+        self._snapshot = Arrangement(tuple(Region(region) for region in region_ids), layout=layout)
+        self._presentation = self._snapshot
+        self._layouts = ResponsiveLayouts(responsive, self._snapshot)
+        self._tabs: dict[TabId, Tab] = {}
+        self._floating: tuple[Floating, ...] = ()
+        self._active: TabId | None = None
         self._bind = bind
         self._allow_detach = allow_detach
         self._outlet: object | None = None
         self._on_closed = on_closed
         self._bindings: dict[TabId, _BindingLifetime] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._presentation_listeners: list[Callable[[], None]] = []
+        self._presentation_source = object()
         self._next_id = 0
+        self._next_split = 0
         self._view_attached = False
         self._rendered_revision = -1
         self._disposed = False
         self._disposal_pending = False
+        self._pending_extent: tuple[int, int] | None = None
         self._busy = False
 
     @property
     def snapshot(self) -> Arrangement:
         return self._snapshot
 
+    @property
+    def presentation(self) -> Arrangement:
+        """Visible layout, including any responsive projection."""
+        return self._presentation
+
+    def report_extent(self, width: int, height: int) -> None:
+        """Select a responsive profile for the measured workbench area."""
+        if not self._layouts.enabled or self._disposed or width <= 0 or height <= 0:
+            return
+        self._pending_extent = width, height
+        self._release_retired()
+
     def open(self, descriptor: object, *, region: str) -> Applied | Rejected:
         """Bind a new tab and open it in an explicit destination region."""
         return self._run(lambda: self._open(descriptor, region))
 
     def _open(self, descriptor: object, region: str) -> Applied | Rejected:
-        if self._region(region) is None:
+        if not self._layouts.knows(region):
             return Rejected(f"unknown region {region!r}")
         self._next_id += 1
         tab_id = TabId(self._next_id)
@@ -167,9 +206,10 @@ class Workbench:
             self._deliver_retirement(lifetime)
             return Rejected("workbench was disposed while binding the tab")
         self._bindings[tab_id] = lifetime
-        tab = Tab(tab_id, binding.title, binding.context_label)
-        state = replace(self._snapshot, tabs=(*self._snapshot.tabs, tab))
-        self._publish(self._place(state, tab, region, before=None))
+        self._tabs[tab_id] = Tab(tab_id, binding.title, binding.context_label)
+        self._layouts.open(tab_id, region)
+        self._active = tab_id
+        self._publish()
         return Applied(tab_id)
 
     def select(self, tab_id: TabId, *, from_region: str | None = None) -> Result:
@@ -183,26 +223,51 @@ class Workbench:
             region = self._region(from_region)
             if region is None or not any(tab.id == tab_id for tab in region.tabs):
                 return Rejected("tab is no longer in the sending region")
-        regions = tuple(
-            replace(region, selected=tab_id) if any(tab.id == tab_id for tab in region.tabs) else region
-            for region in self._snapshot.regions
-        )
-        return self._change(tab_id, replace(self._snapshot, regions=regions, active=tab_id))
+
+        if self._active == tab_id:
+            return Unchanged()
+        self._layouts.select(tab_id)
+        self._active = tab_id
+        self._publish()
+        return Applied(tab_id)
 
     def move(self, tab_id: TabId, *, region: str, before: TabId | None = None) -> Result:
         """Dock a live tab at an explicit destination and optional insertion anchor."""
         return self._run(lambda: self._move(tab_id, region, before))
 
     def _move(self, tab_id: TabId, region: str, before: TabId | None) -> Result:
-        tab = self._tab(tab_id)
         destination = self._region(region)
-        if tab is None or destination is None:
+        if tab_id not in self._tabs or destination is None:
             return Rejected("tab or destination region is unavailable")
         if before is not None and not any(candidate.id == before for candidate in destination.tabs):
             return Rejected("insertion anchor is unavailable")
         if before == tab_id:
             return Unchanged()
-        return self._change(tab_id, self._place(self._snapshot, tab, region, before))
+        returning = self._return_float(tab_id, place_in_current=False)
+        changed = self._layouts.move(tab_id, region, before)
+        if not returning and not changed and self._active == tab_id:
+            return Unchanged()
+        return self._commit_placement(tab_id)
+
+    def split(self, tab_id: TabId, *, region: str, edge: SplitEdge) -> Result:
+        """Insert a pane at the target edge and move the tab in one commit."""
+        return self._run(lambda: self._split(tab_id, region, edge))
+
+    def _split(self, tab_id: TabId, region: str, edge: SplitEdge) -> Result:
+        if tab_id not in self._tabs or self._region(region) is None:
+            return Rejected("tab or split region is unavailable")
+        if edge not in ("left", "right", "above", "below"):
+            return Rejected("invalid split edge")
+        while True:
+            self._next_split += 1
+            new = f"{region}.split-{self._next_split}"
+            if not self._layouts.knows(new):
+                break
+        layout = replace_pane(self._presentation.docking_layout, region, split_group(region, new, edge))
+        self._layouts.split(layout)
+        self._return_float(tab_id, place_in_current=False)
+        self._layouts.move(tab_id, new, None)
+        return self._commit_placement(tab_id)
 
     def detach(self, tab_id: TabId) -> Result:
         """Float a docked tab in the app's owned-window outlet."""
@@ -211,14 +276,16 @@ class Workbench:
     def _detach(self, tab_id: TabId) -> Result:
         if not self._allow_detach or self._outlet is None:
             return Rejected("workbench has no enabled floating outlet")
-        for region in self._snapshot.regions:
+        for region in self._presentation.regions:
             for tab in region.tabs:
                 if tab.id == tab_id:
-                    state = self._snapshot
-                    regions = tuple(_without(item, tab_id) for item in state.regions)
-                    return self._change(tab_id, replace(
-                        state, regions=regions, floating=(*state.floating, Floating(tab, region.id)), active=tab_id
-                    ))
+                    if not self._binding(tab_id).detachable:
+                        return Rejected("tab is protected from tear-out")
+                    self._layouts.remove(tab_id)
+                    self._floating = (*self._floating, Floating(tab, region.id))
+                    self._active = tab_id
+                    self._publish()
+                    return Applied(tab_id)
         return Rejected("tab is not docked")
 
     def request_window_close(self, host: Floating) -> Result:
@@ -226,37 +293,51 @@ class Workbench:
         return self._run(lambda: self._close_window(host))
 
     def _close_window(self, host: Floating) -> Result:
-        if host not in self._snapshot.floating:
+        if host not in self._floating:
             return Rejected("floating host is no longer current")
-        return self._move(host.tab.id, host.home, None)
+        self._return_float(host.tab.id)
+        self._active = host.tab.id
+        self._publish()
+        return Applied(host.tab.id)
+
+    def _return_float(self, tab_id: TabId, *, place_in_current: bool = True) -> bool:
+        for host in self._floating:
+            if host.tab.id == tab_id:
+                self._floating = tuple(item for item in self._floating if item is not host)
+                self._layouts.open(tab_id, host.home, place_in_current=place_in_current)
+                return True
+        return False
 
     def close(self, tab_id: TabId) -> Result:
         """Close the logical tab, retiring its binding after presentation ends."""
         return self._run(lambda: self._close(tab_id))
 
     def _close(self, tab_id: TabId) -> Result:
-        if self._tab(tab_id) is None:
+        if tab_id not in self._tabs:
             return Rejected("tab is closed")
-        state = self._snapshot
+        state = self._presentation
         regions = tuple(_without(region, tab_id) for region in state.regions)
-        floating = tuple(host for host in state.floating if host.tab.id != tab_id)
-        active = state.active
+        self._floating = tuple(host for host in self._floating if host.tab.id != tab_id)
+        active = self._active
         if active == tab_id:
             previous_region = next(
                 (updated for old, updated in zip(state.regions, regions) if old is not updated), None
             )
             active = previous_region.selected if previous_region is not None else None
             if active is None:
-                active = next((region.selected for region in regions if region.selected is not None), None)
-            if active is None and floating:
-                active = floating[0].tab.id
+                selected = {region.id: region.selected for region in regions if region.selected is not None}
+                active = next((selected[name] for name in layout_regions(state.docking_layout) if name in selected), None)
+            if active is None and self._floating:
+                active = self._floating[0].tab.id
         lifetime = self._bindings[tab_id]
         lifetime.retired_at = state.revision + 1
         lifetime.close_event = TabClosed(tab_id)
-        self._publish(replace(
-            state, regions=regions, tabs=tuple(tab for tab in state.tabs if tab.id != tab_id),
-            floating=floating, active=active,
-        ))
+        self._layouts.forget(tab_id)
+        if active is not None and active != self._active:
+            self._layouts.select(active)
+        del self._tabs[tab_id]
+        self._active = active
+        self._publish()
         return Applied(tab_id)
 
     def dispose(self) -> None:
@@ -265,15 +346,21 @@ class Workbench:
             return
         self._disposed = True
         self._disposal_pending = True
+        self._pending_extent = None
         self._release_retired()
 
     def _dispose_now(self) -> None:
         self._disposal_pending = False
-        for tab in self._snapshot.tabs:
+        for tab in self._tabs.values():
             lifetime = self._bindings[tab.id]
             lifetime.retired_at = self._snapshot.revision + 1
             lifetime.close_event = WorkbenchDisposed(tab.id)
-        self._publish(Arrangement(tuple(Region(region.id) for region in self._snapshot.regions)))
+            self._layouts.forget(tab.id)
+        self._tabs.clear()
+        self._floating = ()
+        self._active = None
+        self._layouts.commit_layout()
+        self._publish(terminal=True)
 
     def register_outlet(self) -> Callable[[], None]:
         """Register the workbench's available outlet and return its teardown."""
@@ -304,24 +391,26 @@ class Workbench:
         return end_presentation
 
     def _tab(self, tab_id: TabId) -> Tab | None:
-        return next((tab for tab in self._snapshot.tabs if tab.id == tab_id), None)
+        return self._tabs.get(tab_id)
 
     def _region(self, region: str) -> Region | None:
-        return next((item for item in self._snapshot.regions if item.id == region), None)
+        return next((item for item in self._presentation.regions if item.id == region), None)
 
-    @staticmethod
-    def _place(state: Arrangement, tab: Tab, region_id: str, before: TabId | None) -> Arrangement:
-        regions = []
-        for item in state.regions:
-            region = _without(item, tab.id)
-            if region.id == region_id:
-                index = next((i for i, other in enumerate(region.tabs) if other.id == before), len(region.tabs))
-                region = replace(region, tabs=(*region.tabs[:index], tab, *region.tabs[index:]), selected=tab.id)
-            regions.append(region)
-        return replace(state, regions=tuple(regions), active=tab.id,
-                       floating=tuple(host for host in state.floating if host.tab.id != tab.id))
+    def _resize_panes(self, original: Arrangement, resize: Callable[[PaneLayout], PaneLayout]) -> None:
+        """Commit a completed divider gesture only against its starting profile."""
+        def commit() -> None:
+            if self.presentation is not original:
+                return
+            current = self._presentation.docking_layout
+            updated = resize(current)
+            if updated != current:
+                self._layouts.split(updated)
+                self._layouts.commit_layout()
+                self._publish()
 
-    def _run[Outcome: Result](self, command: Callable[[], Outcome]) -> Outcome | Rejected:
+        self._run(commit)
+
+    def _run[Outcome: Result | None](self, command: Callable[[], Outcome]) -> Outcome | Rejected:
         if self._disposed or self._busy:
             return Rejected("workbench is disposed or handling a command")
         self._busy = True
@@ -331,16 +420,28 @@ class Workbench:
             self._busy = False
             self._release_retired()
 
-    def _change(self, tab_id: TabId, state: Arrangement) -> Applied | Unchanged:
-        if state == self._snapshot:
-            return Unchanged()
-        self._publish(state)
+    def _commit_placement(self, tab_id: TabId) -> Applied:
+        self._layouts.commit_layout()
+        self._active = tab_id
+        self._publish()
         return Applied(tab_id)
 
-    def _publish(self, state: Arrangement) -> None:
-        self._snapshot = replace(state, revision=self._snapshot.revision + 1)
-        for notify in tuple(self._listeners):
-            notify()
+    def _publish(self, *, terminal: bool = False) -> None:
+        revision = self._snapshot.revision + 1
+        self._snapshot = self._layouts.arrange(self._tabs, self._floating, self._active, revision, committed=True)
+        presentation = self._layouts.arrange(self._tabs, self._floating, self._active, revision)
+        self._presentation = self._snapshot if presentation == self._snapshot else presentation
+        self._notify(self._listeners, terminal=terminal)
+        self._notify(self._presentation_listeners, terminal=terminal)
+
+    def _notify(self, listeners: list[Callable[[], None]], *, terminal: bool = False) -> None:
+        for notify in tuple(listeners):
+            if self._disposed and not terminal:
+                break
+            try:
+                notify()
+            except Exception:
+                _LOGGER.exception("Magic Tabs subscriber failed")
 
     def _ref(self) -> ExternalStoreRef[Arrangement]:
         return ExternalStoreRef(self, self._subscribe, lambda: self._snapshot)
@@ -348,6 +449,13 @@ class Workbench:
     def _subscribe(self, notify: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(notify)
         return lambda: self._listeners.remove(notify)
+
+    def _presentation_ref(self) -> ExternalStoreRef[Arrangement]:
+        def subscribe(notify: Callable[[], None]) -> Callable[[], None]:
+            self._presentation_listeners.append(notify)
+            return lambda: self._presentation_listeners.remove(notify)
+
+        return ExternalStoreRef(self._presentation_source, subscribe, lambda: self._presentation)
 
     def _binding(self, tab_id: TabId) -> TabBinding:
         return self._bindings[tab_id].binding
@@ -383,10 +491,18 @@ class Workbench:
                 if self._disposal_pending:
                     self._dispose_now()
                 ready = [tab_id for tab_id, lifetime in self._bindings.items() if self._ready_to_release(lifetime)]
-                if not ready:
+                if ready:
+                    for tab_id in ready:
+                        self._deliver_retirement(self._bindings.pop(tab_id))
+                    continue
+                extent, self._pending_extent = self._pending_extent, None
+                if extent is None or self._disposed:
                     return
-                for tab_id in ready:
-                    self._deliver_retirement(self._bindings.pop(tab_id))
+                if self._layouts.resize(*extent, self._active):
+                    presentation = self._layouts.arrange(self._tabs, self._floating, self._active, self._snapshot.revision)
+                    if presentation != self._presentation:
+                        self._presentation = presentation
+                        self._notify(self._presentation_listeners)
         finally:
             self._busy = False
 
