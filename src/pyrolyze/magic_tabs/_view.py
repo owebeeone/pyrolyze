@@ -29,7 +29,7 @@ def FloatingOutlet(workbench: Workbench) -> None:
 
 @pyrolyze
 def _AttachedWorkbench(workbench: Workbench, surface: ComponentRef[[Workbench, Arrangement]]) -> None:
-    arrangement = use_grip(workbench._ref())
+    arrangement = use_grip(workbench._presentation_ref())
     use_effect(workbench._attach_view, deps=(workbench,))
     use_effect(lambda: workbench._after_render(arrangement.revision), deps=(workbench, arrangement.revision))
     with surface(workbench, arrangement):
