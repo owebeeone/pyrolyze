@@ -10,6 +10,7 @@ from pyrolyze.runtime.app_context import (
     APP_CONTEXT_MISSING,
     AppContextKey,
     AppContextLookup,
+    _NativePropKey,
 )
 from pyrolyze.runtime.drip import Drip
 
@@ -131,6 +132,18 @@ class _OverrideDrip(Drip[object]):
 @dataclass(frozen=True, slots=True)
 class _OverrideLookup(AppContextLookup):
     state_ref: weakref.ReferenceType[Any]
+
+    def native_sources(self) -> dict[_NativePropKey[Any], tuple[Drip[object], ...]]:
+        """Include shadowed scopes so a child cannot relax an ancestor limit."""
+        state = self.state_ref()
+        if state is None:
+            return {}
+        parent = state._parent_state_mgr.effective_authored_app_context_lookup()
+        sources = parent.native_sources() if isinstance(parent, _OverrideLookup) else {}
+        for key, local in state._committed_key_states.items():
+            if isinstance(key, _NativePropKey):
+                sources[key] = (*sources.get(key, ()), local.drip)
+        return sources
 
     def get(self, key: AppContextKey[Any]) -> Any:
         return self.read(key)[0]

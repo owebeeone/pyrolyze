@@ -5,7 +5,7 @@ from typing import Any, Callable
 import weakref
 
 from pyrolyze.runtime._equality import values_changed
-from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, AppContextKey, AppContextLookup
+from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, AppContextKey, AppContextLookup, _NativePropKey
 from pyrolyze.runtime.drip import Drip
 
 from .rerunnable_slot_context import RerunnableSlotContextStateMgr
@@ -153,6 +153,9 @@ class AppContextOverrideSlotContextStateMgr(RerunnableSlotContextStateMgr):
         try:
             completion.require_resource_owner()
             self._validate_override(keys, values)
+            for key, value in zip(keys, values, strict=True):
+                if isinstance(key, _NativePropKey):
+                    key.validate(value)
             selection = self._override
             if selection.keys and selection.keys != keys:
                 completion.reject(

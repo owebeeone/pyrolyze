@@ -71,7 +71,8 @@ from pyrolyze.runtime.authored_mounts import (
     validate_public_mounts,
 )
 from pyrolyze.runtime._equality import values_changed, values_equal
-from pyrolyze.runtime.app_context import AppContextKey, AppContextStore
+from pyrolyze.runtime.app_context import AppContextKey, AppContextStore, _NativePropKey
+from pyrolyze.runtime.drip import Drip
 from pyrolyze.runtime.render_state import defer_state_change, hold_render_state, read_render_input
 from pyrolyze.runtime.context import (
     DuplicateKeyError,
@@ -222,6 +223,7 @@ class _EffectEntry:
 class _ContextProvider:
     key: AppContextKey[Any]
     value: Any
+    native_sources: tuple[Drip[object], ...] = ()
     subscribers: set[_ComponentFiber] = field(default_factory=set)
     active: bool = True
 
@@ -1179,6 +1181,19 @@ class _DirectScopeCtx:
             frame.staged_event_handlers[slot_key] = callback
         return callback
 
+    def _widget_props(
+        self, desc: DirectWidgetDescriptor, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> dict[str, Any]:
+        props = _build_sparse_widget_props(desc, args, kwargs)
+        if "motion" in props:
+            from pyrolyze.motion import _validate_motion
+            _validate_motion(desc.spec, props["motion"])
+        if self.providers:
+            for key, provider in self.providers.items():
+                if isinstance(key, _NativePropKey) and key.prop_name in desc.spec.props:
+                    props[key.prop_name] = key.bind(props.get(key.prop_name, MISSING), provider.native_sources)
+        return props
+
     def call_native(
         self,
         factory: Callable[..., Any],
@@ -1222,7 +1237,7 @@ class _DirectScopeCtx:
         raw_fn = getattr(callee, "__func__", callee)
         widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
         if widget_desc is not None:
-            props = _build_sparse_widget_props(widget_desc, args, kwargs)
+            props = self._widget_props(widget_desc, args, kwargs)
             self.emit_target.append(
                 _NativeEmit(
                     slot_id=slot_id,
@@ -1309,7 +1324,7 @@ class _DirectScopeCtx:
         raw_fn = getattr(callee, "__func__", callee)
         widget_desc = getattr(raw_fn, "_pyrolyze_direct_widget", None)
         if widget_desc is not None:
-            props = _build_sparse_widget_props(widget_desc, args, kwargs)
+            props = self._widget_props(widget_desc, args, kwargs)
             item = _NativeEmit(
                 slot_id=slot_id,
                 key_path=self.key_path,
@@ -1403,6 +1418,8 @@ class _DirectScopeCtx:
         fiber = frame.fiber
         next_providers = dict(self.providers)
         for key, next_val in zip(keys, values, strict=True):
+            if isinstance(key, _NativePropKey):
+                key.validate(next_val)
             prov_key = (slot_id, self.key_path, key)
             if frame.visited_provider_keys is None:
                 frame.visited_provider_keys = {prov_key}
@@ -1419,6 +1436,10 @@ class _DirectScopeCtx:
                     provider.value = next_val
             else:
                 provider = _ContextProvider(key=key, value=next_val)
+                if isinstance(key, _NativePropKey):
+                    parent = self.providers.get(key)
+                    outer = parent.native_sources if parent is not None else ()
+                    provider.native_sources = (*outer, Drip(initial=next_val, elide_policy="equality"))
             if frame.staged_providers is None:
                 frame.staged_providers = {prov_key: provider}
             else:
@@ -3684,6 +3705,8 @@ class DirectRenderContext:
             fiber.context_providers.update(frame.staged_providers)
         if frame.staged_provider_updates:
             for updated_prov, _new_val in frame.staged_provider_updates:
+                if updated_prov.native_sources:
+                    updated_prov.native_sources[-1].next(_new_val)
                 prepared = None if mount_preparation is None else mount_preparation.prepared_subscribers.get(updated_prov)
                 self._mark_provider_subscribers(updated_prov, prepared=prepared)
 

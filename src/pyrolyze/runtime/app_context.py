@@ -33,6 +33,15 @@ class AppContextKey(Generic[T]):
     close: Callable[[T], None] | None = field(default=None, compare=False, hash=False)
 
 
+@dataclass(frozen=True, slots=True, eq=False, kw_only=True)
+class _NativePropKey(AppContextKey[T]):
+    """An authored scope whose publications also reach registered native props."""
+
+    prop_name: str
+    validate: Callable[[object], T]
+    bind: Callable[[object, tuple[Drip[object], ...]], object]
+
+
 @dataclass(slots=True)
 class AppContextStore:
     host_app: object | None = None

@@ -105,6 +105,7 @@ def generate_grouped_library_sources(
         "from pyrolyze.api import MISSING, MissingType, MountSelector, PyrolyzeHandler",
         "from pyrolyze.backends.model import UiInterface, UiWidgetSpec",
         f"import {root_module_name.split('.', 1)[0]}",
+        *(["from pyrolyze import motion as _motion"] if any("motion" in w.extra_props for w in widgets) else []),
         "",
         f"class {class_name}:",
         "    ROOT_MODULE: ClassVar[str]",

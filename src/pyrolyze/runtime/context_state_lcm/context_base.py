@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterable, Iterator, TYPE_CHECKING, TypeVar
 
 from pyrolyze.runtime.authored_mounts import AUTHORED_MOUNT_ENGINE
-from pyrolyze.api import UIElement
+from pyrolyze.api import MISSING, UIElement
 from .lifecycle_adapter import PASS_TX_KEY, const, managed, managed_context
 from pyrolyze.runtime.app_context import APP_CONTEXT_MISSING, EMPTY_APP_CONTEXT_LOOKUP
 from pyrolyze.runtime.slot_kinds import ContextKind
@@ -547,6 +547,18 @@ class ContextBaseStateMgr(StateMgrBase):
         if result is None:
             return None
         if isinstance(result, UIElement):
+            lookup = self.effective_authored_app_context_lookup()
+            if lookup is not EMPTY_APP_CONTEXT_LOOKUP or "motion" in result.props:
+                from .override_lookup import _OverrideLookup
+                specs = getattr(getattr(factory, "__self__", None), "WIDGET_SPECS", None)
+                spec = specs.get(result.kind) if specs is not None else None
+                if spec is not None and result.props.get("motion", MISSING) is not MISSING:
+                    from pyrolyze.motion import _validate_motion
+                    _validate_motion(spec, result.props["motion"])
+                if spec is not None and isinstance(lookup, _OverrideLookup):
+                    for key, sources in lookup.native_sources().items():
+                        if key.prop_name in spec.props:
+                            result.props[key.prop_name] = key.bind(result.props.get(key.prop_name, MISSING), sources)
             source_slot_id = _native_emission_slot_identity(self)
             normalized_call_site_id = result.call_site_id if call_site_id is None else call_site_id
             normalized_slot_id = result.slot_id if result.slot_id is not None else source_slot_id

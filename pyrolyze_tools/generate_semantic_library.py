@@ -831,6 +831,7 @@ def _generate_library_source(
         "from __future__ import annotations",
         "",
         f"import {package_name}",
+        *(["from pyrolyze import motion as _motion"] if any("motion" in w.extra_props for w in widgets) else []),
         "",
         "from typing import Any, ClassVar",
         "",
@@ -1090,6 +1091,9 @@ def _render_extra_prop_spec(prop: UiPropSpec) -> str:
         return "None" if kind is None else f"AccessorKind.{kind.name}"
 
     annotation = _render_type_ref(prop.annotation.expr) if prop.annotation is not None else "None"
+    if prop.name == "motion" and prop.annotation and prop.annotation.expr.startswith("_motion."):
+        expr = prop.annotation.expr
+        annotation = f"TypeRef(expr={expr!r}, value={expr})"
     return (
         f'                "{prop.name}": UiPropSpec(name="{prop.name}", '
         f"annotation={annotation}, "
