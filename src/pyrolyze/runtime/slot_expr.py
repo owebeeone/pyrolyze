@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 import inspect
+from types import FunctionType
 from typing import TYPE_CHECKING, Any, Callable, Generic, Protocol, TypeVar
 
 from pyrolyze.api import PyrolyzeMountAdvertisement, PyrolyzeMountAdvertisementRequest
@@ -153,6 +154,10 @@ def _all_dirty_projection(value: Any) -> Any:
 
 
 def _signature_names(func: Callable[..., Any]) -> tuple[str, ...]:
+    if type(func) is FunctionType and not hasattr(func, "__wrapped__"):
+        code = func.__code__
+        if not (code.co_flags & (inspect.CO_VARARGS | inspect.CO_VARKEYWORDS)):
+            return code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]
     return tuple(inspect.signature(func).parameters)
 
 

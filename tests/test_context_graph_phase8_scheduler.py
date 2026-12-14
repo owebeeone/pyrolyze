@@ -131,6 +131,44 @@ def test_host_posting_dedupes_and_defers_rerun_until_posted_flush() -> None:
     assert posted == []
 
 
+def test_scheduler_elides_ancestor_without_pairwise_sibling_comparisons() -> None:
+    from types import SimpleNamespace
+
+    from pyrolyze.runtime.context_state_lcm._support import _InvalidationScheduler
+    from pyrolyze.runtime.context_state_lcm.render_context import RenderContextStateMgr
+
+    comparisons = 0
+
+    class Boundary:
+        def __init__(self, parent: Boundary | None = None) -> None:
+            self._owner_slot_state_mgr = (
+                None if parent is None else SimpleNamespace(_render_context_state_mgr=parent)
+            )
+
+        def _is_ancestor_boundary_of(self, other: Boundary) -> bool:
+            nonlocal comparisons
+            comparisons += 1
+            return RenderContextStateMgr._is_ancestor_boundary_of(self, other)
+
+    root = Boundary()
+    pane = Boundary(root)
+    unrelated = Boundary(root)
+    rows = [Boundary(pane) for _ in range(64)]
+    scheduler = _InvalidationScheduler()
+    scheduler.request(rows[0])
+    scheduler.request(unrelated)
+    for row in rows[1:]:
+        scheduler.request(row)
+        scheduler.request(row)
+    assert scheduler.queue == [rows[0], unrelated, *rows[1:]]
+
+    scheduler.request(pane)
+    assert scheduler.pop_next() is unrelated
+    assert scheduler.pop_next() is pane
+    assert scheduler.pop_next() is None
+    assert comparisons <= len(rows)
+
+
 def test_store_notification_from_another_thread_is_applied_on_the_render_thread() -> None:
     # Stores may notify from their own thread (grip does, from its asyncio
     # loop). Marking render state dirty there races the render thread's flush

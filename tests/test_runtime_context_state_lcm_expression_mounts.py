@@ -120,3 +120,125 @@ def test_key_comparison_replacing_token_cannot_publish_candidate_surface() -> No
     assert collection.iter_current()[0] is accepted
     assert [item.key for item in root.debug_mount_advertisements()] == ["accepted"]
     manager.rollback(PASS_TX_KEY)
+
+
+def test_nested_boundary_rerun_without_child_components_rejects_duplicate_mount_rebind() -> None:
+    from pyrolyze.backends.model import TypeRef
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime import dirtyof
+    from pyrolyze.testing.generic_backend import (
+        BuildPyroNodeBackend,
+        MountInterfaceKind,
+        MountSpec,
+        NodeGenSpec,
+        ParamSpec,
+    )
+    from tests.external_store_test_utils import StoreProbe
+
+    backend = BuildPyroNodeBackend(
+        (
+            NodeGenSpec(
+                name="node",
+                constructor=(ParamSpec(name="name", annotation=TypeRef("str")),),
+            ),
+            NodeGenSpec(
+                name="row",
+                base_name="node",
+                constructor=(ParamSpec(name="name", annotation=TypeRef("str")),),
+                mounts=(
+                    MountSpec(
+                        name="child",
+                        accepted_base="node",
+                        interface=MountInterfaceKind.ORDERED,
+                        default=True,
+                    ),
+                ),
+            ),
+        ),
+        module_name="tests.generic_backend.nested_dup_rebind",
+    )
+    backend.source_namespace()
+    store = StoreProbe("mount-key", ("initial", "side"), [])
+    effects: list[str] = []
+    namespace = load_transformed_namespace(
+        f"""
+from pyrolyze.api import advertise_mount, pyrolyze, use_effect, use_grip
+from {backend.module_name} import row
+
+@pyrolyze
+def child() -> None:
+    title, key = use_grip(source)
+    use_effect(lambda: effects.append(title), deps=(title,))
+    with row(title):
+        advertise_mount("fixed")
+        advertise_mount(key)
+
+@pyrolyze
+def panel() -> None:
+    with row("root"):
+        child()
+""",
+        module_name="tests.nested_duplicate_mount_rebind",
+        globals_dict={"source": store.ref(), "effects": effects},
+    )
+    root = _root()
+    panel = namespace["panel"]
+    try:
+        root.mount(lambda: panel._pyrolyze_meta._func(root, dirtyof()))
+        before = root.committed_ui()
+        assert effects == ["initial"]
+        effects.clear()
+
+        store.notify(("colliding", "fixed"))
+        with pytest.raises(DuplicateMountAdvertisementError, match="duplicate mount advertisement key"):
+            root.run_pending_invalidations()
+        assert root.committed_ui() == before
+        assert effects == []
+
+        store.notify(("recovered", "alt"))
+        root.run_pending_invalidations()
+        assert effects == ["recovered"]
+    finally:
+        root.unmount()
+
+
+def test_complete_mounts_skips_local_walk_for_renders_without_advertisements(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyrolyze.compiler import load_transformed_namespace
+    from pyrolyze.runtime import dirtyof
+    from pyrolyze.runtime.context_state_lcm import render_completion
+    from tests.external_store_test_utils import StoreProbe
+
+    store = StoreProbe("text", "v0", [])
+    namespace = load_transformed_namespace(
+        """
+from pyrolyze.api import UIElement, call_native, pyrolyze, use_grip
+
+@pyrolyze
+def panel() -> None:
+    value = use_grip(source)
+    call_native(UIElement)(kind="label", props={"text": value})
+""",
+        module_name="tests.no_mount_advert_walk_skip",
+        globals_dict={"source": store.ref()},
+    )
+    walks: list[object] = []
+    orig_adverts = render_completion._RenderCompletion._advertisements_for
+
+    def count_adverts(self: Any, render: Any, **kwargs: Any) -> Any:
+        walks.append(render)
+        return orig_adverts(self, render, **kwargs)
+
+    monkeypatch.setattr(render_completion._RenderCompletion, "_advertisements_for", count_adverts)
+    root = _root()
+    panel = namespace["panel"]
+    try:
+        root.mount(lambda: panel._pyrolyze_meta._func(root, dirtyof()))
+        assert walks == []
+        store.notify("v1")
+        root.run_pending_invalidations()
+        assert walks == []
+        assert root.committed_ui()[0].props["text"] == "v1"
+    finally:
+        root.unmount()

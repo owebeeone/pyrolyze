@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+from collections import OrderedDict
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Generic, Iterator, TypeVar, cast
@@ -21,7 +22,12 @@ from ..app_context import GENERATION_TRACKER_KEY, AppContextKey
 from ..function_arg_helpers import build_function_arg_dirty_map, pack_function_args
 from ..pyro_call import RuntimeSiteMetadata, resolve_runtime_pyro_call
 from ..slot_call_semantics import ExternalStoreRef
-from ..slot_call_core import runtime_context_param_name
+from ..slot_call_core import (
+    _CALLABLE_CACHE_MISSING,
+    _read_callable_annotation_cache,
+    _write_callable_annotation_cache,
+    runtime_context_param_name,
+)
 from ..slot_kinds import ContextKind
 from ..slot_identity import SlotId, SlotIdPath
 from .completion_lookup import _completion_of, _require_completion
@@ -289,22 +295,29 @@ _NATIVE_CONTEXT_ANNOTATIONS = {
 }
 
 
+_NATIVE_CTX_CACHE_ATTR = "_pyrolyze_native_ctx_param"
+
+
 def _native_context_param_name(func: Callable[..., Any]) -> str | None:
+    cached = _read_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR)
+    if cached is not _CALLABLE_CACHE_MISSING:
+        return cast("str | None", cached)
     found_name: str | None = None
     try:
         signature = inspect.signature(func)
     except (TypeError, ValueError):
+        _write_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR, None)
         return None
     parameters = tuple(signature.parameters.values())
-    if not parameters:
-        return None
-    first = parameters[0]
-    annotation = first.annotation
-    annotation_name = getattr(annotation, "__forward_arg__", annotation)
-    if annotation_name in _NATIVE_CONTEXT_ANNOTATIONS:
-        found_name = first.name
-    elif isinstance(annotation, type) and getattr(annotation, "__name__", None) in _NATIVE_CONTEXT_ANNOTATIONS:
-        found_name = first.name
+    if parameters:
+        first = parameters[0]
+        annotation = first.annotation
+        annotation_name = getattr(annotation, "__forward_arg__", annotation)
+        if annotation_name in _NATIVE_CONTEXT_ANNOTATIONS:
+            found_name = first.name
+        elif isinstance(annotation, type) and getattr(annotation, "__name__", None) in _NATIVE_CONTEXT_ANNOTATIONS:
+            found_name = first.name
+    _write_callable_annotation_cache(func, _NATIVE_CTX_CACHE_ATTR, found_name)
     return found_name
 
 
@@ -676,16 +689,79 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
 
 
 @dataclass(slots=True)
+class _PendingBoundaries:
+    entries: OrderedDict[int, tuple[Any, tuple[int, ...]]] = field(default_factory=OrderedDict)
+    ancestor_counts: dict[int, int] = field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.entries)
+
+    def __iter__(self) -> Iterator[Any]:
+        return (boundary for boundary, _ in self.entries.values())
+
+    def add(self, boundary: Any) -> None:
+        key = id(boundary)
+        if key in self.entries:
+            return
+        # A boundary's owning render stays fixed throughout its lifetime.
+        parents: list[int] = []
+        owner = boundary._owner_slot_state_mgr
+        while owner is not None:
+            parent = owner._render_context_state_mgr
+            parent_id = id(parent)
+            if parent_id in self.entries:
+                return
+            parents.append(parent_id)
+            owner = parent._owner_slot_state_mgr
+
+        if key in self.ancestor_counts:
+            for queued, ancestors in tuple(self.entries.values()):
+                if key in ancestors:
+                    self.discard(queued)
+        self.entries[key] = (boundary, tuple(parents))
+        for parent_id in parents:
+            self.ancestor_counts[parent_id] = self.ancestor_counts.get(parent_id, 0) + 1
+
+    def discard(self, boundary: Any) -> None:
+        entry = self.entries.pop(id(boundary), None)
+        if entry is not None:
+            self._remove_ancestors(entry[1])
+
+    def pop_next(self) -> Any | None:
+        if not self.entries:
+            return None
+        _, (boundary, ancestors) = self.entries.popitem(last=False)
+        self._remove_ancestors(ancestors)
+        return boundary
+
+    def _remove_ancestors(self, ancestors: tuple[int, ...]) -> None:
+        for key in ancestors:
+            remaining = self.ancestor_counts[key] - 1
+            if remaining:
+                self.ancestor_counts[key] = remaining
+            else:
+                del self.ancestor_counts[key]
+
+
+@dataclass(slots=True)
 class _InvalidationScheduler:
-    queue: list[Any] = field(default_factory=list)
-    deferred: list[Any] = field(default_factory=list)
+    _queue: _PendingBoundaries = field(default_factory=_PendingBoundaries)
+    _deferred: _PendingBoundaries = field(default_factory=_PendingBoundaries)
     active: list[Any] = field(default_factory=list)
+
+    @property
+    def queue(self) -> list[Any]:
+        return list(self._queue)
+
+    @property
+    def deferred(self) -> list[Any]:
+        return list(self._deferred)
 
     def request(self, boundary: Any) -> None:
         if self._is_blocked_by_active(boundary):
-            self._merge_boundary(self.deferred, boundary)
+            self._deferred.add(boundary)
             return
-        self._merge_boundary(self.queue, boundary)
+        self._queue.add(boundary)
 
     def enter_active(self, boundary: Any) -> None:
         self.active.append(boundary)
@@ -698,37 +774,25 @@ class _InvalidationScheduler:
         self._promote_deferred()
 
     def pop_next(self) -> Any | None:
-        if not self.queue:
-            return None
-        return self.queue.pop(0)
+        return self._queue.pop_next()
 
     def has_pending_work(self) -> bool:
-        return bool(self.queue or self.deferred)
+        return bool(self._queue or self._deferred)
 
     def remove(self, boundary: Any) -> None:
-        self.queue = [queued for queued in self.queue if queued is not boundary]
-        self.deferred = [queued for queued in self.deferred if queued is not boundary]
+        self._queue.discard(boundary)
+        self._deferred.discard(boundary)
         self.active = [active for active in self.active if active is not boundary]
 
     def _promote_deferred(self) -> None:
-        remaining: list[Any] = []
-        for boundary in self.deferred:
-            if self._is_blocked_by_active(boundary):
-                remaining.append(boundary)
-            else:
-                self._merge_boundary(self.queue, boundary)
-        self.deferred = remaining
+        if self._deferred:
+            for boundary in tuple(self._deferred):
+                if not self._is_blocked_by_active(boundary):
+                    self._deferred.discard(boundary)
+                    self._queue.add(boundary)
 
     def _is_blocked_by_active(self, boundary: Any) -> bool:
         return any(active._is_ancestor_boundary_of(boundary) for active in self.active)
-
-    def _merge_boundary(self, targets: list[Any], boundary: Any) -> None:
-        if any(queued._is_ancestor_boundary_of(boundary) for queued in targets):
-            return
-        targets[:] = [queued for queued in targets if not boundary._is_ancestor_boundary_of(queued)]
-        if any(queued is boundary for queued in targets):
-            return
-        targets.append(boundary)
 
 
 def _structured_dirty_projection(

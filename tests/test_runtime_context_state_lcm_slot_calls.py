@@ -166,3 +166,48 @@ def test_caught_keyword_failure_aborts_original_slot_call_attempt() -> None:
     assert caught.value.__cause__ is failure
     assert slot.binding is accepted
     assert root._field_only_completion.last.reuse_ready
+
+
+def test_bound_classmethod_caches_runtime_and_native_context_param_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import builtins
+    import inspect
+    from pyrolyze.runtime.context_state_lcm._support import (
+        _container_runtime_context_param_name,
+        _native_context_param_name,
+    )
+
+    class Library:
+        @classmethod
+        def widget(
+            cls,
+            a: "int | None" = None,
+            b: "str | None" = None,
+        ) -> int:
+            return 1
+
+    eval_calls = 0
+    sig_calls = 0
+    orig_eval = builtins.eval
+    orig_sig = inspect.signature
+
+    def count_eval(*args: Any, **kwargs: Any) -> Any:
+        nonlocal eval_calls
+        eval_calls += 1
+        return orig_eval(*args, **kwargs)
+
+    def count_sig(*args: Any, **kwargs: Any) -> Any:
+        nonlocal sig_calls
+        sig_calls += 1
+        return orig_sig(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "eval", count_eval)
+    monkeypatch.setattr(inspect, "signature", count_sig)
+
+    for _ in range(10):
+        assert _container_runtime_context_param_name(Library.widget) is None
+        assert _native_context_param_name(Library.widget) is None
+
+    assert sig_calls == 2
+    assert eval_calls == 2
