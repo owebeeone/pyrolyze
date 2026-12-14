@@ -23,6 +23,7 @@ Preserves all Revision 5/6 safety & semantic guarantees:
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from dataclasses import dataclass, field, replace
 import inspect
 from threading import get_ident
@@ -42,6 +43,7 @@ from pyrolyze.api import (
 )
 from pyrolyze.backends.lazy_library import DirectWidgetDescriptor
 from pyrolyze.backends.mountable_engine import MountableEngine, MountedMountableNode
+from pyrolyze.runtime._authored_mount_probe import AUTHORED_MOUNT_PROBE, default_root_index
 from pyrolyze.runtime._equality import values_changed, values_equal
 from pyrolyze.runtime.app_context import AppContextKey, AppContextStore
 from pyrolyze.runtime.context import (
@@ -275,6 +277,7 @@ class _ComponentEmit:
     slot_children: list[_EmitItem] | None = None
     # The native fiber that hosted ``slot_children`` before this render.
     body_host: _NativeFiber | None = None
+    probe_child: _PreparedProbeChild | None = None
 
 
 @dataclass(slots=True)
@@ -314,6 +317,12 @@ class _BodyAdoption:
 
     host: _NativeFiber
     keys: frozenset[tuple[Any, KeyPath]]
+
+
+@dataclass(slots=True)
+class _PreparedProbeChild:
+    fiber: _ComponentFiber
+    steps: Generator[list[_EmitItem], None, bool]
 
 
 @dataclass(slots=True, eq=False)
@@ -1933,7 +1942,91 @@ class DirectRenderContext:
         slot_children: list[_EmitItem] | None,
         body_host: _NativeFiber | None = None,
     ) -> bool:
-        """Render ``fiber``. Returns ``True`` if its emitted native roots/adverts changed.
+        steps = self._component_render_steps(
+            fiber,
+            dirty_state=dirty_state,
+            attempt=attempt,
+            is_initial=is_initial,
+            slot_children=slot_children,
+            body_host=body_host,
+        )
+        next(steps)
+        return self._apply_component_render(steps)
+
+    @staticmethod
+    def _apply_component_render(steps: Generator[list[_EmitItem], None, bool]) -> bool:
+        try:
+            next(steps)
+        except StopIteration as completed:
+            return completed.value
+        raise AssertionError("component render suspended twice")
+
+    def _prepare_probe_default(
+        self,
+        fiber: _ComponentFiber,
+        emitted: list[_EmitItem],
+        slot_children: list[_EmitItem],
+        attempt: _AttemptResourceLog,
+        prepared_children: list[_PreparedProbeChild],
+    ) -> _NativeEmit:
+        """Find the fixture's default before any participating frame commits."""
+        roots: list[_NativeEmit] = []
+        children: list[UIElement] = []
+        for child in slot_children:
+            if not isinstance(child, _NativeEmit) or child.mount_selectors is not None:
+                raise ValueError("probe caller requires plain native children")
+            children.append(UIElement(kind=child.kind, props=child.props))
+        for item in emitted:
+            if isinstance(item, _NativeEmit):
+                roots.append(item)
+                continue
+            if not isinstance(item, _ComponentEmit) or item.slot_children is not None:
+                raise ValueError("probe root requires a native widget or plain component")
+            existing = fiber.child_by_key.get((item.slot_id, item.key_path))
+            if isinstance(existing, _ComponentFiber) and _compatible_fiber(existing, item):
+                child_fiber = existing
+                is_initial = False
+            else:
+                child_fiber = self._new_component_fiber(
+                    item,
+                    depth=fiber.depth + 1,
+                    parent_native=fiber.parent_native,
+                    child_path=(fiber.full_path, item.slot_id, item.key_path),
+                )
+                is_initial = True
+            steps = self._component_render_steps(
+                child_fiber,
+                dirty_state=item.dirty_state,
+                attempt=attempt,
+                is_initial=is_initial,
+                slot_children=None,
+                probe_call=item,
+            )
+            try:
+                nested_roots = next(steps)
+            except _BodyExecutionError as error:
+                raise error.original from error
+            prepared = _PreparedProbeChild(child_fiber, steps)
+            prepared_children.append(prepared)
+            item.probe_child = prepared
+            if len(nested_roots) != 1 or not isinstance(nested_roots[0], _NativeEmit):
+                raise ValueError("probe nested component requires one directly emitted native root")
+            roots.append(nested_roots[0])
+        index = default_root_index(self.engine, [root.kind for root in roots], children)
+        return roots[index]
+
+    def _component_render_steps(
+        self,
+        fiber: _ComponentFiber,
+        *,
+        dirty_state: Any,
+        attempt: _AttemptResourceLog,
+        is_initial: bool,
+        slot_children: list[_EmitItem] | None,
+        body_host: _NativeFiber | None = None,
+        probe_call: _ComponentEmit | None = None,
+    ) -> Generator[list[_EmitItem], None, bool]:
+        """Expose body output before applying it. Return whether native roots changed.
 
         ``slot_children`` is the caller's with-body when ``fiber`` renders as an
         authored container; ``body_host`` is the native fiber that held that
@@ -1944,6 +2037,9 @@ class DirectRenderContext:
         ``_BodyExecutionError`` otherwise.
         """
         emitted: list[_EmitItem] = []
+        prepared_children: list[_PreparedProbeChild] = []
+        probe_root: _NativeEmit | None = None
+        probe_enabled = self.app_context_store.has(AUTHORED_MOUNT_PROBE)
         # Take the dirt this render consumes. Invalidations made while the body
         # runs (a setter called during render, a store that notifies at once)
         # collect in a fresh set and keep the fiber scheduled after the commit.
@@ -1964,7 +2060,7 @@ class DirectRenderContext:
         )
         if slot_children is None:
             slot_children = fiber.body_children
-        else:
+        elif not probe_enabled:
             # Kept even if this render raises: the caller committed this body,
             # so a later render of the helper's own attaches it, not an older one.
             fiber.body_children = slot_children
@@ -1975,7 +2071,7 @@ class DirectRenderContext:
             emit_target=emitted,
             key_path=(),
             mount_selectors=None,
-            providers=fiber.providers,
+            providers=fiber.providers if probe_call is None else probe_call.providers,
             existing_owner=None if is_initial else fiber,
             depth=fiber.depth,
             hosts_body=slot_children is not None,
@@ -1986,28 +2082,41 @@ class DirectRenderContext:
             else None
         )
         effective_dirty_state = _merge_dirty_states(fiber.pending_dirty_state, dirty_state)
+        args = fiber.args if probe_call is None else probe_call.args
+        kwargs = fiber.kwargs if probe_call is None else probe_call.kwargs
         try:
             meta = fiber.meta
             if meta.packed_kwargs:
                 packed = pack_function_args(
-                    meta.packed_kwarg_param_names, fiber.args, fiber.kwargs
+                    meta.packed_kwarg_param_names, args, kwargs
                 )
                 if fiber.is_classmethod_owner is not None:
                     meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, **packed)
                 else:
                     meta._func(scope, effective_dirty_state, **packed)
             elif fiber.is_classmethod_owner is not None:
-                meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
+                meta._func(fiber.is_classmethod_owner, scope, effective_dirty_state, *args, **kwargs)
             else:
-                meta._func(scope, effective_dirty_state, *fiber.args, **fiber.kwargs)
-            if slot_children is not None and not (
+                meta._func(scope, effective_dirty_state, *args, **kwargs)
+            yield emitted
+            if (
+                slot_children is not None
+                and len(emitted) > 1
+                and probe_enabled
+            ):
+                probe_root = self._prepare_probe_default(
+                    fiber, emitted, slot_children, attempt, prepared_children
+                )
+            elif slot_children is not None and not (
                 len(emitted) == 1 and isinstance(emitted[0], (_NativeEmit, _ComponentEmit))
             ):
                 # Same diagnostic as Transactional Mode: the caller's children
                 # have no single native root to attach to. A nested component
                 # root is checked the same way when it renders with them.
                 raise RuntimeError("native container helpers must emit exactly one root UIElement")
-        except Exception as exc:
+        except (Exception, GeneratorExit) as exc:
+            for prepared in prepared_children:
+                prepared.steps.close()
             if frame.tentative_subscriptions:
                 for sub in frame.tentative_subscriptions:
                     _call_collecting(sub.deactivate_and_unsubscribe, attempt.effect_errors)
@@ -2017,7 +2126,7 @@ class DirectRenderContext:
             # Keep the dirt this render consumed, and any that arrived while it ran.
             entry_dirty_slots |= fiber.dirty_slots
             fiber.dirty_slots = entry_dirty_slots
-            if self._mounting_root:
+            if self._mounting_root or isinstance(exc, GeneratorExit):
                 raise
             if not is_initial:
                 # Stay dirty so the parent re-runs this call on its next render;
@@ -2031,7 +2140,9 @@ class DirectRenderContext:
         # the caller's with-body follows the children the helper put in its root.
         # A root from a nested component call carries the body on to that call.
         if slot_children is not None:
-            root = emitted[0]
+            if probe_enabled:
+                fiber.body_children = slot_children
+            root = emitted[0] if probe_root is None else probe_root
             if isinstance(root, _NativeEmit):
                 root.children = [*root.children, *slot_children]
                 if body_host is not None:
@@ -2185,13 +2296,17 @@ class DirectRenderContext:
             if single_leaf_nf is not None or is_initial or fiber.parent_native is None
             else self._collect_native_entries(fiber.child_fibers, fiber.mount_selectors)
         )
-        structure_changed = self._reconcile_children(
-            fiber,
-            emitted,
-            parent_native=fiber.parent_native,
-            attempt=attempt,
-            is_initial=is_initial,
-        )
+        try:
+            structure_changed = self._reconcile_children(
+                fiber,
+                emitted,
+                parent_native=fiber.parent_native,
+                attempt=attempt,
+                is_initial=is_initial,
+            )
+        finally:
+            for prepared in prepared_children:
+                prepared.steps.close()
         fiber.subtree_has_value_props = _any_child_has_value_props(fiber.child_fibers)
         if not is_initial and fiber.parent_native is not None:
             if single_leaf_nf is not None:
@@ -2486,6 +2601,28 @@ class DirectRenderContext:
         for ch in reversed(children):
             attempt.teardown_errors.extend(self._release_fiber(ch))
 
+    @staticmethod
+    def _new_component_fiber(
+        item: _ComponentEmit,
+        *,
+        depth: int,
+        parent_native: _NativeFiber | None,
+        child_path: tuple[Any, ...],
+    ) -> _ComponentFiber:
+        return _ComponentFiber(
+            slot_id=item.slot_id,
+            key_path=item.key_path,
+            meta=item.meta,
+            args=item.args,
+            kwargs=item.kwargs,
+            depth=depth,
+            mount_selectors=item.mount_selectors,
+            providers=item.providers,
+            parent_native=parent_native,
+            is_classmethod_owner=item.is_classmethod_owner,
+            full_path=child_path,
+        )
+
     def _mount_emitted_item(
         self,
         item: _NativeEmit | _ComponentEmit | _GroupEmit | _MountAdvertEmit,
@@ -2503,28 +2640,26 @@ class DirectRenderContext:
         """
         child_path = (owner_path, item.slot_id, item.key_path)
         if isinstance(item, _ComponentEmit):
-            cf = _ComponentFiber(
-                slot_id=item.slot_id,
-                key_path=item.key_path,
-                meta=item.meta,
-                args=item.args,
-                kwargs=item.kwargs,
-                depth=depth,
-                mount_selectors=item.mount_selectors,
-                providers=item.providers,
-                parent_native=parent_native,
-                is_classmethod_owner=item.is_classmethod_owner,
-                full_path=child_path,
+            prepared = item.probe_child
+            cf = (
+                self._new_component_fiber(
+                    item, depth=depth, parent_native=parent_native, child_path=child_path
+                )
+                if prepared is None
+                else prepared.fiber
             )
             try:
-                self._render_component_fiber(
-                    cf,
-                    dirty_state=_EMPTY_DIRTY_STATE,
-                    attempt=attempt,
-                    is_initial=True,
-                    slot_children=item.slot_children,
-                    body_host=item.body_host,
-                )
+                if prepared is None:
+                    self._render_component_fiber(
+                        cf,
+                        dirty_state=_EMPTY_DIRTY_STATE,
+                        attempt=attempt,
+                        is_initial=True,
+                        slot_children=item.slot_children,
+                        body_host=item.body_host,
+                    )
+                else:
+                    self._apply_component_render(prepared.steps)
             except BaseException:
                 attempt.teardown_errors.extend(self._release_fiber(cf))
                 raise
@@ -2647,6 +2782,11 @@ class DirectRenderContext:
         *,
         attempt: _AttemptResourceLog,
     ) -> bool:
+        if item.probe_child is not None:
+            assert item.probe_child.fiber is fiber
+            fiber.args = item.args
+            fiber.kwargs = item.kwargs
+            return self._apply_component_render(item.probe_child.steps)
         if (
             not fiber.dirty
             and fiber.pending_dirty_state is None

@@ -685,7 +685,12 @@ class _PyrolyzeContainerCallHandle(AbstractContextManager[Any]):
                     )
             if result is not None:
                 raise TypeError("@pyrolyze functions must return None")
-            self.slot.helper_root()
+            from pyrolyze.runtime._authored_mount_probe import AUTHORED_MOUNT_PROBE
+
+            if self.slot.has_app_context(AUTHORED_MOUNT_PROBE):
+                self.slot.helper_roots()
+            else:
+                self.slot.helper_root()
         except BaseException:
             self.slot._rollback_scope_pass()
             self.slot.expects_native_root = False

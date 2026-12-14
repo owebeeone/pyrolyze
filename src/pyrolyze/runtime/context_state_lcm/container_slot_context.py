@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pyrolyze.api import UIElement
+from pyrolyze.runtime._authored_mount_probe import AUTHORED_MOUNT_PROBE, default_root_index
 from pyrolyze.runtime.slot_identity import ModuleId
 
 from .component_call_slot_context import ComponentCallSlotContextStateMgr
@@ -71,8 +72,8 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
             if self._is_helper_child(child_slot_id)
         ]
 
-    def helper_root(self) -> UIElement:
-        """The single root element the helper body produced.
+    def helper_roots(self) -> tuple[UIElement, ...]:
+        """Eligible native roots emitted by the helper body.
 
         The root is emitted by the helper itself or comes from one nested
         component call (or container), recursively. A root that only comes out
@@ -81,23 +82,38 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
         """
         helper_children = self._helper_children()
         elements = self.own_ui_state + self.child_ui(helper_children)
-        if len(elements) != 1 or not all(_yields_root_directly(c) for c in helper_children):
+        if not elements or not all(_yields_root_directly(c) for c in helper_children):
             raise RuntimeError("native container helpers must emit exactly one root UIElement")
-        return elements[0]
+        return elements
+
+    def helper_root(self) -> UIElement:
+        roots = self.helper_roots()
+        if len(roots) != 1:
+            raise RuntimeError("native container helpers must emit exactly one root UIElement")
+        return roots[0]
 
     def build_committed_ui(self) -> tuple[Any, ...]:
         if not (self._expects_native_root or self._committed_native_root):
             return ContextBaseStateMgr.build_committed_ui(self)
-        root = self.helper_root()
+        if self.has_app_context(AUTHORED_MOUNT_PROBE):
+            roots = self.helper_roots()
+        else:
+            roots = (self.helper_root(),)
         body_elements = self.child_ui(
             child
             for child_slot_id, child in self.children_state.items()
             if not self._is_helper_child(child_slot_id)
         )
         if not body_elements:
-            return (root,)
+            return roots
+        index = 0
+        if len(roots) > 1:
+            engine = self.get_app_context(AUTHORED_MOUNT_PROBE)
+            index = default_root_index(engine, tuple(root.kind for root in roots), body_elements)
+        root = roots[index]
         # The with-body follows any children the helper placed inside the root.
         return (
+            *roots[:index],
             UIElement(
                 kind=root.kind,
                 props=root.props,
@@ -105,6 +121,7 @@ class ContainerSlotContextStateMgr(RerunnableSlotContextStateMgr):
                 call_site_id=root.call_site_id,
                 slot_id=root.slot_id,
             ),
+            *roots[index + 1 :],
         )
 
 
