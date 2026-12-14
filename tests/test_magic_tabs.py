@@ -43,6 +43,8 @@ def test_dock_only_and_stale_floating_close_keep_the_binding() -> None:
     dock_only = Workbench(("left",), bind)
     opened = dock_only.open("loan 842", region="left")
     assert isinstance(opened, Applied) and opened.tab_id is not None
+    assert not dock_only.show_tab_chooser
+    assert Workbench(("left",), bind, show_tab_chooser=True).show_tab_chooser
     assert isinstance(dock_only.detach(opened.tab_id), Rejected)
     assert dock_only.snapshot.regions[0].tabs[0].id == opened.tab_id
 
@@ -62,6 +64,31 @@ def test_dock_only_and_stale_floating_close_keep_the_binding() -> None:
     assert isinstance(desk.request_window_close(current_host), Applied)
     assert desk.snapshot.regions[1].tabs[0].id == tab_id
     assert len(calls) == 2
+
+
+def test_only_current_floating_host_can_drag_back() -> None:
+    from pyrolyze.magic_tabs.drag import DockDrag, PaneHit
+
+    desk = Workbench(("main",), lambda _: TabBinding("Inspector", _content), allow_detach=True)
+    desk.register_outlet()
+    opened = desk.open("demo", region="main")
+    assert isinstance(opened, Applied) and opened.tab_id is not None
+    tab = opened.tab_id
+    desk.detach(tab)
+    old, = desk.presentation.floating
+    drag = DockDrag(desk, old, tab)
+    pane = PaneHit("main", (0, 0, 400, 300), ())
+    cue = drag.resolve(pane, (200, 150))
+    assert cue is not None
+    desk.request_window_close(old)
+    desk.detach(tab)
+    assert drag.release(cue, cue) is None
+    assert DockDrag(desk, old, tab).resolve(pane, (200, 150)) is None
+    current, = desk.presentation.floating
+    drag = DockDrag(desk, current, tab)
+    cue = drag.resolve(pane, (200, 150))
+    assert isinstance(drag.release(cue, cue), Applied)
+    assert not desk.presentation.floating and desk.presentation.regions[0].selected == tab
 
 
 def test_disposal_from_close_callback_waits_for_callback_to_finish() -> None:
@@ -619,3 +646,40 @@ def test_drag_guides_offer_only_available_actions_and_follow_pointer() -> None:
     assert join is not None and join.edge is None and join.incoming == target.bounds
     assert isinstance(drag.release(join, join), Applied)
     assert tuple(tab.id for tab in desk.presentation.regions[1].tabs) == (other, moving)
+
+
+def test_keyboard_target_for_window_focus_outside_panes() -> None:
+    desk = Workbench(("left", "right"), lambda _: TabBinding("Document", _content))
+    assert desk.tab_cycle_region() is None
+    for side in ("left", "left", "right"):
+        desk.open("doc", region=side)
+    assert desk.tab_cycle_region() == "left"
+    desk.open("doc", region="right")
+    assert desk.tab_cycle_region() == "right"
+    desk.dispose()
+
+
+def test_closable_tabs_keep_dock_distinct_from_close_and_reject_stale_windows() -> None:
+    releases: list[str] = []
+    desk = Workbench(("left", "right"), lambda req: TabBinding("Doc", _content,
+                     release=lambda: releases.append(str(req.descriptor))),
+                     allow_detach=True, closable_tabs=True)
+    desk.register_outlet()
+    first = desk.open("first", region="left")
+    second = desk.open("second", region="right")
+    assert isinstance(first, Applied) and first.tab_id is not None
+    assert isinstance(second, Applied) and second.tab_id is not None
+    desk.detach(first.tab_id)
+    old, = desk.presentation.floating
+    assert isinstance(desk.dock(old), Applied)
+    assert not releases
+    desk.detach(first.tab_id)
+    current, = desk.presentation.floating
+    assert isinstance(desk.request_window_close(old), Rejected)
+    assert isinstance(desk.request_window_close(current), Applied)
+    assert not desk.presentation.floating and releases == ["first"]
+    assert desk.presentation.active == second.tab_id
+    assert isinstance(desk.close_selected("left"), Rejected)
+    assert isinstance(desk.close_selected(), Applied)
+    assert releases == ["first", "second"]
+    desk.dispose()

@@ -130,7 +130,10 @@ class Workbench:
     """Own one workbench's tabs. Make commands on the owning UI thread.
 
     Enable detach and register the app's owned-window outlet before floating
-    a tab. Floating windows re-dock into their last region.
+    a tab. Floating windows re-dock into their last region. Set
+    show_tab_chooser=True to add a menu alongside multi-tab strips.
+    Set closable_tabs=True for close buttons, keyboard close and native window
+    close that retires the tab. Use dock() explicitly to retain the instance.
     """
 
     def __init__(
@@ -139,6 +142,8 @@ class Workbench:
         bind: Callable[[BindRequest], TabBinding],
         *,
         allow_detach: bool = False,
+        show_tab_chooser: bool = False,
+        closable_tabs: bool = False,
         on_closed: Callable[[TabClosed], None] | None = None,
         layout: PaneLayout | None = None,
         responsive: tuple[LayoutVariant, ...] = (),
@@ -157,6 +162,8 @@ class Workbench:
         self._active: TabId | None = None
         self._bind = bind
         self._allow_detach = allow_detach
+        self.show_tab_chooser = show_tab_chooser
+        self.closable_tabs = closable_tabs
         self._outlet: object | None = None
         self._on_closed = on_closed
         self._bindings: dict[TabId, _BindingLifetime] = {}
@@ -211,6 +218,18 @@ class Workbench:
         self._active = tab_id
         self._publish()
         return Applied(tab_id)
+
+    def tab_cycle_region(self) -> str | None:
+        """Target when keyboard focus is outside the panes in the dock window."""
+        state = self.presentation
+        first = None
+        for region in state.regions:
+            if len(region.tabs) > 1:
+                if region.selected == state.active:
+                    return region.id
+                if first is None:
+                    first = region.id
+        return first
 
     def select(self, tab_id: TabId, *, from_region: str | None = None) -> Result:
         """Activate a tab, validating the source region of native selections."""
@@ -289,10 +308,30 @@ class Workbench:
         return Rejected("tab is not docked")
 
     def request_window_close(self, host: Floating) -> Result:
-        """Re-dock only if the close request belongs to the current floating host."""
-        return self._run(lambda: self._close_window(host))
+        """Respect the workbench close policy and reject superseded windows."""
+        if not self.closable_tabs:
+            return self.dock(host)
+        if host not in self._floating:
+            return Rejected("floating host is no longer current")
+        return self.close(host.tab.id)
 
-    def _close_window(self, host: Floating) -> Result:
+    def close_selected(self, region_id: str | None = None) -> Result:
+        """Keyboard close targets only the selected tab in the focused dock."""
+        if not self.closable_tabs:
+            return Rejected("tab close controls are disabled")
+        state = self.presentation
+        for region in state.regions:
+            if region.selected is not None and (
+                region.id == region_id if region_id is not None else region.selected == state.active
+            ):
+                return self.close(region.selected)
+        return Rejected("no selected docked tab")
+
+    def dock(self, host: Floating) -> Result:
+        """Return the current floating host to its home without retiring it."""
+        return self._run(lambda: self._dock(host))
+
+    def _dock(self, host: Floating) -> Result:
         if host not in self._floating:
             return Rejected("floating host is no longer current")
         self._return_float(host.tab.id)

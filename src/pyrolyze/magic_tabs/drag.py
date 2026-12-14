@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from ._layout import MIN_PANE_SIZE, PaneBounds, SplitEdge, pane_bounds, split_edge_at, split_group
-from ._workbench import Result, TabId, Workbench
+from ._workbench import Floating, Result, TabId, Workbench
 
 PANE_GAP = 4
 type HitBounds = tuple[float, float, float, float]
@@ -99,15 +99,19 @@ def _badge_bounds(point: tuple[float, float], viewport: PaneBounds, text: str,
 class DockDrag:
     """Resolve and consume one drag against a specific workbench projection."""
 
-    def __init__(self, workbench: Workbench, source: str, tab_id: TabId) -> None:
+    def __init__(self, workbench: Workbench, source: str | Floating, tab_id: TabId) -> None:
         self.workbench = workbench
         self.source = source
         self.tab_id = tab_id
         self.arrangement = workbench.presentation
         self._token = object()
         self._ended = False
-        self._attached = any(region.id == source and any(tab.id == tab_id for tab in region.tabs)
-                             for region in self.arrangement.regions)
+        if isinstance(source, Floating):
+            # A second tear-off of the same tab belongs to a different window.
+            self._attached = source in self.arrangement.floating and source.tab.id == tab_id
+        else:
+            self._attached = any(region.id == source and any(tab.id == tab_id for tab in region.tabs)
+                                 for region in self.arrangement.regions)
 
     def zones(self, pane: PaneHit) -> tuple[DragLabel, ...]:
         """Use the same targets for painting and hit testing, below the tab strip."""
