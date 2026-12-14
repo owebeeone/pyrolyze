@@ -71,6 +71,10 @@ class Arrangement:
     revision: int = 0
     layout: PaneLayout | None = None
 
+    def current_tab(self, host: Floating) -> Tab:
+        """The floating host retains its original tab for the lifetime of the window."""
+        return next((tab for tab in self.tabs if tab.id == host.tab.id), host.tab)
+
     @property
     def docking_layout(self) -> PaneLayout:
         if self.layout is not None:
@@ -218,6 +222,20 @@ class Workbench:
         self._active = tab_id
         self._publish()
         return Applied(tab_id)
+
+    def rename(self, tab_id: TabId, title: str) -> Result:
+        """Publish a new label without changing placement, focus or window identity."""
+        def apply() -> Result:
+            tab = self._tabs.get(tab_id)
+            if tab is None:
+                return Rejected("unknown tab")
+            if tab.title == title:
+                return Unchanged()
+            self._tabs[tab_id] = replace(tab, title=title)
+            self._publish()
+            return Applied(tab_id)
+
+        return self._run(apply)
 
     def tab_cycle_region(self) -> str | None:
         """Target when keyboard focus is outside the panes in the dock window."""
