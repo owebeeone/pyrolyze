@@ -9,6 +9,18 @@ from pyrolyze.motion import (
 )
 
 
+def test_only_explicit_user_policy_overrides_platform_reduction():
+    default = MotionPolicy()
+    assert default.effective_mode(True) == Mode.REDUCED
+    override = default.with_defaults(follow_system=False)
+    assert default.nested(override).effective_mode(True) == Mode.NORMAL
+    assert override.with_defaults(layout=LayoutMotion()).effective_mode(True) == Mode.NORMAL
+    assert default.with_defaults(mode=Mode.REDUCED).nested(override).effective_mode(True) == Mode.REDUCED
+    assert override.with_defaults(mode=Mode.INSTANT).effective_mode(False) == Mode.INSTANT
+    with pytest.raises(TypeError):
+        default.with_defaults(follow_system=None)
+
+
 def test_motion_defaults_and_restrictions():
     off = MOTION_POLICY.factory(None)
     assert off == MotionPolicy()

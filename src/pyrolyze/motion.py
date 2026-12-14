@@ -116,8 +116,11 @@ class MotionPolicy:
     layout: LayoutMotion | Motion = Motion.OFF
     button: ButtonMotion | Motion = Motion.OFF
     background: BackgroundMotion | Motion = Motion.OFF
+    follow_system: bool = True
 
     def __post_init__(self) -> None:
+        if type(self.follow_system) is not bool:
+            raise TypeError("follow_system must be a boolean")
         if not isinstance(self.mode, Mode):
             raise TypeError("mode must be a Mode")
         for family, value in ((LayoutMotion, self.layout), (ButtonMotion, self.button),
@@ -125,7 +128,12 @@ class MotionPolicy:
             if not isinstance(value, (family, Motion)):
                 raise TypeError(f"expected {family.__name__} or Motion")
 
+    def effective_mode(self, reduced: bool) -> Mode:
+        """Only an explicit user choice may opt out of the platform preference."""
+        return self.mode.restrict(Mode.REDUCED) if self.follow_system and reduced else self.mode
+
     def with_defaults(self, *, mode: Mode | MissingType = MISSING,
+                      follow_system: bool | MissingType = MISSING,
                       layout: LayoutMotion | Motion | MissingType = MISSING,
                       button: ButtonMotion | Motion | MissingType = MISSING,
                       background: BackgroundMotion | Motion | MissingType = MISSING) -> MotionPolicy:
@@ -134,6 +142,7 @@ class MotionPolicy:
             self.layout if layout is MISSING else layout,
             self.button if button is MISSING else button,
             self.background if background is MISSING else background,
+            self.follow_system if follow_system is MISSING else follow_system,
         )
 
     def nested(self, child: MotionPolicy) -> MotionPolicy:
