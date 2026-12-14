@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from frozendict import frozendict
 
 from pyrolyze.backends.mounts import (
@@ -76,8 +77,12 @@ class _AppendOnlyParent:
 class _FakePackParent:
     def __init__(self) -> None:
         self.children: list[_FakePackChild] = []
+        self.pack_slaves_calls = 0
+        self.pack_slaves_child_count = 0
 
     def pack_slaves(self) -> tuple[_FakePackChild, ...]:
+        self.pack_slaves_calls += 1
+        self.pack_slaves_child_count += len(self.children)
         return tuple(self.children)
 
 
@@ -504,6 +509,105 @@ def test_apply_mount_state_enforces_single_mount_limits() -> None:
         assert "max_children" in str(exc)
     else:
         raise AssertionError("expected single-mount validation failure")
+
+
+@pytest.mark.parametrize("retained_count", (100, 200, 400))
+def test_apply_mount_state_appends_tk_pack_child_with_one_order_query(retained_count: int) -> None:
+    parent = _FakePackParent()
+    mount_point = _tk_pack_mount_point()
+    retained = tuple(_FakePackChild(f"child_{index}") for index in range(retained_count))
+    old_order = _ordered_state(*retained)
+    old_state = MountState(
+        mount_point=mount_point,
+        instance_key=mount_point.instance_key({}),
+        values=frozendict({"side": "left", "fill": "x"}),
+        objects=old_order.objects,
+    )
+    apply_mount_state(parent, old_state=None, new_state=old_state)
+    parent.pack_slaves_calls = 0
+    parent.pack_slaves_child_count = 0
+    for child in retained:
+        child.operations.clear()
+
+    appended = _FakePackChild("appended")
+    builder = OrderedMountStateBuilder.from_state(old_order)
+    builder.place(retained_count, MountedRef(node_id=("node", retained_count), value=appended))
+    new_order = builder.build()
+    new_state = replace(old_state, objects=new_order.objects)
+
+    apply_mount_state(parent, old_state=old_state, new_state=new_state, ordered_state=new_order)
+
+    assert parent.pack_slaves_calls == 1
+    assert parent.pack_slaves_child_count == retained_count
+    assert parent.children == [*retained, appended]
+    assert [op[0] for op in appended.operations] == ["pack"]
+    assert all(child.operations == [] for child in retained)
+
+
+@pytest.mark.parametrize("attribute_exists", (False, True))
+def test_apply_mount_state_handles_pack_parent_without_order_query(
+    monkeypatch: pytest.MonkeyPatch,
+    attribute_exists: bool,
+) -> None:
+    parent = _FakePackParent()
+    mount_point = _tk_pack_mount_point()
+    children = tuple(_FakePackChild(name) for name in ("first", "second"))
+    for child in children:
+        child.pack(in_=parent, side="left", fill="x")
+    if attribute_exists:
+        monkeypatch.setattr(_FakePackParent, "pack_slaves", None)
+    else:
+        monkeypatch.delattr(_FakePackParent, "pack_slaves")
+    state = MountState(
+        mount_point=mount_point,
+        instance_key=mount_point.instance_key({}),
+        values=frozendict({"side": "left", "fill": "x"}),
+        objects=_ordered_state(*children).objects,
+    )
+
+    apply_mount_state(parent, old_state=None, new_state=state)
+
+    assert parent.children == list(children)
+    assert parent.pack_slaves_calls == 0
+
+
+def test_apply_mount_state_refreshes_pack_order_after_unanchored_configure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tkinter = pytest.importorskip("tkinter")
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError as exc:
+        pytest.skip(f"Tk root unavailable: {exc}")
+    root.withdraw()
+    try:
+        parent = tkinter.Frame(root)
+        children = tuple(tkinter.Frame(parent) for _ in range(3))
+        for child in children:
+            child.pack(side="left", fill="x")
+        query_order = parent.pack_slaves
+        snapshots: list[tuple[object, ...]] = []
+
+        def record_order() -> tuple[object, ...]:
+            order = tuple(query_order())
+            snapshots.append(order)
+            return order
+
+        monkeypatch.setattr(parent, "pack_slaves", record_order)
+        mount_point = _tk_pack_mount_point()
+        state = MountState(
+            mount_point=mount_point,
+            instance_key=mount_point.instance_key({}),
+            values=frozendict({"side": "left", "fill": "x"}),
+            objects=_ordered_state(*reversed(children)).objects,
+        )
+
+        apply_mount_state(parent, old_state=None, new_state=state)
+
+        assert snapshots == [children, children]
+        assert tuple(query_order()) == tuple(reversed(children))
+    finally:
+        root.destroy()
 
 
 def test_apply_mount_state_reorders_tk_pack_mount_without_full_forget_rebuild() -> None:

@@ -455,6 +455,52 @@ def _sync_child_geometry_mount(
             getattr(ref.value, method_name)(**resolved_values)
 
 
+@dataclass(slots=True)
+class _PackOrder:
+    _neighbors: dict[int, tuple[object | None, object | None]]
+    _last: object | None
+
+    @classmethod
+    def from_children(cls, children: Sequence[object]) -> _PackOrder:
+        return cls(
+            _neighbors={
+                id(child): (
+                    children[index - 1] if index > 0 else None,
+                    children[index + 1] if index + 1 < len(children) else None,
+                )
+                for index, child in enumerate(children)
+            },
+            _last=children[-1] if children else None,
+        )
+
+    def is_before(self, child: object, before: object | None) -> bool:
+        neighbors = self._neighbors.get(id(child))
+        return neighbors is not None and neighbors[1] is before
+
+    def remove(self, child: object) -> None:
+        neighbors = self._neighbors.pop(id(child), None)
+        if neighbors is None:
+            return
+        previous, following = neighbors
+        if previous is not None:
+            self._neighbors[id(previous)] = (self._neighbors[id(previous)][0], following)
+        if following is not None:
+            self._neighbors[id(following)] = (previous, self._neighbors[id(following)][1])
+        else:
+            self._last = previous
+
+    def place(self, child: object, before: object | None) -> None:
+        self.remove(child)
+        previous = self._last if before is None else self._neighbors[id(before)][0]
+        if previous is not None:
+            self._neighbors[id(previous)] = (self._neighbors[id(previous)][0], child)
+        if before is not None:
+            self._neighbors[id(before)] = (child, self._neighbors[id(before)][1])
+        else:
+            self._last = child
+        self._neighbors[id(child)] = (previous, before)
+
+
 def _sync_child_pack_mount(
     parent: object,
     states: Sequence[MountState],
@@ -464,6 +510,7 @@ def _sync_child_pack_mount(
     desired_ids = {id(widget) for widget, _values in desired}
     manager_query = getattr(parent, "pack_slaves", None)
     current_children = tuple(manager_query()) if callable(manager_query) else ()
+    pack_order = _PackOrder.from_children(current_children) if callable(manager_query) else None
     if detach_name is not None:
         for child in current_children:
             if id(child) in desired_ids:
@@ -471,11 +518,13 @@ def _sync_child_pack_mount(
             if getattr(child, "winfo_manager", lambda: "")() != "pack":
                 continue
             getattr(child, detach_name)()
+            if pack_order is not None:
+                pack_order.remove(child)
 
     anchor: object | None = None
     for child, values in reversed(desired):
         if getattr(child, "winfo_manager", lambda: "")() == "pack":
-            if _pack_geometry_matches(parent, child, before=anchor, values=values):
+            if pack_order is not None and _pack_geometry_matches(pack_order, child, before=anchor, values=values):
                 anchor = child
                 continue
             configure_values = {
@@ -486,11 +535,21 @@ def _sync_child_pack_mount(
             if anchor is not None:
                 configure_values["before"] = anchor
             getattr(child, "pack_configure")(**configure_values)
+            if pack_order is not None:
+                if anchor is None and not pack_order.is_before(child, None):
+                    # Unanchored configure need not append an existing child. Refresh
+                    # this boundary once; anchored moves have a known final position.
+                    current_children = tuple(manager_query()) if callable(manager_query) else ()
+                    pack_order = _PackOrder.from_children(current_children)
+                else:
+                    pack_order.place(child, anchor)
         else:
             place_values = dict(values)
             if anchor is not None:
                 place_values["before"] = anchor
             getattr(child, "pack")(**place_values)
+            if pack_order is not None:
+                pack_order.place(child, anchor)
         anchor = child
 
 
@@ -538,20 +597,13 @@ def _flatten_child_geometry_entries(
 
 
 def _pack_geometry_matches(
-    parent: object,
+    pack_order: _PackOrder,
     child: object,
     *,
     before: object | None,
     values: Mapping[str, Any],
 ) -> bool:
-    manager_query = getattr(parent, "pack_slaves", None)
-    current_children = tuple(manager_query()) if callable(manager_query) else ()
-    try:
-        index = current_children.index(child)
-    except ValueError:
-        return False
-    current_before = current_children[index + 1] if index + 1 < len(current_children) else None
-    if current_before is not before:
+    if not pack_order.is_before(child, before):
         return False
     pack_info = getattr(child, "pack_info", None)
     if not callable(pack_info):
