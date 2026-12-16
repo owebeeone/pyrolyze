@@ -300,6 +300,8 @@ class _NativeEmit:
     previous: _NativeFiber | None = None
     route_owner: _ComponentFiber | None = None
     relocation: _RoutedMove | None = None
+    # Native placement ownership and public mount visibility are independent.
+    seals_mounts: bool = False
 
 
 @dataclass(slots=True)
@@ -2679,13 +2681,16 @@ class DirectRenderContext:
     ) -> None:
         anchors: list[tuple[_NativeEmit, _OwnerFiber | None, list[_EmitItem], _MountAdvertEmit]] = []
 
+        has_surface = len(roots) != 1
+
         def collect(
             host: _NativeEmit, entries: list[_EmitItem], previous: _OwnerFiber | None,
             *, sole_root: bool,
         ) -> None:
+            nonlocal has_surface
             for entry in entries:
                 prior = None if previous is None else previous.child_by_key.get((entry.slot_id, entry.key_path))
-                if isinstance(entry, _NativeEmit) and entry.route_owner is None:
+                if isinstance(entry, _NativeEmit) and not entry.seals_mounts:
                     collect(entry, entry.children, entry.previous, sole_root=False)
                 elif isinstance(entry, _GroupEmit):
                     old_group = prior if isinstance(prior, _GroupFiber) else None
@@ -2698,6 +2703,8 @@ class DirectRenderContext:
                         collect(root, root.children, root.previous, sole_root=False)
                 elif isinstance(entry, _MountAdvertEmit):
                     ad = entry.advertisement
+                    if ad.expose or ad.sealed:
+                        has_surface = True
                     if ad.expose and ad.surface_owner_id == id(fiber):
                         anchors.append((host, previous, entries, entry))
                     elif sole_root and not (ad.expose or ad.sealed or ad.forwarded):
@@ -2737,9 +2744,15 @@ class DirectRenderContext:
                         output.relocation = move
                         moves.append(move)
 
+        # Match needs_route_plan and seal_exposed_mounts. A plain one-root
+        # wrapper still owns placement, but must pass through its caller's
+        # forwards. Routed component records stay opaque: their native roots
+        # have already been projected at the physical destinations.
+        seal_body = has_surface or self._has_public_request(slot_children)
+
         def place(node: _NativeEmit, selectors: tuple[SlotSelector, ...] | None) -> None:
             requests.append(selectors)
-            output = replace(node, mount_selectors=selectors, route_owner=fiber)
+            output = replace(node, mount_selectors=selectors, route_owner=fiber, seals_mounts=seal_body)
             advertisement = select_public_mount(self.engine, selectors, adverts, local)
             element = UIElement(kind=node.kind, props=node.props)
             if advertisement is not None:
@@ -3279,6 +3292,8 @@ class DirectRenderContext:
     @staticmethod
     def _has_public_request(entries: list[_EmitItem]) -> bool:
         for entry in entries:
+            if isinstance(entry, _MountAdvertEmit) and is_forward_declaration(entry.advertisement):
+                return True
             if isinstance(entry, _GroupEmit):
                 if any(isinstance(term, MountKeySelector) for term in entry.mount_selectors or ()):
                     return True

@@ -821,6 +821,87 @@ def flush():
 '''
 
 
+ROUTED_NATIVE_SOURCE = """
+@pyrolyze
+def wrapper() -> None:
+    Box(text="outer")
+
+
+@pyrolyze
+def pane() -> None:
+    with Box(text="pane"):
+        advertise_mount("inside", target=default, expose=True)
+        Leaf(text="owned")
+
+
+@pyrolyze
+def surface() -> None:
+    with wrapper():
+        with Box(text="routed"):
+            advertise_mount("local", target=default)
+            with pane():
+                advertise_mount("page", target=mount_key("inside"), expose=True)
+
+
+@pyrolyze
+def app(control: dict) -> None:
+    value, change = use_state("initial")
+    control["change"] = change
+    with surface():
+        with mount(mount_key("page")):
+            Leaf(text=value)
+"""
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("component_root", [False, True])
+def test_forward_through_routed_native_child(mode: str, component_root: bool) -> None:
+    source = ROUTED_NATIVE_SOURCE
+    if component_root:
+        source = source.replace(
+            '    Box(text="outer")',
+            '    host()\n\n\n@pyrolyze\ndef host() -> None:\n    Box(text="outer")',
+        )
+    _run_placement_regression(mode, source, FLUSH + """
+def expected(value):
+    pane = ["pane", [[value, []], ["owned", []]]]
+    return ["outer", [["routed", [pane]]]]
+
+
+assert snapshot(node.mountable) == expected("initial")
+child = node.mountable.children[0].children[0].children[0]
+control["change"]("updated")
+flush()
+assert snapshot(node.mountable) == expected("updated")
+assert node.mountable.children[0].children[0].children[0] is child
+""")
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+@pytest.mark.parametrize("key", ["inside", "local"])
+def test_routed_native_child_keeps_sealed_and_local_keys_private(mode: str, key: str) -> None:
+    source = ROUTED_NATIVE_SOURCE.replace('mount_key("page")', f'mount_key("{key}"), default')
+    _run_placement_regression(mode, source, """
+# The private key must miss and fall back to the outer root.
+pane = ["pane", [["owned", []]]]
+assert snapshot(node.mountable) == ["outer", [["routed", [pane]], ["initial", []]]]
+""")
+
+
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_explicit_surface_seals_a_routed_caller_subtree(mode: str) -> None:
+    source = ROUTED_NATIVE_SOURCE.replace(
+        '    Box(text="outer")',
+        '    with Box(text="outer"):\n'
+        '        advertise_mount("content", target=default, default=True, expose=True)',
+    ).replace('mount_key("page")', 'mount_key("page"), default')
+    _run_placement_regression(mode, source, """
+# A subtree attached to a public mount cannot expand the recipient's surface.
+pane = ["pane", [["owned", []]]]
+assert snapshot(node.mountable) == ["outer", [["routed", [pane]], ["initial", []]]]
+""")
+
+
 @pytest.mark.parametrize("mode", ["transactional", "direct"])
 def test_authored_roots_keep_native_call_order_and_caller_provenance(mode: str) -> None:
     _run_placement_regression(mode, '''
