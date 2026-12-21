@@ -359,6 +359,35 @@ print("PROBE:" + json.dumps(snapshot(node.mountable)))
     ]
 
 
+@pytest.mark.parametrize("mode", ["transactional", "direct"])
+def test_routed_native_replacement_unmounts_old_widget_before_mount(mode: str) -> None:
+    prelude = SOURCE.split("@pyrolyze\ndef heading", 1)[0]
+    source = MOVE_SOURCE.removeprefix(prelude).replace(
+        '    Leaf(text=f"action:{count}")',
+        '''    def attach(widget):
+        control["widget"] = widget
+        control.setdefault("lifecycle", []).append(("mount", widget))
+
+    def detach(widget):
+        control["widget"] = None
+        control["lifecycle"].append(("unmount", widget))
+
+    call_native(leaf)(text=f"action:{count}", on_mount=attach, on_unmount=detach)''',
+    )
+    _run_placement_regression(mode, source, FLUSH + """
+old_widget = control["widget"]
+control["set_move"](True)
+flush()
+replacement = node.mountable.children[1].children[1]
+assert replacement is not old_widget
+assert control["lifecycle"] == [
+    ("mount", old_widget), ("unmount", old_widget), ("mount", replacement),
+], [event for event, _ in control["lifecycle"]]
+assert control["widget"] is replacement
+assert old_widget.disposed
+""")
+
+
 SPLIT_SOURCE = COMPONENT_SOURCE.replace(
     '    Leaf(text=f"action:{count}")',
     '''    with mount(mount_key("actions")):

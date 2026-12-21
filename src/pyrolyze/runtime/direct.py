@@ -4300,23 +4300,21 @@ class DirectRenderContext:
         moving.mount_selectors = selectors
         if host is old_host:
             return
-        old_roots = self._live_native_roots([moving])
-        try:
-            self._recreate_natives([moving], host, old_host.mounted.mountable)
-        finally:
-            for node in old_roots:
-                try:
-                    self._release_native(node)
-                except Exception as exc:
-                    raise _NativeFault(exc) from exc
+        # Old on_unmount handlers must clear shared refs before replacement
+        # on_mount handlers set them. The flush still defers native disposal.
+        for node in self._live_native_roots([moving]):
+            try:
+                self._release_native(node)
+            except Exception as exc:
+                raise _NativeFault(exc) from exc
+        self._recreate_natives([moving], host, old_host.mounted.mountable)
 
     def _adopt_body(self, nf: _NativeFiber, adoption: _BodyAdoption) -> None:
         """Move a with-body's fibers from the container's previous root into ``nf``.
 
-        The fibers keep their state, hooks and effects; only their native
-        objects are re-created under ``nf`` (as on a container remount), and
-        the old objects are released. ``nf``'s reconcile then matches the
-        with-body's emits against them.
+        The fibers keep their state, hooks and effects. Their native objects
+        are replaced under ``nf`` as on a container remount. Reconciliation
+        then matches the with-body's emits against the retained fibers.
         """
         host = adoption.host
         moved = [
@@ -4338,13 +4336,13 @@ class DirectRenderContext:
             _rehome_fiber(ch, nf, depth_delta)
         nf.child_fibers = moved
         nf.child_by_key = {(ch.slot_id, ch.key_path): ch for ch in moved}
-        self._recreate_natives(moved, nf, host.mounted.mountable)
-        self._sync_native_parent(nf)
         for node in old_roots:
             try:
                 self._release_native(node)
             except Exception as exc:
                 raise _NativeFault(exc) from exc
+        self._recreate_natives(moved, nf, host.mounted.mountable)
+        self._sync_native_parent(nf)
 
     def _update_component_fiber(
         self,
