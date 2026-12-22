@@ -16,15 +16,8 @@ checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
 github_notes = """
-PyRolyze {tag} adds reactive windows and composite containers in Direct
-and Transactional Mode.
+PyRolyze {tag} fixes widget placement and moves in Direct Mode.
 
-- A component used with `with` can emit several roots, choose a default
-  destination and forward named mounts from nested components.
-- Stateful content can move between hosts while retaining its component state.
-  Invalid routes report placement errors before changing the affected layout.
-- Declare independent and owned windows with `WindowRoot`, `Window` and
-  `child_windows`, including close requests and minimum sizes.
-
-[Build a composite panel](https://owebeeone.github.io/pyrolyze/guide/composite-panels/)
+- Wrappers forward native placement while keeping private mounts local.
+- Moving content unmounts old widgets before mounting their replacements.
 """
