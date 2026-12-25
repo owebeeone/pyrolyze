@@ -3,7 +3,7 @@
 from ._layout import PaneBounds, PaneGroup, PaneLayout, SplitEdge, pane_bounds, split_edge_at, split_group
 from ._choice import tab_choice_labels
 from ._responsive import LayoutVariant
-from ._view import FloatingOutlet, WorkbenchView
+from ._view import FloatingOutlet, WorkbenchView, workbench_icon
 from ._workbench import (
     Applied,
     Arrangement,
@@ -47,4 +47,5 @@ __all__ = [
     "split_edge_at",
     "split_group",
     "tab_choice_labels",
+    "workbench_icon",
 ]

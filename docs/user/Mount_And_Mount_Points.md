@@ -220,6 +220,15 @@ A `Window` accepts one content widget through its default mount. Use
 `with mount(child_windows):` inside a window to attach owned windows that have
 their own frames. Removing the owning window also removes the owned subtree.
 
+Use `with mount(window_icon):` to give a window its icon, and render
+`WindowIcon(images)` inside it. `images` lists files of one picture at
+different sizes. PNG works with every toolkit. Changing or removing the
+`WindowIcon` updates the window. Owned windows show their owner's icon unless
+they mount their own. macOS windows have no icon, so AppKit sets the
+application's Dock icon instead. A component that emits the window can
+advertise the mount with `advertise_mount(key, target=window_icon, expose=True)`
+so that its caller supplies the icon.
+
 Supply `on_close_requested=lambda: set_close_pending(True)` to keep the window
 open while the application decides what to do. The action can update local
 state or write to a GRIP value. For example, a true `close_pending` can render
