@@ -16,8 +16,8 @@ checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
 github_notes = """
-PyRolyze {tag} fixes widget placement and moves in Direct Mode.
+PyRolyze {tag} adds native window icons.
 
-- Wrappers forward native placement while keeping private mounts local.
-- Moving content unmounts old widgets before mounting their replacements.
+- `WindowIcon`, used inside `mount(window_icon)`, gives a native window its icon.
+- Named window mounts can be composed directly in `WorkbenchView`.
 """
