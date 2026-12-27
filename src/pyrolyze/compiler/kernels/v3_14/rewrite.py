@@ -2461,6 +2461,21 @@ class _ScopeBinderCollector(ast.NodeVisitor):
             if alias.name != "*":
                 self._add(alias.asname or alias.name)
 
+    # Pattern captures store identifiers directly rather than as Name stores.
+    def visit_MatchAs(self, node: ast.MatchAs) -> None:
+        if node.name is not None:
+            self._add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchStar(self, node: ast.MatchStar) -> None:
+        if node.name is not None:
+            self._add(node.name)
+
+    def visit_MatchMapping(self, node: ast.MatchMapping) -> None:
+        if node.rest is not None:
+            self._add(node.rest)
+        self.generic_visit(node)
+
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.name is not None:
             self._add(node.name)

@@ -124,6 +124,26 @@ def panel():
     assert [f() for f in ns["rows"]] == [("after", 0, "A"), ("after", 1, "B")]
 
 
+def test_keyed_callback_pattern_scope() -> None:
+    source = """
+from pyrolyze.api import keyed, pyrolyze
+rows = []
+@pyrolyze
+def panel():
+    for item, tail, rest in keyed([("A", 1, 2)], key=lambda row: row[0]):
+        def local():
+            f = lambda: (item, tail, rest)
+            match {"key": ["changed", 3], "other": 4}:
+                case {"key": [item, *tail], **rest}:
+                    pass
+            return f
+        rows.append(local())
+"""
+    ns = load_transformed_namespace(source, module_name="example.pattern_scope")
+    ns["panel"]._pyrolyze_meta._func(RenderContext(), dirtyof())
+    assert ns["rows"][0]() == ("changed", [3], {"other": 4})
+
+
 def test_phase4_lowers_container_and_branching_regions() -> None:
     source = """
 from pyrolyze.api import UIElement, call_native, pyrolyze
