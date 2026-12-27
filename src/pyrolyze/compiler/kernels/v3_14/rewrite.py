@@ -985,8 +985,39 @@ class _KeyedLambdaCapture(ast.NodeTransformer):
     def __init__(self) -> None:
         self.visible: set[str] = set()
         self.reads: set[str] | None = None
+        self.in_component = True
+
+    @staticmethod
+    def _parameters(args: ast.arguments) -> set[str]:
+        names = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+        names.update(a.arg for a in (args.vararg, args.kwarg) if a)
+        return names
+
+    def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
+        # Headers run outside the function. Inside, assignments shadow the
+        # row for the entire body, including reads before the first store.
+        node.decorator_list = [cast(ast.expr, self.visit(d)) for d in node.decorator_list]
+        self.visit(node.args)
+        if node.returns is not None:
+            node.returns = cast(ast.expr, self.visit(node.returns))
+        outer, in_component = self.visible, self.in_component
+        collector = _ScopeBinderCollector()
+        for statement in node.body:
+            collector.visit(statement)
+        local = set(collector.names) - collector.declared_outside
+        self.visible = outer - local - collector.globals - self._parameters(node.args)
+        self.in_component = False
+        for statement in node.body:
+            self.visit(statement)
+        self.visible, self.in_component = outer, in_component
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _function
 
     def visit_For(self, node: ast.For) -> ast.For:
+        if not self.in_component:
+            self.generic_visit(node)
+            return node
         node.iter = cast(ast.expr, self.visit(node.iter))
         outer = self.visible
         if _is_keyed_call(node.iter):
@@ -1013,8 +1044,7 @@ class _KeyedLambdaCapture(ast.NodeTransformer):
         self.visit(node.args)
         outer, enclosing = self.visible, self.reads
         args = node.args
-        bound = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-        bound.update(a.arg for a in (args.vararg, args.kwarg) if a)
+        bound = self._parameters(args)
         bound.update(_scope_bound_names([ast.Expr(value=node.body)]))
         self.visible = outer - bound
         reads: set[str] = set() if enclosing is None else enclosing
@@ -2372,6 +2402,7 @@ class _ScopeBinderCollector(ast.NodeVisitor):
     def __init__(self) -> None:
         self.names: list[str] = []
         self.declared_outside: set[str] = set()
+        self.globals: set[str] = set()
 
     def _add(self, name: str) -> None:
         if name not in self.names:
@@ -2436,6 +2467,7 @@ class _ScopeBinderCollector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Global(self, node: ast.Global) -> None:
+        self.globals.update(node.names)
         self.declared_outside.update(node.names)
 
     def visit_Nonlocal(self, node: ast.Nonlocal) -> None:

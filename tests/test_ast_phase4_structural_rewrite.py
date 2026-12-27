@@ -105,6 +105,25 @@ def panel(items):
     assert ns["log"] == [(1, "A", 10), (2, "B", 20), (1, "C", 30)]
 
 
+@pytest.mark.parametrize("parameter", [True, False])
+def test_keyed_callback_nested_function_scope(parameter: bool) -> None:
+    source = f"""
+from pyrolyze.api import keyed, pyrolyze
+rows = []
+@pyrolyze
+def panel():
+    for index, item in keyed(enumerate(("A", "B")), key=lambda pair: pair[0]):
+        def local({"item," if parameter else ""} original=lambda: item):
+            f = lambda: (item, index, original())
+            item = "after"
+            return f
+        rows.append(local({'"before"' if parameter else ''}))
+"""
+    ns = load_transformed_namespace(source, module_name="example.nested_scope")
+    ns["panel"]._pyrolyze_meta._func(RenderContext(), dirtyof())
+    assert [f() for f in ns["rows"]] == [("after", 0, "A"), ("after", 1, "B")]
+
+
 def test_phase4_lowers_container_and_branching_regions() -> None:
     source = """
 from pyrolyze.api import UIElement, call_native, pyrolyze
