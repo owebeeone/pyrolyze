@@ -233,6 +233,14 @@ in a component must use `keyed(items, key=...)`. When the list is reordered,
 PyRolyze matches old and new rows by key and moves the existing widgets. Use
 a key that is stable and unique, such as a record id.
 
+Inside a compiled keyed loop, a lambda captures the current references of
+the loop variables it uses. For example, `on_change=lambda event: save(item, event)`
+keeps that row's `item` even when invoked after rendering. This also works
+for callbacks assigned to locals, nested loops and unpacked targets. Lambda
+parameters and comprehension targets shadow loop names as usual. Other
+closure variables keep Python's normal late binding. Capturing a reference
+doesn't freeze a mutable object's contents.
+
 ### A branch that turns off loses its widgets, not your state
 
 Everything inside an `if` has its own identity, so turning the branch on and

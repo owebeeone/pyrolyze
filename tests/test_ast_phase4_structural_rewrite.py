@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from pyrolyze.compiler import (
@@ -8,6 +10,99 @@ from pyrolyze.compiler import (
     load_transformed_namespace,
 )
 from pyrolyze.runtime import RenderContext, dirtyof
+
+
+def test_keyed_callbacks_keep_iteration_values_and_event_signatures() -> None:
+    source = """
+from pyrolyze.api import keyed, pyrolyze
+
+rows = []
+def Row(action, *, custom):
+    rows.append((action, custom))
+
+@pyrolyze
+def panel(items):
+    suffix = "before"
+    for index, item in keyed(enumerate(items), key=lambda pair: pair[0]):
+        action = lambda event, /, *, scale=2: (index, item, event * scale, suffix)
+        Row(action, custom={
+            "click": lambda: item,
+            "explicit": lambda item=item: item,
+            "defaults": lambda i=locals()["index"], *, name=item: (i, name, item),
+        })
+    suffix = "after"
+"""
+    ns = load_transformed_namespace(source, module_name="example.keyed_callbacks")
+    ctx = RenderContext()
+    render = ns["panel"]._pyrolyze_meta._func
+    render(ctx, dirtyof(items=True), ("A", "B", "C"))
+    render(ctx, dirtyof(items=True), ("X", "Y", "Z"))
+    for i, (action, custom) in enumerate(ns["rows"]):
+        expected = "ABCXYZ"[i]
+        assert str(inspect.signature(action)) == "(event, /, *, scale=2)"
+        assert str(inspect.signature(custom["click"])) == "()"
+        assert custom["click"]() == expected
+        assert custom["explicit"]() == expected
+        assert custom["explicit"]("override") == "override"
+        assert custom["defaults"]() == (i % 3, expected, expected)
+        assert custom["defaults"](7, name="override") == (7, "override", expected)
+        assert action(3, scale=4) == (i % 3, expected, 12, "after")
+        with pytest.raises(TypeError):
+            action(3, 4)
+    assert len(ns["rows"]) == 6
+
+
+def test_nested_keyed_callbacks_respect_lexical_scopes() -> None:
+    source = """
+from pyrolyze.api import keyed, pyrolyze
+
+rows = []
+@pyrolyze
+def panel():
+    for group in keyed(("A", "B"), key=lambda x: x):
+        for item in keyed((1, 2), key=lambda x: x):
+            rows.append(lambda: lambda: (group, item))
+            rows.append(lambda item: (group, item, [group for group in range(item)]))
+            rows.append([lambda: (group, item) for item in (99,)][0])
+        for group in keyed(("x", "y"), key=lambda x: x):
+            rows.append(lambda: group)
+"""
+    ns = load_transformed_namespace(source, module_name="example.nested_callbacks")
+    ns["panel"]._pyrolyze_meta._func(RenderContext(), dirtyof())
+    callbacks = iter(ns["rows"])
+    for group in ("A", "B"):
+        for item in (1, 2):
+            assert next(callbacks)()() == (group, item)
+            assert next(callbacks)(2) == (group, 2, [0, 1])
+            assert next(callbacks)() == (group, 99)
+        assert [next(callbacks)(), next(callbacks)()] == ["x", "y"]
+
+
+def test_keyed_event_dispatch_follows_row_across_reorder() -> None:
+    source = """
+from pyrolyze.api import PyrolyzeHandler, UIElement, call_native, keyed, pyrolyze
+
+log = []
+@pyrolyze
+def Row(*, on_change: PyrolyzeHandler[[int], None]):
+    call_native(UIElement)(kind="row", props={"change": on_change})
+
+@pyrolyze
+def panel(items):
+    for key, item in keyed(items, key=lambda pair: pair[0]):
+        Row(on_change=lambda event: log.append((key, item, event)))
+"""
+    ns = load_transformed_namespace(source, module_name="example.keyed_dispatch")
+    ctx = RenderContext()
+    render = ns["panel"]._pyrolyze_meta._func
+    render(ctx, dirtyof(items=True), ((1, "A"), (2, "B")))
+    first, second = (row.props["change"] for row in ctx.committed_ui())
+    first(10)
+    second(20)
+    render(ctx, dirtyof(items=True), ((2, "B"), (1, "C")))
+    assert [row.props["change"] for row in ctx.committed_ui()] == [second, first]
+    first(30)
+    assert ns["log"] == [(1, "A", 10), (2, "B", 20), (1, "C", 30)]
 
 
 def test_phase4_lowers_container_and_branching_regions() -> None:

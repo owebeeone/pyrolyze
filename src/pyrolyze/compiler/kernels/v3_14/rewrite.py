@@ -455,17 +455,10 @@ def _lower_component_definition(
         )
 
     private_function = copy.deepcopy(original)
-    private_function.name = plan.generated_private_name
-    private_function.decorator_list = []
     packed_native_spec = _packed_native_component_spec(
         original,
         packed_native_helper_names=packed_native_helper_names,
         qual_prefix=qual_prefix,
-    )
-    private_function.args = _private_args_for_component(
-        original,
-        qual_prefix=qual_prefix,
-        packed_native=packed_native_spec is not None,
     )
     if packed_native_spec is not None:
         private_body = _lower_packed_native_component_body(
@@ -476,7 +469,7 @@ def _lower_component_definition(
         )
     else:
         private_body = _lower_component_body(
-            original,
+            private_function,
             reactive_decorator_names=reactive_decorator_names,
             slotted_helper_names=slotted_helper_names,
             top_level_component_names=top_level_component_names,
@@ -489,6 +482,13 @@ def _lower_component_definition(
             in_class_scope=in_class_scope,
             shared=shared,
         )
+    private_function.name = plan.generated_private_name
+    private_function.decorator_list = []
+    private_function.args = _private_args_for_component(
+        original,
+        qual_prefix=qual_prefix,
+        packed_native=packed_native_spec is not None,
+    )
     private_function.body = [
         copy_reason_location(
             _build_pass_scope(private_body),
@@ -585,6 +585,9 @@ def _lower_component_body(
     if body and isinstance(body[-1], ast.Return) and body[-1].value is None:
         # Only a trailing bare ``return`` is a no-op; any other one exits early.
         body.pop()
+    captures = _KeyedLambdaCapture()
+    for statement in body:
+        captures.visit(statement)
     lowered = _lower_block(body, state=state)
     lowered = [_initialize_dm_statement(), *lowered]
     if not lowered:
@@ -974,6 +977,105 @@ def _lower_app_context_override_with(
     )
     lowered = ast.If(test=guard, body=[override_with], orelse=_retain_slot(state, slot_name))
     return [*slot_setup, copy_reason_location(lowered, statement)]
+
+
+class _KeyedLambdaCapture(ast.NodeTransformer):
+    """Close authored lambdas over just the visible keyed targets they read."""
+
+    def __init__(self) -> None:
+        self.visible: set[str] = set()
+        self.reads: set[str] | None = None
+
+    def visit_For(self, node: ast.For) -> ast.For:
+        node.iter = cast(ast.expr, self.visit(node.iter))
+        outer = self.visible
+        if _is_keyed_call(node.iter):
+            self.visible = outer | self._targets(node.target)
+        for statement in node.body:
+            self.visit(statement)
+        self.visible = outer
+        return node
+
+    @staticmethod
+    def _targets(target: ast.expr) -> set[str]:
+        return {n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+
+    def visit_Name(self, node: ast.Name) -> ast.Name:
+        if self.reads is not None and isinstance(node.ctx, ast.Load) and node.id in self.visible:
+            self.reads.add(node.id)
+        return node
+
+    def visit_Lambda(self, node: ast.Lambda) -> ast.expr:
+        if not self.visible:
+            return node
+        # Defaults execute in the enclosing scope. Nested lambdas in the
+        # body inherit the outer callback's captured cells.
+        self.visit(node.args)
+        outer, enclosing = self.visible, self.reads
+        args = node.args
+        bound = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+        bound.update(a.arg for a in (args.vararg, args.kwarg) if a)
+        bound.update(_scope_bound_names([ast.Expr(value=node.body)]))
+        self.visible = outer - bound
+        reads: set[str] = set() if enclosing is None else enclosing
+        self.reads = reads
+        self.visit(node.body)
+        self.visible, self.reads = outer, enclosing
+        if enclosing is not None or not reads:
+            return node
+
+        # (lambda item: lambda event: use(item, event))(item) leaves the
+        # callback signature alone and needs no generated local identifiers.
+        # Evaluate defaults at the original site, including any side effects,
+        # before reading the loop variables. Their parameter names are safe
+        # factory arguments because they already shadow the corresponding cells.
+        names: list[str] = []
+        values: list[ast.expr] = []
+
+        def bind_default(param: ast.arg, value: ast.expr) -> ast.Name:
+            names.append(param.arg)
+            values.append(value)
+            return ast.copy_location(ast.Name(id=param.arg, ctx=ast.Load()), value)
+
+        positional = args.posonlyargs + args.args
+        start = len(positional) - len(args.defaults)
+        args.defaults = [
+            bind_default(param, value)
+            for param, value in zip(positional[start:], args.defaults, strict=True)
+        ]
+        args.kw_defaults = [
+            bind_default(param, value) if value is not None else None
+            for param, value in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+        ]
+        for name in sorted(reads):
+            names.append(name)
+            values.append(ast.Name(id=name, ctx=ast.Load()))
+        return ast.copy_location(
+            ast.Call(
+                func=_lambda_with_names(tuple(names), node),
+                args=values,
+                keywords=[],
+            ),
+            node,
+        )
+
+    def _comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> ast.expr:
+        outer = self.visible
+        for clause in node.generators:
+            clause.iter = cast(ast.expr, self.visit(clause.iter))
+            self.visible = self.visible - self._targets(clause.target)
+            clause.ifs = [cast(ast.expr, self.visit(test)) for test in clause.ifs]
+        if isinstance(node, ast.DictComp):
+            node.key = cast(ast.expr, self.visit(node.key))
+            node.value = cast(ast.expr, self.visit(node.value))
+        else:
+            node.elt = cast(ast.expr, self.visit(node.elt))
+        self.visible = outer
+        return node
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
 
 
 def _lower_keyed_for(statement: ast.For, *, state: _LoweringState) -> list[ast.stmt]:
